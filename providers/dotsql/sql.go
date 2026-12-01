@@ -46,6 +46,7 @@ type DotSqlConfig struct {
 }
 
 var (
+	_ xtemplate.DotProvider = &DotSqlConfig{}
 	_ xtemplate.Initializer = &DotSqlConfig{}
 	_ xtemplate.Finalizer   = &DotSqlConfig{}
 	_ xtemplate.Closer      = &DotSqlConfig{}

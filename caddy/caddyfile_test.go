@@ -1,13 +1,19 @@
 package xtemplate_caddy
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig/caddyfile"
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
+	"github.com/infogulch/xtemplate"
 )
 
 // parse runs the Caddyfile handler directive parser over the given input and
@@ -229,17 +235,159 @@ func TestParseCaddyfile_ProviderBlock(t *testing.T) {
 	}
 }
 
+func TestParseCaddyfile_ProviderBlockWithoutFieldName(t *testing.T) {
+	t.Run("with block", func(t *testing.T) {
+		m := parse(t, "xtemplate {\n\tprovider fake {\n\t\tdsn mem://mw\n\t}\n}")
+		if len(m.ProvidersRaw) != 1 {
+			t.Fatalf("ProvidersRaw len = %d, want 1", len(m.ProvidersRaw))
+		}
+		var got map[string]any
+		if err := json.Unmarshal(m.ProvidersRaw[0], &got); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if got["type"] != "fake" || got["dsn"] != "mem://mw" {
+			t.Errorf("got = %v, want type=fake dsn=mem://mw", got)
+		}
+		if _, hasName := got["name"]; hasName {
+			t.Errorf("unexpected name key in middleware-only provider JSON: %v", got)
+		}
+	})
+
+	t.Run("without block", func(t *testing.T) {
+		m := parse(t, "xtemplate {\n\tprovider fake\n}")
+		if len(m.ProvidersRaw) != 1 {
+			t.Fatalf("ProvidersRaw len = %d, want 1", len(m.ProvidersRaw))
+		}
+		var got map[string]any
+		if err := json.Unmarshal(m.ProvidersRaw[0], &got); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if got["type"] != "fake" {
+			t.Errorf("got = %v, want type=fake", got)
+		}
+		if _, hasName := got["name"]; hasName {
+			t.Errorf("unexpected name key: %v", got)
+		}
+	})
+}
+
 func TestParseCaddyfile_ProviderErrors(t *testing.T) {
 	cases := map[string]string{
-		"missing type and field": "xtemplate {\n\tprovider\n}",
-		"missing field name":     "xtemplate {\n\tprovider fake\n}",
-		"unknown provider type":  "xtemplate {\n\tprovider nope Field {\n\t}\n}",
-		"unknown block key":      "xtemplate {\n\tprovider fake Field {\n\t\tbogus val\n\t}\n}",
+		"missing type":          "xtemplate {\n\tprovider\n}",
+		"too many header args":  "xtemplate {\n\tprovider fake Field Extra {\n\t}\n}",
+		"unknown provider type": "xtemplate {\n\tprovider nope Field {\n\t}\n}",
+		"unknown block key":     "xtemplate {\n\tprovider fake Field {\n\t\tbogus val\n\t}\n}",
 	}
 	for name, input := range cases {
 		t.Run(name, func(t *testing.T) {
 			_ = parseErr(t, input)
 		})
+	}
+}
+
+type cfTagKey struct{}
+
+// cfHeaderMW is a middleware-only provider registered for Caddyfile end-to-end tests.
+type cfHeaderMW struct {
+	Value string `json:"value"`
+}
+
+func (m *cfHeaderMW) Wrap(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-MW-Only", m.Value)
+		next.ServeHTTP(w, r)
+	})
+}
+
+// cfDualProvider is a Middleware + DotProvider registered for Caddyfile end-to-end tests.
+type cfDualProvider struct {
+	Name string `json:"name"`
+	Val  string `json:"value"`
+}
+
+func (p *cfDualProvider) Wrap(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Dual", p.Val)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), cfTagKey{}, p.Val)))
+	})
+}
+func (p *cfDualProvider) FieldName() string { return p.Name }
+func (p *cfDualProvider) Prototype() any    { return "" }
+func (p *cfDualProvider) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
+	v, _ := r.Context().Value(cfTagKey{}).(string)
+	return v, nil
+}
+
+type cfValueParser struct{ id caddy.ModuleID }
+
+func (p cfValueParser) CaddyModule() caddy.ModuleInfo {
+	id := p.id
+	return caddy.ModuleInfo{
+		ID:  id,
+		New: func() caddy.Module { return cfValueParser{id: id} },
+	}
+}
+
+func (cfValueParser) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, error) {
+	var val string
+	for h.NextBlock(1) {
+		switch h.Val() {
+		case "value":
+			if !h.AllArgs(&val) {
+				return nil, h.ArgErr()
+			}
+		default:
+			return nil, h.Errf("unknown option %q", h.Val())
+		}
+	}
+	return json.Marshal(struct {
+		Value string `json:"value,omitempty"`
+	}{val})
+}
+
+func init() {
+	xtemplate.RegisterProvider("_cf_mw", func() xtemplate.Provider { return &cfHeaderMW{} })
+	xtemplate.RegisterProvider("_cf_dual", func() xtemplate.Provider { return &cfDualProvider{} })
+	caddy.RegisterModule(cfValueParser{id: "xtemplate.providers._cf_mw"})
+	caddy.RegisterModule(cfValueParser{id: "xtemplate.providers._cf_dual"})
+}
+
+func TestCaddyfile_MiddlewareOnlyAndDualProviders(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(`TAG={{.Tag}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	input := `xtemplate {
+		controller os {
+			path ` + dir + `
+		}
+		provider _cf_mw {
+			value mw-ok
+		}
+		provider _cf_dual Tag {
+			value dual-ok
+		}
+	}`
+	m := parse(t, input)
+	srv, err := m.Server()
+	if err != nil {
+		t.Fatalf("Server: %v", err)
+	}
+	defer srv.Stop()
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%q", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("X-MW-Only"); got != "mw-ok" {
+		t.Errorf("X-MW-Only = %q, want mw-ok", got)
+	}
+	if got := w.Header().Get("X-Dual"); got != "dual-ok" {
+		t.Errorf("X-Dual = %q, want dual-ok", got)
+	}
+	if got := w.Body.String(); got != "TAG=dual-ok" {
+		t.Errorf("body = %q, want TAG=dual-ok", got)
 	}
 }
 

@@ -128,7 +128,10 @@ func setDefaultHTMLContentType(h http.Header, status, bodyLen int) {
 	h.Set("Content-Type", htmlUTF8ContentType)
 }
 
-var _ Finalizer = dotRespProvider{}
+var (
+	_ DotProvider = dotRespProvider{}
+	_ Finalizer   = dotRespProvider{}
+)
 
 // DotResp is used as the .Resp field in buffered template invocations.
 //

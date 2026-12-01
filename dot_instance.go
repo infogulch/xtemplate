@@ -26,7 +26,10 @@ func (dotXProvider) Finalize(_ any, err error) error {
 	return err
 }
 
-var _ Finalizer = dotXProvider{}
+var (
+	_ DotProvider = dotXProvider{}
+	_ Finalizer   = dotXProvider{}
+)
 
 // DotX is used as the field at .X in all template invocations.
 type DotX struct {

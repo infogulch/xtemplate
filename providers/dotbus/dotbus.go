@@ -38,6 +38,7 @@ type DotBusConfig struct {
 }
 
 var (
+	_ xtemplate.DotProvider = &DotBusConfig{}
 	_ xtemplate.Initializer = &DotBusConfig{}
 	_ xtemplate.Closer      = &DotBusConfig{}
 )

@@ -46,7 +46,11 @@ Domain terms for xtemplate. Behavior and APIs live in the rest of the [docs](../
 
 ## Providers
 
-**Dot provider**: Contributes one named field on the per-request dot (`{{.Field}}`): field name, prototype type, optional init/finalize/close, and per-request value. Implements `Provider`; optional hooks via `Initializer`, `Finalizer`, `Closer`.
+**Provider**: Pluggable component participating in an Instance's lifecycle and request pipeline (`Provider = any`). Must implement at least one capability interface: `DotProvider`, `Middleware`, `Initializer`, or `Closer` (plus optional `Finalizer` for dot providers).
+
+**Dot provider**: A provider implementing `DotProvider` to contribute one named field on the per-request dot (`{{.Field}}`): field name, prototype type, and per-request value.
+
+**Middleware provider**: A provider implementing `Middleware` (`Wrap(http.Handler) http.Handler`) to wrap the instance router in config slice order (first = outermost), inside `CrossOriginProtection`. May also implement `DotProvider`.
 
 **Dot field**: That field's name (`FieldName`); unique per instance.
 

@@ -220,46 +220,68 @@ func (config *Config) buildInstance() (_ *Instance, err error) {
 	dcResp := dotRespProvider{}
 	dcFlush := &dotFlushProvider{}
 
-	var dot []Provider
+	var dotProviders []DotProvider
+	var middlewares []Middleware
 
 	{
-		var err error
-		if dot, err = resolveProviders(build.config.ProvidersRaw); err != nil {
-			return nil, err
-		}
-		goDot, err := materializeFactories(build.config.Providers)
+		rawProviders, err := resolveProviders(build.config.ProvidersRaw)
 		if err != nil {
 			return nil, err
 		}
-		dot = append(dot, goDot...)
-		seen := map[string]bool{}
-		for _, d := range dot {
-			name := d.FieldName()
-			if err := validateProviderFieldName(name); err != nil {
-				return nil, fmt.Errorf("dot provider %T: %w", d, err)
+		goProviders, err := materializeFactories(build.config.Providers)
+		if err != nil {
+			return nil, err
+		}
+		userProviders := append(rawProviders, goProviders...)
+
+		seen := map[string]bool{
+			dcInstance.FieldName(): true,
+			dcReq.FieldName():      true,
+			dcVars.FieldName():     true,
+			dcResp.FieldName():     true,
+			dcFlush.FieldName():    true,
+		}
+		for _, p := range userProviders {
+			dp, isDot := p.(DotProvider)
+			mw, isMW := p.(Middleware)
+			_, isInit := p.(Initializer)
+			_, isClose := p.(Closer)
+			if !isDot && !isMW && !isInit && !isClose {
+				return nil, fmt.Errorf("xtemplate: provider %T implements no capability interfaces (DotProvider, Middleware, Initializer, Closer)", p)
 			}
-			if seen[name] {
-				return nil, fmt.Errorf("dot field name '%s' is used more than once", name)
+			if isDot {
+				name := dp.FieldName()
+				if err := validateProviderFieldName(name); err != nil {
+					return nil, fmt.Errorf("dot provider %T: %w", p, err)
+				}
+				if seen[name] {
+					return nil, fmt.Errorf("dot field name '%s' is used more than once", name)
+				}
+				seen[name] = true
+				dotProviders = append(dotProviders, dp)
 			}
-			seen[name] = true
+			if isMW {
+				middlewares = append(middlewares, mw)
+			}
 		}
 
-		// Process all providers for initialization and closing
-		for _, d := range slices.Concat([]Provider{dcInstance, dcReq, dcVars, dcResp, dcFlush}, dot) {
-			if di, ok := d.(Initializer); ok {
+		// Process all providers for initialization and closing.
+		allProviders := slices.Concat([]Provider{dcInstance, dcReq, dcVars, dcResp, dcFlush}, userProviders)
+		for _, p := range allProviders {
+			if di, ok := p.(Initializer); ok {
 				start := time.Now()
 				err := di.Init(build.config.Ctx)
-				build.config.Logger.Debug("initialized provider", "name", d.FieldName(), "type", reflect.TypeOf(d).String(), "duration", time.Since(start))
+				build.config.Logger.Debug("initialized provider", "name", providerName(p), "type", reflect.TypeOf(p).String(), "duration", time.Since(start))
 				if err != nil {
-					return nil, fmt.Errorf("failed to initialize dot field '%s': %w", d.FieldName(), err)
+					return nil, fmt.Errorf("failed to initialize provider %s: %w", providerName(p), err)
 				}
 			}
-			// Any provider that implements Closer is added to the close list after initialization
-			if dc, ok := d.(Closer); ok {
+			// Any provider that implements Closer is added to the close list after initialization.
+			if dc, ok := p.(Closer); ok {
 				inst.config.onClose = append(inst.config.onClose, func() error {
 					err := dc.Close()
 					if err != nil {
-						err = fmt.Errorf("failed to close provider. type=%T, field=%s: %w", d, d.FieldName(), err)
+						err = fmt.Errorf("failed to close provider %s (%T): %w", providerName(p), p, err)
 					}
 					return err
 				})
@@ -277,12 +299,37 @@ func (config *Config) buildInstance() (_ *Instance, err error) {
 		return nil
 	})
 
-	// Builtin order: {X, Req, Vars} + configured providers + {Resp | Flush}.
-	if build.bufferDot, err = makeDot(slices.Concat([]Provider{dcInstance, dcReq, dcVars}, dot, []Provider{dcResp})); err != nil {
+	// Builtin order: {X, Req, Vars} + configured dot providers + {Resp | Flush}.
+	if build.bufferDot, err = makeDot(slices.Concat([]DotProvider{dcInstance, dcReq, dcVars}, dotProviders, []DotProvider{dcResp})); err != nil {
 		return nil, fmt.Errorf("failed to build buffer dot: %w", err)
 	}
-	if build.flusherDot, err = makeDot(slices.Concat([]Provider{dcInstance, dcReq, dcVars}, dot, []Provider{dcFlush})); err != nil {
+	if build.flusherDot, err = makeDot(slices.Concat([]DotProvider{dcInstance, dcReq, dcVars}, dotProviders, []DotProvider{dcFlush})); err != nil {
 		return nil, fmt.Errorf("failed to build flusher dot: %w", err)
+	}
+
+	// Wrap router with Middleware providers in config slice order (first = outermost),
+	// keeping CrossOriginProtection at the outer edge outside the provider list.
+	var h http.Handler = build.router
+	for _, mw := range slices.Backward(middlewares) {
+		wrapped := mw.Wrap(h)
+		if wrapped == nil {
+			return nil, fmt.Errorf("xtemplate: middleware provider %T Wrap returned nil handler", mw)
+		}
+		h = wrapped
+	}
+	if build.config.CrossOrigin.Disabled {
+		build.handler = h
+	} else {
+		cop := http.NewCrossOriginProtection()
+		for _, origin := range build.config.CrossOrigin.TrustedOrigins {
+			if err := cop.AddTrustedOrigin(origin); err != nil {
+				return nil, fmt.Errorf("xtemplate: invalid trusted origin %q: %w", origin, err)
+			}
+		}
+		for _, pattern := range build.config.CrossOrigin.InsecureBypassPatterns {
+			cop.AddInsecureBypassPattern(pattern)
+		}
+		build.handler = cop.Handler(h)
 	}
 
 	{
@@ -323,20 +370,14 @@ func (config *Config) buildInstance() (_ *Instance, err error) {
 			slog.Int("staticFilesAlternateEncodings", build.stats.StaticFilesAlternateEncodings),
 		))
 
-	if config.CrossOrigin.Disabled {
-		build.handler = build.router
-	} else {
-		handler := http.NewCrossOriginProtection()
-		for _, origin := range config.CrossOrigin.TrustedOrigins {
-			_ = handler.AddTrustedOrigin(origin)
-		}
-		for _, pattern := range config.CrossOrigin.InsecureBypassPatterns {
-			handler.AddInsecureBypassPattern(pattern)
-		}
-		build.handler = handler.Handler(build.router)
-	}
-
 	return build.Instance, nil
+}
+
+func providerName(p Provider) string {
+	if dp, ok := p.(DotProvider); ok {
+		return dp.FieldName()
+	}
+	return fmt.Sprintf("%T", p)
 }
 
 // Counter to assign a unique id to each instance of xtemplate created when

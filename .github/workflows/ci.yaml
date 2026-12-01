@@ -12,7 +12,10 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Pin ubuntu-24.04 until upstream hurl ships a Linux binary compatible with
+    # Ubuntu 26.04's libxml2.so.16 (hurl 8.1.0 dynamically links libxml2.so.2;
+    # see Orange-OpenSource/hurl#5426).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:

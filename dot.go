@@ -9,20 +9,29 @@ import (
 	"sync"
 )
 
-// Provider contributes one named field on the per-request dot context.
+// Provider is a pluggable component participating in an Instance's lifecycle
+// and request pipeline. Every configured Provider must implement at least one
+// capability interface: [DotProvider], [Middleware], [Initializer], or [Closer].
 //
-// Lifecycle:
-//   - [FieldName] and [Prototype] are used when an instance is built.
-//   - Optional [Initializer.Init] runs once per instance load (after config
-//     decode, before Prototype is used for type assembly). Save the instance
-//     context there if request-time code must observe reload/stop.
-//   - [Value] runs once per request (and for INIT templates).
-//   - Optional [Finalizer.Finalize] runs after template execution.
-//   - Optional [Closer.Close] runs when the instance is retired (reload/stop).
+// Capabilities are asserted dynamically at instance build time (similar to
+// Caddy modules), so a provider may contribute a dot field, wrap the HTTP
+// router as middleware, both, or manage lifecycle resources alone.
 //
-// Optional hooks are separate capability interfaces (like [http.Flusher]); they
-// do not embed [Provider]. Assert them when needed.
-type Provider interface {
+// Lifecycle order:
+//   - Config decode (JSON via [RegisterProvider]) or Go factory ([WithProvider]).
+//   - Capability validation (at least one of DotProvider, Middleware, Initializer, Closer).
+//   - Optional [Initializer.Init] runs once per instance load in config order.
+//   - Optional [Closer.Close] runs in reverse order when the instance is retired.
+//   - [DotProvider.FieldName] and [DotProvider.Prototype] assemble the dot struct.
+//   - [Middleware.Wrap] wraps the router in config order (first = outermost),
+//     inside [CrossOriginConfig] protection.
+//   - Per request: Middleware → router → [DotProvider.Value] → template →
+//     optional [Finalizer.Finalize].
+type Provider any
+
+// DotProvider is an optional capability for providers that contribute one named
+// field on the per-request dot context (e.g. "Shop" → {{.Shop}}).
+type DotProvider interface {
 	// FieldName is the exported struct field on the dot (e.g. "Shop" → {{.Shop}}).
 	FieldName() string
 	// Prototype returns a non-nil value of the field type. It is called once
@@ -36,6 +45,14 @@ type Provider interface {
 	Value(w http.ResponseWriter, r *http.Request) (any, error)
 }
 
+// Middleware is an optional capability for providers that wrap the instance
+// HTTP handler. Configured Middleware providers are applied in slice order so
+// the first configured middleware is the outermost wrapper (runs first on the
+// request and last on the response), inside [CrossOriginConfig] protection.
+type Middleware interface {
+	Wrap(next http.Handler) http.Handler
+}
+
 // Initializer is an optional capability for instance-scoped setup (open DB,
 // connect, validate config, etc.). Init runs once per instance load with the
 // instance context (cancelled on reload/stop). Providers that need that context
@@ -44,11 +61,11 @@ type Initializer interface {
 	Init(context.Context) error
 }
 
-// Finalizer is an optional capability for work after template execution
-// (commit/rollback, close request-scoped handles, write buffered response
-// headers/status). value is what Value returned for the request; err is the
-// template/construction error so far. The returned error replaces err for
-// subsequent finalizers and the handler.
+// Finalizer is an optional capability for [DotProvider] work after template
+// execution (commit/rollback, close request-scoped handles, write buffered
+// response headers/status). value is what [DotProvider.Value] returned for the
+// request; err is the template/construction error so far. The returned error
+// replaces err for subsequent finalizers and the handler.
 type Finalizer interface {
 	Finalize(value any, err error) error
 }
@@ -76,7 +93,7 @@ func validateProviderFieldName(name string) error {
 	return nil
 }
 
-func makeDot(dps []Provider) (dot, error) {
+func makeDot(dps []DotProvider) (dot, error) {
 	fields := make([]reflect.StructField, 0, len(dps))
 	finalizers := []finalizer{}
 	for i, dp := range dps {
@@ -104,7 +121,7 @@ func makeDot(dps []Provider) (dot, error) {
 }
 
 type dot struct {
-	dps        []Provider
+	dps        []DotProvider
 	finalizers []finalizer
 	pool       *sync.Pool
 }
@@ -125,7 +142,7 @@ func (d *dot) value(w http.ResponseWriter, r *http.Request) (val *reflect.Value,
 			// Unwind the providers that were already constructed for this request
 			// (only fields before index i have been set) so they don't leak
 			// resources, e.g. an open DB transaction whose Finalize rolls back.
-			err = finalizeSlice(d.finalizers[:i], val, err)
+			err = finalizeUpTo(d.finalizers, i, val, err)
 			val.SetZero()
 			d.pool.Put(val)
 			val = nil
@@ -136,18 +153,21 @@ func (d *dot) value(w http.ResponseWriter, r *http.Request) (val *reflect.Value,
 	return
 }
 
-// finalizeSlice runs Finalize for every provided Finalizer, folding any
-// finalize errors into err. d.finalizers is ordered by ascending field index,
-// so it can stop early on partial unwind.
-func finalizeSlice(finalizers []finalizer, v *reflect.Value, err error) error {
+// finalizeUpTo runs Finalize for every Finalizer whose field index is < limit,
+// folding any finalize errors into err. d.finalizers is ordered by ascending
+// field index, so it stops early on partial unwind.
+func finalizeUpTo(finalizers []finalizer, limit int, v *reflect.Value, err error) error {
 	for _, f := range finalizers {
+		if f.idx >= limit {
+			break
+		}
 		err = f.Finalize(v.Field(f.idx).Interface(), err)
 	}
 	return err
 }
 
 func (d *dot) cleanup(v *reflect.Value, err error) error {
-	err = finalizeSlice(d.finalizers, v, err)
+	err = finalizeUpTo(d.finalizers, len(d.dps), v, err)
 	v.SetZero()
 	d.pool.Put(v)
 	return err

@@ -81,7 +81,10 @@ type DotSMTPConfig struct {
 	client *gomail.Client
 }
 
-var _ xtemplate.Initializer = &DotSMTPConfig{}
+var (
+	_ xtemplate.DotProvider = &DotSMTPConfig{}
+	_ xtemplate.Initializer = &DotSMTPConfig{}
+)
 
 // FieldName returns the dot field name contributed by this provider.
 func (d *DotSMTPConfig) FieldName() string { return d.Name }

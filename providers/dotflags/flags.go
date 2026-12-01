@@ -41,7 +41,7 @@ type DotFlagsConfig struct {
 	Values map[string]string `json:"values"`
 }
 
-var _ xtemplate.Provider = &DotFlagsConfig{}
+var _ xtemplate.DotProvider = &DotFlagsConfig{}
 
 func (d *DotFlagsConfig) FieldName() string { return d.Name }
 func (d *DotFlagsConfig) Prototype() any    { return DotFlags{} }
