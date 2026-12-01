@@ -19,7 +19,7 @@ Each matching file under the template root is read once, optionally minified, an
 
 ### Minification
 
-When `minify` is true (the default), HTML sources for path templates are minified at load time with [tdewolff/minify](https://github.com/tdewolff/minify) before parse. This is a build-time transform of the template controller, not a per-response filter.
+When `minify` is true (default `false`), HTML sources for path templates are minified at load time with [tdewolff/minify](https://github.com/tdewolff/minify) before parse. Minification is off by default so parse, validation, and runtime errors preserve original file and line numbers. This is a build-time transform of the template controller, not a per-response filter.
 
 ### Initialization templates
 

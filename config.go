@@ -39,10 +39,10 @@ type Config struct {
 	// File extension to search for to find template files. Default `.html`.
 	TemplateExtension string `json:"template_extension,omitempty" arg:"--template-ext" default:".html"`
 
-	// Whether html templates are minified at load time. Default `true`.
+	// Whether html templates are minified at load time. Default `false`.
 	//
-	// This is a *bool to distinguish unset (nil) from set false.
-	Minify *bool `json:"minify,omitempty" arg:"-m,--minify" default:"true"`
+	// This is a *bool to distinguish unset (nil) from explicitly set.
+	Minify *bool `json:"minify,omitempty" arg:"-m,--minify" default:"false"`
 
 	CrossOrigin CrossOriginConfig `json:"crossorigin" arg:"-"`
 
@@ -121,7 +121,7 @@ func (config *Config) SetDefaults() *Config {
 	}
 
 	if config.Minify == nil {
-		defaultMinify := true
+		defaultMinify := false
 		config.Minify = &defaultMinify
 	}
 

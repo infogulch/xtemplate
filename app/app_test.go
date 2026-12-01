@@ -28,16 +28,16 @@ func TestArgsMinifyDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig error: %v", err)
 	}
-	if config.Minify == nil || !*config.Minify {
-		t.Errorf("Minify = %v, want non-nil true by default", config.Minify)
+	if config.Minify == nil || *config.Minify {
+		t.Errorf("Minify = %v, want non-nil false by default", config.Minify)
 	}
 
-	config, err = LoadConfig([]string{"--minify=false"})
+	config, err = LoadConfig([]string{"--minify"})
 	if err != nil {
 		t.Fatalf("LoadConfig error: %v", err)
 	}
-	if config.Minify == nil || *config.Minify {
-		t.Errorf("Minify = %v, want non-nil false when --minify=false", config.Minify)
+	if config.Minify == nil || !*config.Minify {
+		t.Errorf("Minify = %v, want non-nil true when --minify", config.Minify)
 	}
 }
 
@@ -52,15 +52,15 @@ func TestLoadConfig_NoControllers(t *testing.T) {
 }
 
 func TestLoadConfig_JSONApplied(t *testing.T) {
-	config, err := LoadConfig([]string{"-c", `{"minify":false,"listen":":9999"}`})
+	config, err := LoadConfig([]string{"-c", `{"minify":true,"listen":":9999"}`})
 	if err != nil {
 		t.Fatalf("LoadConfig error: %v", err)
 	}
 	if config.Listen != ":9999" {
 		t.Errorf("Listen = %q, want %q (from JSON arg)", config.Listen, ":9999")
 	}
-	if config.Minify == nil || *config.Minify {
-		t.Errorf("Minify = %v, want non-nil false (from JSON arg)", config.Minify)
+	if config.Minify == nil || !*config.Minify {
+		t.Errorf("Minify = %v, want non-nil true (from JSON arg)", config.Minify)
 	}
 }
 

@@ -19,7 +19,7 @@ Details: [CLI reference](cli.md).
 |---|---|---|---|
 | `controller` | `--controller-type` + type flags | `DefaultControllerType` (core `os`; CLI often `watchfs`) | Template controller object (`type` + fields) |
 | `template_extension` | `--template-ext` | `.html` | Extension for path-template files |
-| `minify` | `-m` / `--minify` | `true` | Minify templates at load (`--minify=false` to disable) |
+| `minify` | `-m` / `--minify` | `false` | Minify templates at load (`--minify` to enable) |
 | `precompress` | `--precompress` | `[]` | Static file encodings: `gzip`, `zstd`, `br` |
 | `left` | `--ldelim` | `{{` | Left delimiter |
 | `right` | `--rdelim` | `}}` | Right delimiter |

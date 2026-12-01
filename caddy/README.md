@@ -46,7 +46,7 @@ xtemplate {
         # type-specific options
     }
     template_extension <string>          # File extension for templates. Default ".html".
-    minify <bool>                        # Minify html templates at load time. Default: true.
+    minify <bool>                        # Minify html templates at load time. Default: false.
     delimiters <Left:string> <Right:string>  # Template action delimiters, default "{{" and "}}".
     precompress <enc...>                 # Generate static encodings at load: gzip, zstd, br (repeatable).
 

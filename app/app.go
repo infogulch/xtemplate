@@ -90,8 +90,8 @@ Examples:
     Use git controller:
     ❯ %[3]s --controller-type git --git-repo https://example.com/site.git
 
-    Parse template files matching a custom extension; disable minify:
-    ❯ %[3]s --template-ext ".go.html" --minify=false`, controllers, def, os.Args[0])
+    Parse template files matching a custom extension; enable minify:
+    ❯ %[3]s --template-ext ".go.html" --minify`, controllers, def, os.Args[0])
 }
 
 // version is stamped at build time for releases via

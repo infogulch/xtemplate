@@ -48,7 +48,7 @@ When both JSON `"controller"."type"` and `--controller-type` are set, **CLI wins
 |---|---|---|---|
 | `-t`, `--templates-dir`, `--template-dir` | `os`, `watchfs`, `git` (subdir) | `templates` | Path on that controller |
 | `--template-ext` | always | `.html` | Extension for path-template files |
-| `-m`, `--minify` | always | `true` | Minify HTML templates at load (`--minify=false` to disable) |
+| `-m`, `--minify` | always | `false` | Minify HTML templates at load (`--minify` to enable) |
 | `--precompress` | always | none | Pre-compress static files (`gzip`, `zstd`, `br`; repeatable) |
 | `--ldelim` / `--rdelim` | always | `{{` / `}}` | Template delimiters |
 

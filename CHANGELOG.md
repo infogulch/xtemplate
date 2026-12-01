@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Default `Minify` to `false` so parse, validation, and runtime template errors preserve original source line numbers; opt in with `minify: true` / `--minify`. (#111)
 - **BREAKING**: Redesigned `Provider` as a capability-interface model (`type Provider any`), splitting dot-field contribution into `DotProvider` (`FieldName`, `Prototype`, `Value`) and adding `Middleware` (`Wrap(http.Handler) http.Handler`) alongside `Initializer`, `Finalizer`, and `Closer`. Every configured provider is validated at `Instance` build time to implement at least one of `DotProvider`, `Middleware`, `Initializer`, or `Closer`. `Middleware` providers wrap the router in config slice order (first = outermost), inside `CrossOriginProtection`. Caddyfile `provider <type> [<field>] { }` makes `<field>` optional for middleware-only providers. (#127)
 
 ### Fixed
