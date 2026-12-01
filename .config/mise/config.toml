@@ -43,6 +43,7 @@ depends = [
     "test-example-embedded",
     "test-example-dotprovider",
     "test-example-datastar",
+    "test-example-authz",
 ]
 
 # The full pipeline. `depends` run first (in parallel where independent); only

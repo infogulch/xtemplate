@@ -1,0 +1,83 @@
+{{- meta "authz" "public" -}}
+
+{{define "INIT authz-seed"}}
+{{$_ := .DB.Exec "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL)"}}
+{{$count := .DB.QueryVal "SELECT COUNT(*) FROM notes"}}
+{{if eq $count 0}}
+{{$_ := .DB.Exec "INSERT INTO notes (id, owner, title) VALUES (1, 'alice', 'Admin roadmap'), (2, 'bob', 'Bob draft note')"}}
+{{end}}
+{{end}}
+
+{{define "note-list"}}
+<ul id="notes">
+  {{range .DB.QueryRows "SELECT id, owner, title FROM notes ORDER BY id"}}
+  <li data-id="{{.id}}">
+    <strong>{{.title}}</strong> <em>(owner: {{.owner}})</em>
+    {{- $delPath := printf "/notes/%v" .id -}}
+    {{- if $.Authz.Can "DELETE" $delPath}}
+    <button hx-delete="{{$delPath}}" hx-target="#notes" hx-swap="outerHTML">Delete</button>
+    {{- end}}
+  </li>
+  {{else}}
+  <li>No notes yet.</li>
+  {{end}}
+</ul>
+{{end}}
+
+{{define "GET /notes"}}
+{{- meta "authz" "authenticated" -}}
+{{template "note-list" .}}
+{{end}}
+
+{{define "POST /notes"}}
+{{- meta "authz" "allow member" -}}
+{{.Req.ParseForm}}
+{{$title := .Req.FormValue "title"}}
+{{if eq $title ""}}{{.Resp.RespondWith 400 "title is required"}}{{end}}
+{{$_ := .DB.Exec "INSERT INTO notes (owner, title) VALUES (?, ?)" .Authz.User $title}}
+{{/* Commit before re-rendering so .Authz.Can sees the newly inserted row on its DB connection. */}}
+{{$_ := .DB.Commit}}
+{{template "note-list" .}}
+{{end}}
+
+{{define "DELETE /notes/{id}"}}
+{{- meta "authz"
+  "allow admin"
+  "query SELECT 1 FROM notes WHERE id = ? AND owner = ?"
+  "params id user"
+-}}
+{{$_ := .DB.Exec "DELETE FROM notes WHERE id = ?" (.Req.PathValue "id")}}
+{{template "note-list" .}}
+{{end}}
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Auth (Native ReBAC) + HTMX</title>
+  <link rel="stylesheet" href="/assets/app.css">
+  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+</head>
+<body>
+  <h1>Notes (Native ReBAC Auth)</h1>
+  <p>
+    {{if .Authz.User}}
+      Signed in as <strong>{{.Authz.User}}</strong>
+      {{if .Authz.HasRole "admin"}}<span>(admin)</span>{{else}}<span>(member)</span>{{end}}
+    {{else}}
+      Anonymous — send <code>X-Remote-User: alice</code> (admin), <code>bob</code> (member), or <code>carol</code> (member) from a trusted proxy.
+    {{end}}
+  </p>
+
+  {{if .Authz.Can "POST" "/notes"}}
+  <form hx-post="/notes" hx-target="#notes" hx-swap="outerHTML">
+    <input name="title" placeholder="New note" required>
+    <button type="submit">Add note</button>
+  </form>
+  {{end}}
+
+  {{if .Authz.Can "GET" "/notes"}}
+  {{template "note-list" .}}
+  {{end}}
+</body>
+</html>

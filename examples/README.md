@@ -31,6 +31,7 @@ the listed URL.
 | [`embedded`](./embedded/) | Single-binary deployment with `//go:embed` (custom build) | `mise run example-embedded` | 9005 | <http://localhost:9005/> |
 | [`dotprovider`](./dotprovider/) | Custom dot provider exposing Go code to templates (custom build) | `mise run example-dotprovider` | 9006 | <http://localhost:9006/> |
 | [`datastar`](./datastar/) | Datastar client + SSE `datastar-patch-elements` (shared SQLite counter) | `mise run example-datastar` | 9007 | <http://localhost:9007/> |
+| [`authz`](./authz/) | Native ReBAC authz middleware + `.Authz.Can` synced with HTMX UI and SQLite | `mise run example-authz` | 9008 | <http://localhost:9008/> |
 
 ## How these are wired
 

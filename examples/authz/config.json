@@ -1,0 +1,27 @@
+{
+  "providers": [
+    {
+      "type": "authz",
+      "name": "Authz",
+      "user_header": "X-Remote-User",
+      "trusted_proxies": ["127.0.0.1", "::1"],
+      "user_roles": {
+        "alice": ["admin"],
+        "bob": ["member"],
+        "carol": ["member"]
+      },
+      "driver": "sqlite3",
+      "connstr": "file:./authz.sqlite?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+    },
+    {
+      "type": "sql",
+      "name": "DB",
+      "driver": "sqlite3",
+      "connstr": "file:./authz.sqlite?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+    }
+  ],
+  "controller": {
+    "type": "os",
+    "path": "templates"
+  }
+}
