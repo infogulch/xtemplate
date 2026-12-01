@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Relative template path resolution (`./` and `../`) for `{{template}}` and `.X.Template` (including pipelines and `try .X "Template"`), rejecting paths that escape the template root. (#89)
+
 ### Changed
 
 - Default `Minify` to `false` so parse, validation, and runtime template errors preserve original source line numbers; opt in with `minify: true` / `--minify`. (#111)

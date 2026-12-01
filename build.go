@@ -223,6 +223,9 @@ func (b *builder) addTemplateHandler(path_ string) error {
 
 	// add parsed templates, register handlers
 	for name, tree := range newtemplates {
+		if err := rewriteRelativeTemplates(path_, tree); err != nil {
+			return err
+		}
 		if b.templates.Lookup(name) != nil {
 			b.config.Logger.Debug("overriding named template", slog.String("name", name), slog.String("file", path_))
 		}

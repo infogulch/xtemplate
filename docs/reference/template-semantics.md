@@ -49,12 +49,18 @@ Later definitions with the same name override earlier ones (logged at debug). Th
 ## Invoking templates
 
 ```html
-<!-- by file path (leading slash, include extension) -->
+<!-- by root-relative file path (leading slash, include extension) -->
 {{template "/shared/.head.html" .}}
+
+<!-- by relative path from the current file (./ or ../) -->
+{{template "./.card.html" .}}
+{{template "../shared/.head.html" .}}
 
 <!-- by defined name -->
 {{template "navbar" .}}
 ```
+
+Explicit `./` and `../` prefixes resolve relative to the directory of the source file containing the call (both in `{{template}}` and in direct `.X.Template` / `$.X.Template` / `try .X "Template"` calls). Escaping above the template root is an error. Bare names without `./` or `../` remain global namespace lookups.
 
 Pass `.` (or a narrowed value) so nested templates keep the fields they need. Re-rendering a path template after a mutation is a common pattern:
 
