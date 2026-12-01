@@ -88,6 +88,48 @@ func (config Config) Instance() (_ *Instance, err error) {
 	return config.buildInstance()
 }
 
+// Check validates templates, routes, providers, and config without running
+// provider Initializers or INIT templates (safe for offline CI and editors).
+// Forces Minify to false so diagnostics report original file and line numbers.
+func (config Config) Check() error {
+	config.SetDefaults()
+	config.cloneSlices()
+	noMinify := false
+	config.Minify = &noMinify
+	config.Precompress = nil
+
+	if config.TemplateFS == nil {
+		if _, err := config.MaterializeController(""); err != nil {
+			return errors.Join(err, onCloseFunc(&config.onClose)())
+		}
+		ctrl := config.Controller
+		config.Controller = nil
+		config.ControllerRaw = nil
+		opts, err := ctrl.Init(config.Ctx, config.Logger)
+		if err != nil {
+			return errors.Join(fmt.Errorf("xtemplate: controller init: %w", err), onCloseFunc(&config.onClose)())
+		}
+		if _, err := config.Options(opts...); err != nil {
+			return errors.Join(err, onCloseFunc(&config.onClose)())
+		}
+		if config.TemplateFS == nil {
+			return errors.Join(
+				fmt.Errorf("xtemplate: Check requires a local template FS (pass --templates-dir / WithTemplateDir, or use an os/watchfs controller)"),
+				onCloseFunc(&config.onClose)(),
+			)
+		}
+	} else {
+		config.Controller = nil
+		config.ControllerRaw = nil
+	}
+
+	inst, err := config.build(true)
+	if err != nil {
+		return err
+	}
+	return inst.Close()
+}
+
 // invokeOnClose runs onClose callbacks in reverse order (same as Instance.Close).
 func onCloseFunc(fns *[]func() error) func() error {
 	return func() (err error) {
@@ -100,7 +142,11 @@ func onCloseFunc(fns *[]func() error) func() error {
 
 // buildInstance builds an Instance from an already-resolved config.
 // Callers must ensure TemplateFS is set and Controller / ControllerRaw are nil.
-func (config *Config) buildInstance() (_ *Instance, err error) {
+func (config *Config) buildInstance() (*Instance, error) {
+	return config.build(false)
+}
+
+func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 	start := time.Now()
 
 	inst := &Instance{
@@ -266,26 +312,28 @@ func (config *Config) buildInstance() (_ *Instance, err error) {
 			}
 		}
 
-		// Process all providers for initialization and closing.
-		allProviders := slices.Concat([]Provider{dcInstance, dcReq, dcVars, dcResp, dcFlush}, userProviders)
-		for _, p := range allProviders {
-			if di, ok := p.(Initializer); ok {
-				start := time.Now()
-				err := di.Init(build.config.Ctx)
-				build.config.Logger.Debug("initialized provider", "name", providerName(p), "type", reflect.TypeOf(p).String(), "duration", time.Since(start))
-				if err != nil {
-					return nil, fmt.Errorf("failed to initialize provider %s: %w", providerName(p), err)
-				}
-			}
-			// Any provider that implements Closer is added to the close list after initialization.
-			if dc, ok := p.(Closer); ok {
-				inst.config.onClose = append(inst.config.onClose, func() error {
-					err := dc.Close()
+		if !checkOnly {
+			// Process all providers for initialization and closing.
+			allProviders := slices.Concat([]Provider{dcInstance, dcReq, dcVars, dcResp, dcFlush}, userProviders)
+			for _, p := range allProviders {
+				if di, ok := p.(Initializer); ok {
+					start := time.Now()
+					err := di.Init(build.config.Ctx)
+					build.config.Logger.Debug("initialized provider", "name", providerName(p), "type", reflect.TypeOf(p).String(), "duration", time.Since(start))
 					if err != nil {
-						err = fmt.Errorf("failed to close provider %s (%T): %w", providerName(p), p, err)
+						return nil, fmt.Errorf("failed to initialize provider %s: %w", providerName(p), err)
 					}
-					return err
-				})
+				}
+				// Any provider that implements Closer is added to the close list after initialization.
+				if dc, ok := p.(Closer); ok {
+					inst.config.onClose = append(inst.config.onClose, func() error {
+						err := dc.Close()
+						if err != nil {
+							err = fmt.Errorf("failed to close provider %s (%T): %w", providerName(p), p, err)
+						}
+						return err
+					})
+				}
 			}
 		}
 	}
@@ -312,15 +360,18 @@ func (config *Config) buildInstance() (_ *Instance, err error) {
 		return nil, err
 	}
 
-	// Wrap router with Middleware providers in config slice order (first = outermost),
-	// keeping CrossOriginProtection at the outer edge outside the provider list.
+	// Validate CrossOrigin config (and wrap router when not checkOnly).
 	var h http.Handler = build.router
-	for _, mw := range slices.Backward(middlewares) {
-		wrapped := mw.Wrap(h)
-		if wrapped == nil {
-			return nil, fmt.Errorf("xtemplate: middleware provider %T Wrap returned nil handler", mw)
+	if !checkOnly {
+		// Wrap router with Middleware providers in config slice order (first = outermost),
+		// keeping CrossOriginProtection at the outer edge outside the provider list.
+		for _, mw := range slices.Backward(middlewares) {
+			wrapped := mw.Wrap(h)
+			if wrapped == nil {
+				return nil, fmt.Errorf("xtemplate: middleware provider %T Wrap returned nil handler", mw)
+			}
+			h = wrapped
 		}
-		h = wrapped
 	}
 	if build.config.CrossOrigin.Disabled {
 		build.handler = h
@@ -335,6 +386,10 @@ func (config *Config) buildInstance() (_ *Instance, err error) {
 			cop.AddInsecureBypassPattern(pattern)
 		}
 		build.handler = cop.Handler(h)
+	}
+
+	if checkOnly {
+		return build.Instance, nil
 	}
 
 	{

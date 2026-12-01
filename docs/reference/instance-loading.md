@@ -29,6 +29,8 @@ After templates are parsed and providers' `Prototype()` types are assembled, xte
 - Existence of `{{template "name"}}` targets and literal `.X.Template "name"` targets (including resolved `./` and `../` relative paths).
 - Route pattern syntax and conflicts on `ServeMux`.
 
+Run `xtemplate check` to execute this validation offline in CI or editor hooks without running provider `Initializer`s or `INIT` templates.
+
 ### Initialization templates
 
 Any template whose name begins with `INIT ` (note the trailing space) is an initialization template. After the instance is fully built each initialization template is executed once with a synthetic request and the **buffered** dot context (`.Resp` is available; `.Flush` is not). Its output is discarded. An error fails the load (or reload), so the previous instance stays live if this was a reload.

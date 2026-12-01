@@ -1,9 +1,12 @@
 package xtemplate
 
 import (
+	"context"
+	"errors"
 	"iter"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -253,4 +256,77 @@ func TestValidateTemplates(t *testing.T) {
 			}
 		})
 	}
+}
+
+type failIfInitProvider struct {
+	inited *atomic.Bool
+}
+
+func (p *failIfInitProvider) FieldName() string { return "DB" }
+func (p *failIfInitProvider) Prototype() any    { return &sampleShop{} }
+func (p *failIfInitProvider) Value(http.ResponseWriter, *http.Request) (any, error) {
+	return &sampleShop{}, nil
+}
+func (p *failIfInitProvider) Init(context.Context) error {
+	p.inited.Store(true)
+	return errors.New("should not run Init in Check")
+}
+
+func TestConfigCheck_OfflineAndAccurateLineNumbers(t *testing.T) {
+	var inited atomic.Bool
+
+	t.Run("valid templates skip Init and INIT execution", func(t *testing.T) {
+		cfg, err := New().Options(
+			WithTemplateFS(newMemFS(t, map[string]string{
+				"index.html": `{{.DB.Items}}`,
+				".init.html": `{{define "INIT fail"}}{{failf "must not run in Check"}}{{end}}`,
+			})),
+			WithProvider(func() Provider { return &failIfInitProvider{inited: &inited} }),
+			WithMinify(true),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.Check(); err != nil {
+			t.Fatalf("Check() = %v, want nil", err)
+		}
+		if inited.Load() {
+			t.Fatal("Check() invoked Initializer.Init; must remain offline")
+		}
+	})
+
+	t.Run("reports accurate line numbers even when WithMinify(true)", func(t *testing.T) {
+		cfg, err := New().Options(
+			WithTemplateFS(newMemFS(t, map[string]string{
+				"index.html": "<div>\n  <p>ok</p>\n  <p>{{.DB.BadMethod}}</p>\n</div>\n",
+			})),
+			WithProvider(func() Provider { return &failIfInitProvider{inited: &inited} }),
+			WithMinify(true),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = cfg.Check()
+		if err == nil {
+			t.Fatal("Check() = nil, want error")
+		}
+		if !strings.Contains(err.Error(), "/index.html:3") || !strings.Contains(err.Error(), "BadMethod") {
+			t.Errorf("Check() error = %q, want /index.html:3 and BadMethod", err.Error())
+		}
+	})
+
+	t.Run("catches duplicate routes", func(t *testing.T) {
+		cfg, err := New().Options(
+			WithTemplateFS(newMemFS(t, map[string]string{
+				"a.html": `{{define "GET /dup"}}1{{end}}`,
+				"b.html": `{{define "GET /dup"}}2{{end}}`,
+			})),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.Check(); err == nil {
+			t.Fatal("Check() = nil, want duplicate route error")
+		}
+	})
 }
