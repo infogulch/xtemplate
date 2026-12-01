@@ -1,6 +1,6 @@
 # How to create a custom provider
 
-If your app needs dot fields, HTTP middleware, or instance lifecycle hooks not covered by the [core providers](../reference/glossary.md#providers), implement a provider: a component that implements one or more capability interfaces (`DotProvider`, `Middleware`, `Initializer`, `Closer`).
+If your app needs dot fields, HTTP middleware, build-time route/metadata inspection, or instance lifecycle hooks not covered by the [core providers](../reference/glossary.md#providers), implement a provider: a component that implements one or more capability interfaces (`DotProvider`, `Middleware`, `MetaHandler`, `Initializer`, `Closer`).
 
 A complete runnable example: [`examples/dotprovider`](../../examples/dotprovider/).
 
@@ -52,6 +52,27 @@ type Middleware interface {
 ```
 
 A provider may implement `Middleware` alone (no dot field), `DotProvider` alone, or both (e.g. middleware sets a header and stores request state in `r.Context()` that `DotProvider.Value` exposes to templates).
+
+### `MetaHandler` (inspect routes and `{{meta}}`)
+
+Implement `MetaHandler` to inspect all registered routes (templates, SSE, static files, `WithHandler`) and consume top-level `{{meta "<name>" args...}}` declarations from route templates and hidden files (where `RouteInfo.Pattern == ""`). `HandleMeta` runs once per instance build and during `Config.Check()` before `Initializer.Init`, so validation works offline. Return the meta key names your provider handles; any meta key present in templates that no `MetaHandler` claims fails the build closed.
+
+```go
+type Meta struct {
+	Name string
+	Args []string
+}
+
+type RouteInfo struct {
+	Pattern string // ServeMux pattern, or "" for hidden files with meta
+	Path    string // template/static path, or "" for WithHandler
+	Meta    []Meta
+}
+
+type MetaHandler interface {
+	HandleMeta([]RouteInfo) (handled []string, err error)
+}
+```
 
 ### `Initializer`, `Finalizer`, and `Closer`
 
