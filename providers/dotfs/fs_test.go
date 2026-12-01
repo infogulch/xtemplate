@@ -117,17 +117,22 @@ func TestInit_NonWritableWrapsReadOnly(t *testing.T) {
 
 func TestWritableFalse_ReceiveFilesUnknownField(t *testing.T) {
 	dataFS := newMemFS(t, nil)
-	inst := buildInstance(t,
-		map[string]string{
-			"routes.html": `{{define "POST /upload"}}{{.FS.ReceiveFiles "uploads" 10 1000}}{{end}}`,
-		},
+	tplFS := newMemFS(t, map[string]string{
+		"routes.html": `{{define "POST /upload"}}{{.FS.ReceiveFiles "uploads" 10 1000}}{{end}}`,
+	})
+	cfg, err := xtemplate.New().Options(
+		xtemplate.WithTemplateFS(tplFS),
 		dotfs.WithFs("FS", dataFS),
 	)
-
-	body, ctype := multipartBody(t, map[string]string{"title": "hi"}, nil)
-	w := postUpload(inst, body, ctype)
-	if w.Code == http.StatusOK {
-		t.Fatalf("status = %d, want error (ReceiveFiles not on read-only DotFs)", w.Code)
+	if err != nil {
+		t.Fatalf("Options: %v", err)
+	}
+	_, err = cfg.Instance()
+	if err == nil {
+		t.Fatal("Instance: want build error (ReceiveFiles not on read-only DotFs), got nil")
+	}
+	if !strings.Contains(err.Error(), "ReceiveFiles") {
+		t.Errorf("error = %v, want mention of ReceiveFiles", err)
 	}
 }
 

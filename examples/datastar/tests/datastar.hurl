@@ -1,13 +1,12 @@
 # Landing page serves Datastar from static assets and opens a live stream.
-# (Minify may drop quotes around simple attribute values: id=counter.)
 GET http://localhost:8080/
 
 HTTP 200
 [Asserts]
 body contains "Datastar + xtemplate"
 body contains "datastar.js"
-body contains "id=counter"
-body contains "id=count"
+body contains "id=\"counter\""
+body contains "id=\"count\""
 body contains "@post('/inc')"
 body contains "@post('/dec')"
 body contains "@get('/stream'"

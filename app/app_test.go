@@ -2,6 +2,8 @@ package app
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/infogulch/xtemplate"
@@ -28,16 +30,16 @@ func TestArgsMinifyDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig error: %v", err)
 	}
-	if config.Minify == nil || !*config.Minify {
-		t.Errorf("Minify = %v, want non-nil true by default", config.Minify)
+	if config.Minify == nil || *config.Minify {
+		t.Errorf("Minify = %v, want non-nil false by default", config.Minify)
 	}
 
-	config, err = LoadConfig([]string{"--minify=false"})
+	config, err = LoadConfig([]string{"--minify"})
 	if err != nil {
 		t.Fatalf("LoadConfig error: %v", err)
 	}
-	if config.Minify == nil || *config.Minify {
-		t.Errorf("Minify = %v, want non-nil false when --minify=false", config.Minify)
+	if config.Minify == nil || !*config.Minify {
+		t.Errorf("Minify = %v, want non-nil true when --minify", config.Minify)
 	}
 }
 
@@ -52,15 +54,15 @@ func TestLoadConfig_NoControllers(t *testing.T) {
 }
 
 func TestLoadConfig_JSONApplied(t *testing.T) {
-	config, err := LoadConfig([]string{"-c", `{"minify":false,"listen":":9999"}`})
+	config, err := LoadConfig([]string{"-c", `{"minify":true,"listen":":9999"}`})
 	if err != nil {
 		t.Fatalf("LoadConfig error: %v", err)
 	}
 	if config.Listen != ":9999" {
 		t.Errorf("Listen = %q, want %q (from JSON arg)", config.Listen, ":9999")
 	}
-	if config.Minify == nil || *config.Minify {
-		t.Errorf("Minify = %v, want non-nil false (from JSON arg)", config.Minify)
+	if config.Minify == nil || !*config.Minify {
+		t.Errorf("Minify = %v, want non-nil true (from JSON arg)", config.Minify)
 	}
 }
 
@@ -203,4 +205,49 @@ func TestLoadConfig_ExplicitUnregisteredControllerErrors(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for explicit unregistered --controller-type")
 	}
+}
+
+func TestCheck_CLI(t *testing.T) {
+	t.Run("valid positional dir", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(`<p>{{.Req.URL.Path}}</p>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := Check([]string{dir}); err != nil {
+			t.Fatalf("Check(%s) = %v, want nil", dir, err)
+		}
+	})
+
+	t.Run("invalid template reports file and line", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("line1\n{{.Req.BogusMethod}}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := Check([]string{"--templates-dir", dir})
+		if err == nil {
+			t.Fatal("Check = nil, want validation error")
+		}
+		if !strings.Contains(err.Error(), "/index.html:2") || !strings.Contains(err.Error(), "BogusMethod") {
+			t.Errorf("error = %q, want /index.html:2 and BogusMethod", err.Error())
+		}
+	})
+
+	t.Run("validates config file with os controller", func(t *testing.T) {
+		dir := t.TempDir()
+		tplDir := filepath.Join(dir, "tpl")
+		if err := os.MkdirAll(tplDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tplDir, "index.html"), []byte(`{{template "missing" .}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfgPath := filepath.Join(dir, "config.json")
+		if err := os.WriteFile(cfgPath, []byte(`{"controller":{"type":"os","path":"`+tplDir+`"}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := Check([]string{"-f", cfgPath})
+		if err == nil || !strings.Contains(err.Error(), `undefined template "missing"`) {
+			t.Fatalf("Check(-f) = %v, want undefined template error", err)
+		}
+	})
 }

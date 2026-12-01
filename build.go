@@ -27,8 +27,9 @@ import (
 
 type builder struct {
 	*Instance
-	m      *minify.M
-	router *http.ServeMux
+	m             *minify.M
+	router        *http.ServeMux
+	templateKinds map[string]templateDotKind
 }
 
 type InstanceStats struct {
@@ -223,6 +224,9 @@ func (b *builder) addTemplateHandler(path_ string) error {
 
 	// add parsed templates, register handlers
 	for name, tree := range newtemplates {
+		if err := rewriteRelativeTemplates(path_, tree); err != nil {
+			return err
+		}
 		if b.templates.Lookup(name) != nil {
 			b.config.Logger.Debug("overriding named template", slog.String("name", name), slog.String("file", path_))
 		}
@@ -238,8 +242,10 @@ func (b *builder) addTemplateHandler(path_ string) error {
 			// don't register routes to hidden files
 			_, file := filepath.Split(path_)
 			if len(file) > 0 && file[0] == '.' {
+				b.templateKinds[name] = dotKindDynamic
 				continue
 			}
+			b.templateKinds[name] = dotKindBuffer
 			// strip the extension from the handled path
 			routePath := strings.TrimSuffix(path_, b.config.TemplateExtension)
 			// files named 'index' handle requests to the directory
@@ -265,13 +271,20 @@ func (b *builder) addTemplateHandler(path_ string) error {
 			method, routePath := matches[1], matches[2]
 			if method == "SSE" {
 				// Pseudo-method: flushing handler registered as GET.
+				b.templateKinds[name] = dotKindFlusher
 				pattern = "GET " + routePath
 				handler = flushingTemplateHandler(b.Instance, tmpl)
 			} else {
+				b.templateKinds[name] = dotKindBuffer
 				pattern = method + " " + routePath
 				handler = bufferingTemplateHandler(b.Instance, tmpl)
 			}
 		} else {
+			if strings.HasPrefix(name, "INIT ") {
+				b.templateKinds[name] = dotKindBuffer
+			} else {
+				b.templateKinds[name] = dotKindDynamic
+			}
 			continue
 		}
 

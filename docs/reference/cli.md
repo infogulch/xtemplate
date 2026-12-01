@@ -48,7 +48,7 @@ When both JSON `"controller"."type"` and `--controller-type` are set, **CLI wins
 |---|---|---|---|
 | `-t`, `--templates-dir`, `--template-dir` | `os`, `watchfs`, `git` (subdir) | `templates` | Path on that controller |
 | `--template-ext` | always | `.html` | Extension for path-template files |
-| `-m`, `--minify` | always | `true` | Minify HTML templates at load (`--minify=false` to disable) |
+| `-m`, `--minify` | always | `false` | Minify HTML templates at load (`--minify` to enable) |
 | `--precompress` | always | none | Pre-compress static files (`gzip`, `zstd`, `br`; repeatable) |
 | `--ldelim` / `--rdelim` | always | `{{` / `}}` | Template delimiters |
 
@@ -61,6 +61,23 @@ When both JSON `"controller"."type"` and `--controller-type` are set, **CLI wins
 | `--git-repo` | `git` | required | Repository URL or path |
 | `--git-ref` | `git` | (remote default) | Branch / tag / ref |
 | `--git-interval` | `git` | `15s` | Poll interval |
+
+## Validation (`xtemplate check`)
+
+`xtemplate check` validates templates, routes, and provider references offline (without starting a server, calling provider `Initializer`s, or executing `INIT` templates) and exits non-zero on error. It forces `minify=false` so errors report exact file and line numbers.
+
+Accepts all standard config flags (`-f`, `-c`, `-t`, `--template-ext`, `--ldelim`, `--rdelim`) plus an optional leading template directory path:
+
+```shell
+# Validate templates in ./templates
+./xtemplate check
+
+# Validate a specific directory
+./xtemplate check ./public
+
+# Validate templates against providers declared in config.json (CI / editor hook)
+./xtemplate check -f config.json
+```
 
 ## Examples
 

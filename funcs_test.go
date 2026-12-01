@@ -174,6 +174,30 @@ func TestFuncTry(t *testing.T) {
 			t.Error("expected an error for non-callable value with no method name")
 		}
 	})
+
+	t.Run("variadic func with nil arguments", func(t *testing.T) {
+		fn := func(prefix string, args ...any) (int, error) {
+			if prefix != "q" {
+				return 0, fmt.Errorf("unexpected prefix %q", prefix)
+			}
+			for i, a := range args {
+				if i == 0 && a != nil {
+					return 0, fmt.Errorf("args[0] = %#v, want nil", a)
+				}
+				if i == 2 && a != nil {
+					return 0, fmt.Errorf("args[2] = %#v, want nil", a)
+				}
+			}
+			return len(args), nil
+		}
+		res, err := FuncTry(fn, "q", nil, "x", nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !res.OK() || res.Value != 3 {
+			t.Fatalf("got OK=%v Value=%v Error=%v, want OK=true Value=3", res.OK(), res.Value, res.Error)
+		}
+	})
 }
 
 func TestFuncIdx(t *testing.T) {

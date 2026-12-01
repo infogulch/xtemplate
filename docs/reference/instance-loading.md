@@ -19,7 +19,17 @@ Each matching file under the template root is read once, optionally minified, an
 
 ### Minification
 
-When `minify` is true (the default), HTML sources for path templates are minified at load time with [tdewolff/minify](https://github.com/tdewolff/minify) before parse. This is a build-time transform of the template controller, not a per-response filter.
+When `minify` is true (default `false`), HTML sources for path templates are minified at load time with [tdewolff/minify](https://github.com/tdewolff/minify) before parse. Minification is off by default so parse, validation, and runtime errors preserve original file and line numbers. This is a build-time transform of the template controller, not a per-response filter.
+
+### Static validation
+
+After templates are parsed and providers' `Prototype()` types are assembled, xtemplate walks every parsed template tree to validate:
+
+- Field and method chains on `.` and `$` against registered `DotProvider` prototypes (with graceful fallback for dynamic `map` / interface values and polymorphic reusable `{{define}}` templates).
+- Existence of `{{template "name"}}` targets and literal `.X.Template "name"` targets (including resolved `./` and `../` relative paths).
+- Route pattern syntax and conflicts on `ServeMux`.
+
+Run `xtemplate check` to execute this validation offline in CI or editor hooks without running provider `Initializer`s or `INIT` templates.
 
 ### Initialization templates
 

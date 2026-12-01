@@ -56,8 +56,8 @@ func TestParseCaddyfile_Defaults(t *testing.T) {
 	if m.LDelim != "{{" || m.RDelim != "}}" {
 		t.Errorf("delimiters = %q %q, want {{ }}", m.LDelim, m.RDelim)
 	}
-	if m.Minify == nil || !*m.Minify {
-		t.Errorf("Minify = %v, want non-nil true by default", m.Minify)
+	if m.Minify == nil || *m.Minify {
+		t.Errorf("Minify = %v, want non-nil false by default", m.Minify)
 	}
 }
 
@@ -68,7 +68,7 @@ func TestParseCaddyfile_AllOptions(t *testing.T) {
 		}
 		template_extension .gohtml
 		delimiters [[ ]]
-		minify false
+		minify true
 		precompress gzip br
 	}`)
 
@@ -91,8 +91,8 @@ func TestParseCaddyfile_AllOptions(t *testing.T) {
 	if m.LDelim != "[[" || m.RDelim != "]]" {
 		t.Errorf("delimiters = %q %q, want [[ ]]", m.LDelim, m.RDelim)
 	}
-	if m.Minify == nil || *m.Minify {
-		t.Errorf("Minify = %v, want non-nil false", m.Minify)
+	if m.Minify == nil || !*m.Minify {
+		t.Errorf("Minify = %v, want non-nil true", m.Minify)
 	}
 	if !equalStrings(m.Precompress, []string{"gzip", "br"}) {
 		t.Errorf("Precompress = %v, want [gzip br]", m.Precompress)

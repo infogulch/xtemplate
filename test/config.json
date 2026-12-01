@@ -1,4 +1,5 @@
 {
+  "minify": true,
   "providers": [
     {
       "type": "fs",

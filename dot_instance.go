@@ -47,9 +47,19 @@ func (d DotX) StaticFileHash(urlpath string) (string, error) {
 	return fileinfo.hash, nil
 }
 
-// Template invokes the template name with the given dot value, returning the
-// result as a html string.
-func (c DotX) Template(name string, dot any) (template.HTML, error) {
+// Template invokes the named template with the given dot value, returning the
+// result as an HTML string.
+//
+// Relative paths prefixed with "./" or "../" resolve against base (the caller's
+// template file path). Template calls to .X.Template, $.X.Template, and
+// try .X "Template" automatically prepend the current file path as base at
+// parse time, so templates write {{.X.Template "name" .}}.
+func (c DotX) Template(base, name string, dot any) (template.HTML, error) {
+	name, err := resolveRelTemplatePath(base, name)
+	if err != nil {
+		return "", err
+	}
+
 	buf := bufPool.Get().(*bytes.Buffer)
 	buf.Reset()
 	defer bufPool.Put(buf)

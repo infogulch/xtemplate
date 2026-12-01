@@ -90,8 +90,11 @@ Examples:
     Use git controller:
     ❯ %[3]s --controller-type git --git-repo https://example.com/site.git
 
-    Parse template files matching a custom extension; disable minify:
-    ❯ %[3]s --template-ext ".go.html" --minify=false`, controllers, def, os.Args[0])
+    Parse template files matching a custom extension; enable minify:
+    ❯ %[3]s --template-ext ".go.html" --minify
+
+    Validate templates, routes, and provider references without starting a server:
+    ❯ %[3]s check -f config.json`, controllers, def, os.Args[0])
 }
 
 // version is stamped at build time for releases via
@@ -137,13 +140,42 @@ func (Config) Version() string {
 //
 //	app.Main(xtemplate.WithFooConfig())
 func Main(overrides ...xtemplate.Option) {
-	config, err := LoadConfig(nil)
+	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "check" {
+		if err := Check(args[1:], overrides...); err != nil {
+			fmt.Fprintf(os.Stderr, "%v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+	config, err := LoadConfig(args)
 	if err != nil {
 		// Logger may not be ready; print to stderr.
 		fmt.Fprintf(os.Stderr, "failed to load configuration: %v\n", err)
 		os.Exit(1)
 	}
 	Serve(config, overrides...)
+}
+
+// Check loads configuration from args, applies overrides, and validates
+// templates, routes, and providers offline (without running provider
+// Initializers or INIT templates). Accepts the same flags as Serve plus an
+// optional leading template directory path (e.g. `xtemplate check ./templates`).
+func Check(args []string, overrides ...xtemplate.Option) error {
+	var extra []xtemplate.Option
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		extra = append(extra, xtemplate.WithTemplateDir(args[0]))
+		args = args[1:]
+	}
+	config, err := LoadConfig(args)
+	if err != nil {
+		return err
+	}
+	if _, err := config.Options(append(extra, overrides...)...); err != nil {
+		return err
+	}
+	config.Logger = slog.New(slog.DiscardHandler)
+	return config.Check()
 }
 
 // LoadConfig merges configuration: CLI flags > inline JSON > files > defaults.

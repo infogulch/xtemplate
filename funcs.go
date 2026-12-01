@@ -293,13 +293,16 @@ func FuncTry(fn any, args ...any) (*result, error) {
 	} else if !fnv.Type().Out(n - 1).AssignableTo(reflect.TypeOf((*error)(nil)).Elem()) {
 		return nil, fmt.Errorf("cannot call func whose last arg is not error")
 	}
-	reflectArgs := []reflect.Value{}
+	reflectArgs := make([]reflect.Value, 0, len(args))
+	fnType := fnv.Type()
 	for i, a := range args {
 		var arg reflect.Value
 		if a != nil {
 			arg = reflect.ValueOf(a)
+		} else if fnType.IsVariadic() && i >= fnType.NumIn()-1 {
+			arg = reflect.New(fnType.In(fnType.NumIn() - 1).Elem()).Elem()
 		} else {
-			arg = reflect.New(fnv.Type().In(i)).Elem()
+			arg = reflect.New(fnType.In(i)).Elem()
 		}
 		reflectArgs = append(reflectArgs, arg)
 	}

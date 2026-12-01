@@ -7,8 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Build-time static template validator checking `.` / `$` field and method chains against `DotProvider.Prototype()` types and verifying `{{template}}` / literal `.X.Template` targets exist, with `file:line` diagnostics. (#129)
+- `xtemplate check` CLI subcommand (and `Config.Check()` / `app.Check()`) for offline validation in CI and editor hooks without running provider `Initializer`s or `INIT` templates. (#129)
+- Relative template path resolution (`./` and `../`) for `{{template}}` and `.X.Template` (including pipelines and `try .X "Template"`), rejecting paths that escape the template root. (#89)
+
 ### Changed
 
+- Default `Minify` to `false` so parse, validation, and runtime template errors preserve original source line numbers; opt in with `minify: true` / `--minify`. (#111)
 - **BREAKING**: Redesigned `Provider` as a capability-interface model (`type Provider any`), splitting dot-field contribution into `DotProvider` (`FieldName`, `Prototype`, `Value`) and adding `Middleware` (`Wrap(http.Handler) http.Handler`) alongside `Initializer`, `Finalizer`, and `Closer`. Every configured provider is validated at `Instance` build time to implement at least one of `DotProvider`, `Middleware`, `Initializer`, or `Closer`. `Middleware` providers wrap the router in config slice order (first = outermost), inside `CrossOriginProtection`. Caddyfile `provider <type> [<field>] { }` makes `<field>` optional for middleware-only providers. (#127)
 
 ### Fixed
