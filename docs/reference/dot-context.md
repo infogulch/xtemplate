@@ -217,6 +217,96 @@ Typical field name: `.Email`. Config requires `host` and `from` (default sender)
 
 `Send(to, subject, body, extra…)` delivers one message and returns the generated Message-ID. `to` is a single address string or a list of address strings (each string is one RFC 5322 address; recipients are not split on commas). Optional final map keys: `cc`, `bcc` (same shape as `to`), `from` (override default sender), `replyTo`, `text` (plaintext alternative). Unknown keys and wrong value types error.
 
+### Native ReBAC authorization with `authz`
+
+Package: [`providers/dotauthz`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotauthz). Provider type: `"authz"`. Combines `MetaHandler`, `Middleware`, and `DotProvider` to enforce fail-closed HTTP authorization alongside `.Authz` template helpers.
+
+- **Ops-only config**: `user_header` (default `X-Remote-User`), optional `roles_header` (comma-separated roles), `trusted_proxies` (IPs or CIDRs; empty means all requests are anonymous), `user_roles` (static user-to-role map), and SQL `driver` / `connstr` (or Go `DB` / `Check`).
+- **Fail-closed coverage**: every registered route (templates, SSE, static files, and `WithHandler`) must match a compiled rule at build time and during `xtemplate check`. Use ServeMux catch-all patterns (e.g. `{{meta "authz" "authenticated /"}}` or `{{meta "authz" "public GET /"}}` in `.authz.html`) when you want an explicit default.
+
+JSON:
+
+```json
+{
+  "type": "authz",
+  "name": "Authz",
+  "user_header": "X-Remote-User",
+  "trusted_proxies": ["127.0.0.1", "::1"],
+  "user_roles": { "alice": ["admin"], "bob": ["member"] },
+  "driver": "sqlite3",
+  "connstr": "file:./app.sqlite"
+}
+```
+
+Caddyfile:
+
+```Caddyfile
+provider authz Authz {
+	user_header     X-Remote-User
+	trusted_proxies 127.0.0.1 ::1
+	user_roles      alice admin
+	user_roles      bob member
+	driver          sqlite3
+	connstr         file:./app.sqlite
+}
+```
+
+Declare shared role hierarchy and static/subtree rules in a hidden template file (e.g. `templates/.authz.html`), and colocate route rules on each route template:
+
+```html
+{{/* templates/.authz.html */}}
+{{- meta "authz"
+  "role admin member"
+  "public GET /assets/"
+-}}
+```
+
+```html
+{{/* templates/index.html */}}
+{{- meta "authz" "public" -}}
+
+{{define "POST /notes"}}
+{{- meta "authz" "allow member" -}}
+...
+{{end}}
+
+{{define "DELETE /notes/{id}"}}
+{{- meta "authz"
+  "allow admin"
+  "query SELECT 1 FROM notes WHERE id = ? AND owner = ?"
+  "params id user"
+-}}
+...
+{{end}}
+```
+
+`{{meta "authz" ...}}` clauses:
+
+| Clause | Where | Meaning |
+|---|---|---|
+| `"public"` / `"public <pattern>"` | route / hidden file | Allow all requests including anonymous |
+| `"authenticated"` / `"authenticated <pattern>"` | route / hidden file | Allow any authenticated non-empty user |
+| `"deny"` / `"deny <pattern>"` | route / hidden file | Always deny (401 anon / 403 authed) while satisfying coverage |
+| `"check"` / `"check <pattern>"` | route / hidden file | Authorize via Go `DotAuthzConfig.Check` hook |
+| `"role <parent> <child...>"` | hidden file only | Transitive role hierarchy (`parent` implies `child...`) |
+| `"pattern <mux-pattern>"` | hidden file only | Target Go `ServeMux` pattern for following clauses in the same `meta` call |
+| `"allow <roles...>"` | route or after `"pattern"` | Allow users holding any listed role (expanded via hierarchy) |
+| `"query <sql>"` | route or after `"pattern"` | SQL boolean existence/ownership check (first column truthy grants access) |
+| `"role_query <sql>"` | route or after `"pattern"` | SQL query returning resource-scoped role(s) matched against `"allow"` |
+| `"params <names...>"` | with `query` / `role_query` | Positional args: `user`, `method`, `path`, or pattern `{wildcard}` (default: `user` + wildcards in order) |
+
+Template helpers (`.Authz.User`, `.Authz.Roles`, `.Authz.HasRole role`, `.Authz.Can method path`, `.Authz.Require method path`):
+
+```html
+{{if .Authz.Can "DELETE" (printf "/notes/%v" .id)}}
+  <button hx-delete="/notes/{{.id}}">Delete</button>
+{{end}}
+```
+
+`Require` returns `401`/`403` via `ErrorStatus` on denial. If a handler inserts a row via `.DB` and immediately checks `.Authz.Can` against that row in the same template, call `.DB.Commit` first so `.Authz`'s connection sees the committed row.
+
+See [`examples/authz`](../../examples/authz/) for a complete HTMX + SQLite demo.
+
 ## Custom providers
 
-Implement `xtemplate.DotProvider` (and optionally `Middleware`, `Initializer`, `Finalizer`, `Closer`) and attach with a `WithProvider` factory (or register a provider type for JSON/Caddyfile). See [How to create a custom provider](../how-to/create-a-provider.md) and [`examples/dotprovider`](../../examples/dotprovider/).
+Implement one or more capability interfaces (`DotProvider`, `Middleware`, `MetaHandler`, `Initializer`, `Finalizer`, `Closer`) and attach with a `WithProvider` factory (or register a provider type for JSON/Caddyfile). See [How to create a custom provider](../how-to/create-a-provider.md) and [`examples/dotprovider`](../../examples/dotprovider/).

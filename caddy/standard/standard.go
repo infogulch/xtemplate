@@ -13,6 +13,7 @@ import (
 	_ "github.com/infogulch/xtemplate/controllers/git/caddyfile"
 	_ "github.com/infogulch/xtemplate/controllers/watchfs/caddyfile"
 
+	_ "github.com/infogulch/xtemplate/providers/dotauthz/caddyfile"
 	_ "github.com/infogulch/xtemplate/providers/dotbus/caddyfile"
 	_ "github.com/infogulch/xtemplate/providers/dotflags/caddyfile"
 	_ "github.com/infogulch/xtemplate/providers/dotfs/caddyfile"

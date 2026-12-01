@@ -110,7 +110,7 @@ provider fs FS {
 }
 ```
 
-See provider packages under `providers/*/caddyfile` for flags, bus, nats, smtp.
+See provider packages under `providers/*/caddyfile` for authz, flags, bus, nats, smtp.
 
 ## Build
 

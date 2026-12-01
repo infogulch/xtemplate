@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Build-time `{{meta "<name>" args...}}` template directive and `MetaHandler` (`HandleMeta([]RouteInfo) (handled []string, err error)`) provider capability, running before `Init` and during offline `xtemplate check` and failing closed on unclaimed meta names. (#132)
+- Native ReBAC authorization provider (`providers/dotauthz` + `providers/dotauthz/caddyfile`, type `"authz"`): ops-only config (`user_header`, `roles_header`, `trusted_proxies`, `user_roles`, `driver`, `connstr`) paired with template-colocated `{{meta "authz" ...}}` route rules and hidden-file role hierarchies/subtrees, build-time route coverage verification, fail-closed `Middleware` enforcement, SQLite/SQL `query` / `role_query` and Go `CheckFunc` relation checks, `.Authz.User` / `.Authz.HasRole` / `.Authz.Can` / `.Authz.Require`, and HTMX + SQLite example (`examples/authz`). (#132)
 - Build-time static template validator checking `.` / `$` field and method chains against `DotProvider.Prototype()` types and verifying `{{template}}` / literal `.X.Template` targets exist, with `file:line` diagnostics. (#129)
 - `xtemplate check` CLI subcommand (and `Config.Check()` / `app.Check()`) for offline validation in CI and editor hooks without running provider `Initializer`s or `INIT` templates. (#129)
 - Relative template path resolution (`./` and `../`) for `{{template}}` and `.X.Template` (including pipelines and `try .X "Template"`), rejecting paths that escape the template root. (#89)

@@ -43,7 +43,7 @@ func resolveProviders(raw []json.RawMessage) ([]Provider, error) {
 		ctor, ok := registry[probe.Type]
 		if !ok {
 			switch probe.Type {
-			case "sql", "fs", "flags", "nats", "smtp", "bus":
+			case "sql", "fs", "flags", "nats", "smtp", "bus", "authz":
 				return nil, fmt.Errorf("xtemplate: unknown provider type %q; add it by importing github.com/infogulch/xtemplate/providers/dot%s", probe.Type, probe.Type)
 			default:
 				return nil, fmt.Errorf("xtemplate: unknown provider type %q; ensure the provider package that registers type %q is imported", probe.Type, probe.Type)
