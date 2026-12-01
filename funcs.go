@@ -34,6 +34,7 @@ var xtemplateFuncs template.FuncMap = template.FuncMap{
 	"trustSrcSet":  FuncTrustSrcSet,
 	"idx":          FuncIdx,
 	"try":          FuncTry,
+	"meta":         FuncMeta,
 }
 
 // blueMondayPolicies is the map of names of bluemonday policies available to
@@ -320,6 +321,13 @@ func FuncTry(fn any, args ...any) (*result, error) {
 		Value: value,
 		Error: err,
 	}, nil
+}
+
+// FuncMeta is a build-time metadata declaration directive ({{meta "<name>" args...}}).
+// Declarations are extracted from the template AST during instance build and
+// dispatched to [MetaHandler] providers; at render time meta is a no-op.
+func FuncMeta(name string, args ...string) string {
+	return ""
 }
 
 type result struct {

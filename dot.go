@@ -11,15 +11,19 @@ import (
 
 // Provider is a pluggable component participating in an Instance's lifecycle
 // and request pipeline. Every configured Provider must implement at least one
-// capability interface: [DotProvider], [Middleware], [Initializer], or [Closer].
+// capability interface: [DotProvider], [Middleware], [MetaHandler],
+// [Initializer], or [Closer].
 //
 // Capabilities are asserted dynamically at instance build time (similar to
 // Caddy modules), so a provider may contribute a dot field, wrap the HTTP
-// router as middleware, both, or manage lifecycle resources alone.
+// router as middleware, inspect routes and {{meta}} declarations, or manage
+// lifecycle resources in any combination.
 //
 // Lifecycle order:
 //   - Config decode (JSON via [RegisterProvider]) or Go factory ([WithProvider]).
-//   - Capability validation (at least one of DotProvider, Middleware, Initializer, Closer).
+//   - Capability validation (at least one of DotProvider, Middleware, MetaHandler, Initializer, Closer).
+//   - Optional [MetaHandler.HandleMeta] runs once per instance load (and during
+//     [Config.Check]) before [Initializer.Init].
 //   - Optional [Initializer.Init] runs once per instance load in config order.
 //   - Optional [Closer.Close] runs in reverse order when the instance is retired.
 //   - [DotProvider.FieldName] and [DotProvider.Prototype] assemble the dot struct.
@@ -28,6 +32,41 @@ import (
 //   - Per request: Middleware → router → [DotProvider.Value] → template →
 //     optional [Finalizer.Finalize].
 type Provider any
+
+// Meta is a single build-time {{meta "<name>" args...}} declaration extracted
+// from the top level of a route template or hidden template file.
+type Meta struct {
+	Name string
+	Args []string
+}
+
+// RouteInfo describes a registered route (or a hidden template file carrying
+// top-level meta declarations) passed to [MetaHandler.HandleMeta] at build time.
+type RouteInfo struct {
+	// Pattern is the Go http.ServeMux route pattern (e.g. "GET /{$}",
+	// "POST /notes", "GET /assets/app.css"), or "" for top-level meta declared
+	// in a hidden template file (e.g. "/.authz.html").
+	Pattern string
+	// Path is the source template or static file path (e.g. "/index.html",
+	// "/.authz.html", "/assets/app.css"), or "" for custom handlers registered
+	// via [WithHandler].
+	Path string
+	// Meta holds top-level {{meta}} declarations in source order.
+	Meta []Meta
+}
+
+// MetaHandler is an optional capability for providers that inspect registered
+// routes and/or consume {{meta "<name>" args...}} template declarations at
+// build time. HandleMeta runs once per instance load (and during [Config.Check])
+// before [Initializer.Init], receiving every registered route plus any hidden
+// template file containing top-level meta declarations.
+//
+// Providers return the meta names they handle (e.g. []string{"authz"}). If any
+// {{meta "<name>" ...}} declaration in templates is not claimed by at least one
+// MetaHandler, instance build fails closed.
+type MetaHandler interface {
+	HandleMeta([]RouteInfo) (handled []string, err error)
+}
 
 // DotProvider is an optional capability for providers that contribute one named
 // field on the per-request dot context (e.g. "Shop" → {{.Shop}}).

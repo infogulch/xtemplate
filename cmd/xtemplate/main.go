@@ -5,6 +5,7 @@ import (
 	"github.com/infogulch/xtemplate"
 	"github.com/infogulch/xtemplate/app"
 
+	_ "github.com/infogulch/xtemplate/providers/dotauthz"
 	_ "github.com/infogulch/xtemplate/providers/dotbus"
 	_ "github.com/infogulch/xtemplate/providers/dotflags"
 	_ "github.com/infogulch/xtemplate/providers/dotfs"

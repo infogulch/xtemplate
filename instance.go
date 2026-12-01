@@ -258,6 +258,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 			return nil, err
 		}
 		build.routes = append(build.routes, InstanceRoute{pattern, handler})
+		build.routeInfos = append(build.routeInfos, RouteInfo{Pattern: pattern})
 		build.stats.Routes += 1
 	}
 
@@ -269,6 +270,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 
 	var dotProviders []DotProvider
 	var middlewares []Middleware
+	var metaHandlers []MetaHandler
 
 	{
 		rawProviders, err := resolveProviders(build.config.ProvidersRaw)
@@ -291,10 +293,11 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 		for _, p := range userProviders {
 			dp, isDot := p.(DotProvider)
 			mw, isMW := p.(Middleware)
+			mh, isMeta := p.(MetaHandler)
 			_, isInit := p.(Initializer)
 			_, isClose := p.(Closer)
-			if !isDot && !isMW && !isInit && !isClose {
-				return nil, fmt.Errorf("xtemplate: provider %T implements no capability interfaces (DotProvider, Middleware, Initializer, Closer)", p)
+			if !isDot && !isMW && !isMeta && !isInit && !isClose {
+				return nil, fmt.Errorf("xtemplate: provider %T implements no capability interfaces (DotProvider, Middleware, MetaHandler, Initializer, Closer)", p)
 			}
 			if isDot {
 				name := dp.FieldName()
@@ -309,6 +312,33 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 			}
 			if isMW {
 				middlewares = append(middlewares, mw)
+			}
+			if isMeta {
+				metaHandlers = append(metaHandlers, mh)
+			}
+		}
+
+		// Dispatch routes and top-level {{meta}} declarations before Init (runs
+		// in both Instance and Check so meta syntax and route coverage validate
+		// offline). Fail closed if any meta name in templates goes unclaimed.
+		claimedMeta := make(map[string]bool)
+		for _, mh := range metaHandlers {
+			handled, err := mh.HandleMeta(cloneRouteInfos(build.routeInfos))
+			if err != nil {
+				return nil, fmt.Errorf("failed to handle meta for provider %s: %w", providerName(mh), err)
+			}
+			for _, name := range handled {
+				claimedMeta[name] = true
+			}
+		}
+		for _, ri := range build.routeInfos {
+			for _, m := range ri.Meta {
+				if !claimedMeta[m.Name] {
+					if ri.Pattern != "" {
+						return nil, fmt.Errorf("xtemplate: unhandled meta %q on route %q (%s): no configured provider claims it", m.Name, ri.Pattern, ri.Path)
+					}
+					return nil, fmt.Errorf("xtemplate: unhandled meta %q in %s: no configured provider claims it", m.Name, ri.Path)
+				}
 			}
 		}
 
@@ -583,4 +613,24 @@ func GetLogger(ctx context.Context) *slog.Logger {
 		return slog.Default()
 	}
 	return log
+}
+
+func cloneRouteInfos(src []RouteInfo) []RouteInfo {
+	out := make([]RouteInfo, len(src))
+	for i, ri := range src {
+		out[i] = RouteInfo{
+			Pattern: ri.Pattern,
+			Path:    ri.Path,
+		}
+		if len(ri.Meta) > 0 {
+			out[i].Meta = make([]Meta, len(ri.Meta))
+			for j, m := range ri.Meta {
+				out[i].Meta[j] = Meta{
+					Name: m.Name,
+					Args: slices.Clone(m.Args),
+				}
+			}
+		}
+	}
+	return out
 }

@@ -46,7 +46,7 @@ Domain terms for xtemplate. Behavior and APIs live in the rest of the [docs](../
 
 ## Providers
 
-**Provider**: Pluggable component participating in an Instance's lifecycle and request pipeline (`Provider = any`). Must implement at least one capability interface: `DotProvider`, `Middleware`, `Initializer`, or `Closer` (plus optional `Finalizer` for dot providers).
+**Provider**: Pluggable component participating in an Instance's lifecycle and request pipeline (`Provider = any`). Must implement at least one capability interface: `DotProvider`, `Middleware`, `MetaHandler`, `Initializer`, or `Closer` (plus optional `Finalizer` for dot providers).
 
 **Dot provider**: A provider implementing `DotProvider` to contribute one named field on the per-request dot (`{{.Field}}`): field name, prototype type, and per-request value.
 
@@ -60,7 +60,7 @@ Domain terms for xtemplate. Behavior and APIs live in the rest of the [docs](../
 
 **Request vars** (`.Vars`): Per-request scratch `map[string]any` for out-params between define-templates. Not a session or flash store.
 
-**Core provider**: Package under `xtemplate/providers` (`sql`, `fs`, `flags`, `bus`, `nats`, `smtp`).
+**Core provider**: Package under `xtemplate/providers` (`authz`, `sql`, `fs`, `flags`, `bus`, `nats`, `smtp`).
 
 **Standard provider set**: Types included in release binaries (`cmd/*`). For Caddy, blank-import `xtemplate/caddy/standard`.
 

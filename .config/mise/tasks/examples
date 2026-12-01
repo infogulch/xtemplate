@@ -46,6 +46,7 @@ start filebrowser 4 "$xt" 1
 start embedded    5 "$dist/example-embedded" ""
 start dotprovider 6 "$dist/example-dotprovider" 1
 start datastar    7 "$xt" 1
+start authz       8 "$xt" 1
 
 stop() {
     kill "${pids[@]}" 2>/dev/null
@@ -64,6 +65,7 @@ xtemplate examples are starting:
   http://localhost:$((base + 5))  embedded
   http://localhost:$((base + 6))  dotprovider
   http://localhost:$((base + 7))  datastar
+  http://localhost:$((base + 8))  authz
 
 Browse them all at  ->  http://localhost:$base
 Logs: $logs

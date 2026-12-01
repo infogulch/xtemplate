@@ -115,6 +115,17 @@ Flag list and controller-type selection: [CLI reference](cli.md).
       "from": "noreply@example.com",
       "username": "smtp-user",
       "password": "smtp-pass"
+    },
+    {
+      "type": "authz",
+      "name": "Authz",
+      "user_header": "X-Remote-User",
+      "trusted_proxies": ["127.0.0.1", "::1"],
+      "user_roles": {
+        "alice": ["admin"]
+      },
+      "driver": "sqlite3",
+      "connstr": "file:./app.sqlite"
     }
   ],
   "crossorigin": {
@@ -142,6 +153,7 @@ Watchfs / git examples:
 | `bus` | `providers/dotbus` | `name`, `buffer` (int, default 16) |
 | `nats` | `providers/dotnats` | `name`, `nats_config`, … |
 | `smtp` | `providers/dotsmtp` | `name`, `host`, `from`, `port`, …, `send_timeout` |
+| `authz` | `providers/dotauthz` | `name`, `user_header`, `roles_header`, `trusted_proxies`, `user_roles`, `driver`, `connstr` |
 
 Unknown `type` values error at load with a hint to import the registering package. The standard CLI blank-imports all core providers.
 
@@ -183,6 +195,13 @@ route {
 		}
 		provider flags Flags {
 			env production
+		}
+		provider authz Authz {
+			user_header     X-Remote-User
+			trusted_proxies 127.0.0.1 ::1
+			user_roles      alice admin
+			driver          sqlite3
+			connstr         file:./app.sqlite
 		}
 	}
 }

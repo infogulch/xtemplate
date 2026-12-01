@@ -192,6 +192,139 @@ func isTryDotXTemplateCall(args []parse.Node) bool {
 	return ok && s.Text == "Template"
 }
 
+// extractMeta extracts and validates {{meta "<name>" args...}} declarations from
+// a parsed template tree. When allowMeta is true (route templates and hidden
+// file roots), meta is permitted only as a top-level action with string literal
+// arguments (no variable assignments, pipelines, or nesting). When allowMeta is
+// false (partials and INIT templates), any meta call is rejected.
+func extractMeta(tree *parse.Tree, allowMeta bool) ([]Meta, error) {
+	if tree == nil || tree.Root == nil {
+		return nil, nil
+	}
+	var metas []Meta
+	for _, node := range tree.Root.Nodes {
+		act, ok := node.(*parse.ActionNode)
+		if !ok || act.Pipe == nil || !isMetaCommand(act.Pipe) {
+			if err := forbidMeta(tree, node, allowMeta); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if !allowMeta {
+			loc, _ := tree.ErrorContext(act)
+			return nil, fmt.Errorf("%s: meta is only allowed at the top level of route templates and hidden files", loc)
+		}
+		if len(act.Pipe.Decl) > 0 {
+			loc, _ := tree.ErrorContext(act)
+			return nil, fmt.Errorf("%s: meta cannot be assigned to a variable", loc)
+		}
+		if len(act.Pipe.Cmds) != 1 {
+			loc, _ := tree.ErrorContext(act)
+			return nil, fmt.Errorf("%s: meta cannot be used in a pipeline", loc)
+		}
+		cmd := act.Pipe.Cmds[0]
+		if len(cmd.Args) < 2 {
+			loc, _ := tree.ErrorContext(cmd)
+			return nil, fmt.Errorf("%s: meta requires a string literal name", loc)
+		}
+		nameNode, ok := cmd.Args[1].(*parse.StringNode)
+		if !ok {
+			loc, _ := tree.ErrorContext(cmd.Args[1])
+			return nil, fmt.Errorf("%s: meta name must be a string literal", loc)
+		}
+		if nameNode.Text == "" {
+			loc, _ := tree.ErrorContext(nameNode)
+			return nil, fmt.Errorf("%s: meta name must not be empty", loc)
+		}
+		var args []string
+		if len(cmd.Args) > 2 {
+			args = make([]string, 0, len(cmd.Args)-2)
+			for _, arg := range cmd.Args[2:] {
+				lit, ok := arg.(*parse.StringNode)
+				if !ok {
+					loc, _ := tree.ErrorContext(arg)
+					return nil, fmt.Errorf("%s: meta arguments must be string literals", loc)
+				}
+				args = append(args, lit.Text)
+			}
+		}
+		metas = append(metas, Meta{Name: nameNode.Text, Args: args})
+	}
+	return metas, nil
+}
+
+func isMetaCommand(pipe *parse.PipeNode) bool {
+	if pipe == nil || len(pipe.Cmds) == 0 || len(pipe.Cmds[0].Args) == 0 {
+		return false
+	}
+	id, ok := pipe.Cmds[0].Args[0].(*parse.IdentifierNode)
+	return ok && id.Ident == "meta"
+}
+
+func forbidMeta(tree *parse.Tree, node parse.Node, allowMeta bool) error {
+	if node == nil {
+		return nil
+	}
+	switch n := node.(type) {
+	case *parse.ListNode:
+		if n == nil {
+			return nil
+		}
+		for _, child := range n.Nodes {
+			if err := forbidMeta(tree, child, allowMeta); err != nil {
+				return err
+			}
+		}
+	case *parse.ActionNode:
+		return forbidMeta(tree, n.Pipe, allowMeta)
+	case *parse.PipeNode:
+		if n == nil {
+			return nil
+		}
+		for _, cmd := range n.Cmds {
+			if err := forbidMeta(tree, cmd, allowMeta); err != nil {
+				return err
+			}
+		}
+	case *parse.CommandNode:
+		if len(n.Args) > 0 {
+			if id, ok := n.Args[0].(*parse.IdentifierNode); ok && id.Ident == "meta" {
+				loc, _ := tree.ErrorContext(n)
+				if !allowMeta {
+					return fmt.Errorf("%s: meta is only allowed at the top level of route templates and hidden files", loc)
+				}
+				return fmt.Errorf("%s: meta must be a top-level action", loc)
+			}
+		}
+		for _, arg := range n.Args {
+			if err := forbidMeta(tree, arg, allowMeta); err != nil {
+				return err
+			}
+		}
+	case *parse.ChainNode:
+		return forbidMeta(tree, n.Node, allowMeta)
+	case *parse.TemplateNode:
+		return forbidMeta(tree, n.Pipe, allowMeta)
+	case *parse.IfNode:
+		return forbidMetaBranch(tree, &n.BranchNode, allowMeta)
+	case *parse.RangeNode:
+		return forbidMetaBranch(tree, &n.BranchNode, allowMeta)
+	case *parse.WithNode:
+		return forbidMetaBranch(tree, &n.BranchNode, allowMeta)
+	}
+	return nil
+}
+
+func forbidMetaBranch(tree *parse.Tree, b *parse.BranchNode, allowMeta bool) error {
+	if err := forbidMeta(tree, b.Pipe, allowMeta); err != nil {
+		return err
+	}
+	if err := forbidMeta(tree, b.List, allowMeta); err != nil {
+		return err
+	}
+	return forbidMeta(tree, b.ElseList, allowMeta)
+}
+
 // validateTemplates statically walks every parsed template tree in b to catch:
 //   - Undefined {{template "name"}} and literal .X.Template "name" targets.
 //   - Relative .X.Template paths that escape the template root.

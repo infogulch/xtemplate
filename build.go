@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"text/template/parse"
@@ -30,6 +32,7 @@ type builder struct {
 	m             *minify.M
 	router        *http.ServeMux
 	templateKinds map[string]templateDotKind
+	routeInfos    []RouteInfo
 }
 
 type InstanceStats struct {
@@ -159,6 +162,7 @@ func (b *builder) addStaticFileHandler(path_ string) error {
 		b.stats.Routes += 1
 		b.files[identityPath] = file
 		b.routes = append(b.routes, InstanceRoute{pattern, handler})
+		b.routeInfos = append(b.routeInfos, RouteInfo{Pattern: pattern, Path: identityPath})
 
 		b.config.Logger.Debug("added static file handler", slog.String("path", identityPath), slog.String("filepath", path_), slog.String("contenttype", file.contentType), slog.Int64("size", size), slog.Time("modtime", stat.ModTime()), slog.String("hash", sri))
 
@@ -222,8 +226,9 @@ func (b *builder) addTemplateHandler(path_ string) error {
 	}
 	b.stats.TemplateFiles += 1
 
-	// add parsed templates, register handlers
-	for name, tree := range newtemplates {
+	// add parsed templates, register handlers (sorted for deterministic order)
+	for _, name := range slices.Sorted(maps.Keys(newtemplates)) {
+		tree := newtemplates[name]
 		if err := rewriteRelativeTemplates(path_, tree); err != nil {
 			return err
 		}
@@ -242,6 +247,13 @@ func (b *builder) addTemplateHandler(path_ string) error {
 			// don't register routes to hidden files
 			_, file := filepath.Split(path_)
 			if len(file) > 0 && file[0] == '.' {
+				metas, err := extractMeta(tree, true)
+				if err != nil {
+					return err
+				}
+				if len(metas) > 0 {
+					b.routeInfos = append(b.routeInfos, RouteInfo{Path: path_, Meta: metas})
+				}
 				b.templateKinds[name] = dotKindDynamic
 				continue
 			}
@@ -280,6 +292,9 @@ func (b *builder) addTemplateHandler(path_ string) error {
 				handler = bufferingTemplateHandler(b.Instance, tmpl)
 			}
 		} else {
+			if _, err := extractMeta(tree, false); err != nil {
+				return err
+			}
 			if strings.HasPrefix(name, "INIT ") {
 				b.templateKinds[name] = dotKindBuffer
 			} else {
@@ -288,10 +303,15 @@ func (b *builder) addTemplateHandler(path_ string) error {
 			continue
 		}
 
+		metas, err := extractMeta(tree, true)
+		if err != nil {
+			return err
+		}
 		if err = catch(fmt.Sprintf("add handler to servemux '%s'", pattern), func() { b.router.HandleFunc(pattern, handler) }); err != nil {
 			return err
 		}
 		b.routes = append(b.routes, InstanceRoute{pattern, handler})
+		b.routeInfos = append(b.routeInfos, RouteInfo{Pattern: pattern, Path: path_, Meta: metas})
 		b.stats.Routes += 1
 		b.config.Logger.Debug("added template handler", "pattern", pattern, "template_path", path_)
 	}

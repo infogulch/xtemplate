@@ -27,6 +27,7 @@ After templates are parsed and providers' `Prototype()` types are assembled, xte
 
 - Field and method chains on `.` and `$` against registered `DotProvider` prototypes (with graceful fallback for dynamic `map` / interface values and polymorphic reusable `{{define}}` templates).
 - Existence of `{{template "name"}}` targets and literal `.X.Template "name"` targets (including resolved `./` and `../` relative paths).
+- Top-level `{{meta "<name>" args...}}` placement, string-literal arguments, `MetaHandler.HandleMeta` validation (such as `dotauthz` rule compilation and route coverage), and fail-closed rejection of unclaimed meta keys.
 - Route pattern syntax and conflicts on `ServeMux`.
 
 Run `xtemplate check` to execute this validation offline in CI or editor hooks without running provider `Initializer`s or `INIT` templates.

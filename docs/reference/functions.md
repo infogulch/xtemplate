@@ -18,6 +18,7 @@ Three sets are present by default: xtemplate, Sprout (with Sprig-compatible name
 | `failf` | Fail execution with a formatted error (not an early return) |
 | `trustHtml` / `trustAttr` / `trustJS` / `trustJSStr` / `trustSrcSet` | Mark a string as trusted for a given context (escapes disabled) |
 | `idx` | Index into a slice/array/string with index first (pipeline-friendly) |
+| `meta` | Build-time metadata directive (`{{meta "<name>" args...}}`) consumed by `MetaHandler` providers; no-op at render time |
 
 Godoc entry points (same package): [`FuncMarkdown`](https://pkg.go.dev/github.com/infogulch/xtemplate#FuncMarkdown), [`FuncSanitizeHtml`](https://pkg.go.dev/github.com/infogulch/xtemplate#FuncSanitizeHtml), [`FuncHumanize`](https://pkg.go.dev/github.com/infogulch/xtemplate#FuncHumanize), [`FuncTry`](https://pkg.go.dev/github.com/infogulch/xtemplate#FuncTry), and siblings named `Func…`.
 
