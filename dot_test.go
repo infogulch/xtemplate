@@ -36,7 +36,7 @@ func TestValidateProviderFieldName(t *testing.T) {
 
 func TestMakeDot_RejectsInvalidFieldNames(t *testing.T) {
 	for _, name := range []string{"", "db", "1x"} {
-		_, err := makeDot([]Provider{&testProvider{Name: name, Val: "x"}})
+		_, err := makeDot([]DotProvider{&testProvider{Name: name, Val: "x"}})
 		if err == nil {
 			t.Errorf("makeDot with FieldName %q: want error, got nil", name)
 		}
@@ -63,7 +63,7 @@ func TestInstance_RejectsInvalidProviderFieldName(t *testing.T) {
 func TestMakeDotHappyPath(t *testing.T) {
 	// Reuse testProvider from providers_test.go (same package).
 	provider := &testProvider{Name: "Test", Val: "hi"}
-	d, err := makeDot([]Provider{provider})
+	d, err := makeDot([]DotProvider{provider})
 	if err != nil {
 		t.Fatalf("unexpected error from makeDot: %v", err)
 	}
@@ -154,7 +154,7 @@ func (p failingValueProvider) Value(http.ResponseWriter, *http.Request) (any, er
 // leak resources such as open DB transactions.
 func TestDotValuePartialFinalize(t *testing.T) {
 	rec := &finalizeRecorder{}
-	d, err := makeDot([]Provider{
+	d, err := makeDot([]DotProvider{
 		recordingFinalizeProvider{field: "A", rec: rec},
 		failingValueProvider{field: "B", err: fmt.Errorf("boom")},
 	})
@@ -187,7 +187,7 @@ func TestMakeDotNilPrototype(t *testing.T) {
 	}()
 
 	provider := testNilPrototypeProvider{field: "Test"}
-	_, err := makeDot([]Provider{provider})
+	_, err := makeDot([]DotProvider{provider})
 	if err == nil {
 		t.Fatal("expected a non-nil error when Prototype returns nil, got nil")
 	}

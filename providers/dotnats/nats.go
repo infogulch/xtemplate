@@ -50,6 +50,7 @@ type DotNatsConfig struct {
 }
 
 var (
+	_ xtemplate.DotProvider = &DotNatsConfig{}
 	_ xtemplate.Initializer = &DotNatsConfig{}
 	_ xtemplate.Closer      = &DotNatsConfig{}
 )

@@ -15,7 +15,7 @@ func (dotVarsProvider) Value(http.ResponseWriter, *http.Request) (any, error) {
 	return make(DotVars), nil
 }
 
-var _ Provider = dotVarsProvider{}
+var _ DotProvider = dotVarsProvider{}
 
 // DotVars is the per-request scratch map at .Vars. It is map-shaped so FuncMaps
 // that work on `map[string]any` work with it.

@@ -12,7 +12,8 @@ import (
 // "xtemplate.providers.*" and "xtemplate.controller.*" namespaces that want to
 // expose Caddyfile block syntax. ParseCaddyfile must return a JSON object
 // containing only the type-specific fields. Reserved keys are injected by the
-// dispatch (providers: "type" and "name"; controllers: "type").
+// dispatch (providers: "type", plus "name" when a field name argument is given;
+// controllers: "type").
 type CaddyfileBlockParser interface {
 	ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, error)
 }
@@ -39,19 +40,23 @@ func injectReserved(raw json.RawMessage, inject map[string]any) (json.RawMessage
 	return json.Marshal(m)
 }
 
-// parseProviderBlock handles a `provider <type> <field> { }` block inside
+// parseProviderBlock handles a `provider <type> [<field>] { }` block inside
 // parseCaddyfile. It looks up the named Caddy module, asserts CaddyfileBlockParser,
-// calls ParseCaddyfile, injects "type" and "name", and appends to ProvidersRaw.
+// calls ParseCaddyfile, injects "type" (and "name" when <field> is given), and
+// appends to ProvidersRaw.
 func parseProviderBlock(h httpcaddyfile.Helper, t *XTemplateModule) error {
 	if !h.NextArg() {
-		return h.Errf("provider requires a type and field name")
+		return h.Errf("provider requires a type")
 	}
 	typeName := h.Val()
 
-	if !h.NextArg() {
-		return h.Errf("provider %s requires a field name", typeName)
+	var fieldName string
+	if h.NextArg() {
+		fieldName = h.Val()
+		if h.NextArg() {
+			return h.ArgErr()
+		}
 	}
-	fieldName := h.Val()
 
 	mi, err := caddy.GetModule("xtemplate.providers." + typeName)
 	if err != nil {
@@ -69,7 +74,11 @@ func parseProviderBlock(h httpcaddyfile.Helper, t *XTemplateModule) error {
 		return err
 	}
 
-	final, err := injectReserved(raw, map[string]any{"type": typeName, "name": fieldName})
+	inject := map[string]any{"type": typeName}
+	if fieldName != "" {
+		inject["name"] = fieldName
+	}
+	final, err := injectReserved(raw, inject)
 	if err != nil {
 		return h.Errf("provider %s: %v", typeName, err)
 	}

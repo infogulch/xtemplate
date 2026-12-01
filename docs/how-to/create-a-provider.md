@@ -1,25 +1,29 @@
-# How to create a custom dot provider
+# How to create a custom provider
 
-If templates need to access something not covered by the [core providers](../reference/glossary.md#providers), implement a dot provider: a component that contributes one dot field to the per-request [dot context](../reference/dot-context.md) (`{{.Field}}`).
+If your app needs dot fields, HTTP middleware, or instance lifecycle hooks not covered by the [core providers](../reference/glossary.md#providers), implement a provider: a component that implements one or more capability interfaces (`DotProvider`, `Middleware`, `Initializer`, `Closer`).
 
 A complete runnable example: [`examples/dotprovider`](../../examples/dotprovider/).
 
 ## Ways to attach a provider
 
-Every path implements the same `Provider` interface. Pick by how the provider is configured:
+Every path produces an `xtemplate.Provider` value (validated at instance build to implement at least one capability interface). Pick by how the provider is configured:
 
-- **Custom provider** - implement `Provider` and pass a **factory** via `WithProvider` (or append to `Config.Providers`). Best for app-specific code next to `main`. Not selectable from JSON or Caddyfile.
+- **Custom provider** - implement capability interface(s) and pass a **factory** via `WithProvider` (or append to `Config.Providers`). Best for app-specific code next to `main`. Not selectable from JSON or Caddyfile.
 - **Provider package** - self-register a type from `init()` so JSON can decode `"type"`. Required when the binary must resolve providers from config (CLI or Caddy JSON).
-- **Caddyfile provider** - a Caddy module under `xtemplate.providers.*` that parses `provider <type> <field> { }` into JSON.
+- **Caddyfile provider** - a Caddy module under `xtemplate.providers.*` that parses `provider <type> [<field>] { }` into JSON.
 
-## 1. Implement Provider
+## 1. Implement capability interfaces
+
+`xtemplate.Provider` is `any`; at instance build time xtemplate asserts the capability interfaces your type implements (and rejects types implementing none, catching pointer-vs-value receiver mistakes).
+
+### `DotProvider` (contribute a dot field)
 
 Every dot provider has a field name, a prototype for type inference, and a per-request value step:
 
 ```go
-type Provider interface {
-	FieldName() string                    // name of the dot field, e.g. "Shop" → {{.Shop}}
-	Prototype() any                       // non-nil typed zero; used only for reflection at instance build
+type DotProvider interface {
+	FieldName() string                                     // name of the dot field, e.g. "Shop" → {{.Shop}}
+	Prototype() any                                        // non-nil typed zero; used only for reflection at instance build
 	Value(http.ResponseWriter, *http.Request) (any, error) // once per request; assigned to the dot field
 }
 ```
@@ -28,14 +32,28 @@ type Provider interface {
 // shopProvider is the provider config (here: no extra settings).
 type shopProvider struct{}
 
-func (shopProvider) FieldName() string                         { return "Shop" }
-func (shopProvider) Prototype() any                            { return Shop{} }
+func (shopProvider) FieldName() string                                     { return "Shop" }
+func (shopProvider) Prototype() any                                        { return Shop{} }
 func (shopProvider) Value(http.ResponseWriter, *http.Request) (any, error) { return Shop{}, nil }
 ```
 
-- `FieldName` chooses the dot field on the dot context. It must be a unique, non-empty, exported, valid Go identifier (e.g. `Shop`, not `shop` or `""` or `1Shop` or `Shop-Data`).
+- `FieldName` chooses the dot field on the dot context. It must be a unique, non-empty, exported, valid Go identifier (e.g. `Shop`, not `shop` or `""` or `1Shop` or `Shop-Data`) and must not collide with builtins (`X`, `Req`, `Vars`, `Resp`, `Flush`).
 - `Prototype` must return a non-nil value of the same concrete type that `Value` returns. It is discarded after type inference.
 - Methods on the value returned by `Value` are callable from templates (`{{.Shop.Product 1}}`).
+
+### `Middleware` (wrap the HTTP router)
+
+Implement `Middleware` to wrap the instance HTTP handler before routing (template, SSE, static, and custom handlers). Configured middlewares are applied in slice order: the first configured provider is the outermost wrapper (runs first on the request and last on the response), inside `CrossOriginProtection`.
+
+```go
+type Middleware interface {
+	Wrap(next http.Handler) http.Handler
+}
+```
+
+A provider may implement `Middleware` alone (no dot field), `DotProvider` alone, or both (e.g. middleware sets a header and stores request state in `r.Context()` that `DotProvider.Value` exposes to templates).
+
+### `Initializer`, `Finalizer`, and `Closer`
 
 Optional: implement `Initializer` for instance-scoped setup (open connections, validate config). The instance context is cancelled on reload/stop; retain it on the provider if request-time code must observe reload/stop (do not expect it on `Value`). Prefer cooperative stop on cancel; destroy owned resources in `Closer.Close` after drain when possible.
 
@@ -45,7 +63,7 @@ type Initializer interface {
 }
 ```
 
-Optional: implement `Finalizer` for per-request teardown after template execution (commit / rollback, close handles, write buffered status). The core SQL provider uses this.
+Optional (for `DotProvider`s): implement `Finalizer` for per-request teardown after template execution (commit / rollback, close handles, write buffered status). The core SQL provider uses this.
 
 ```go
 type Finalizer interface {
@@ -133,9 +151,9 @@ Once registered and imported:
 
 Unknown `"type"` fails at instance build with a hint to import the package that registers it if it matches the name of a core provider.
 
-## 2c. Caddyfile provider: `provider <type> <field> { }`
+## 2c. Caddyfile provider: `provider <type> [<field>] { }`
 
-To configure a provider from a Caddyfile `provider <type> <field> { }` block, register a Caddy module under `xtemplate.providers.*` that parses the block into a `json.RawMessage`. Dispatch injects `"type"` and `"name"`; instance load still decodes that JSON through the xtemplate type registry. The two registries are independent and only share the JSON intermediate form.
+To configure a provider from a Caddyfile `provider <type> [<field>] { }` block, register a Caddy module under `xtemplate.providers.*` that parses the block into a `json.RawMessage`. Dispatch injects `"type"` (and `"name"` when `<field>` is given; omit `<field>` for middleware-only providers); instance load still decodes that JSON through the xtemplate type registry. The two registries are independent and only share the JSON intermediate form.
 
 Mirror the layout under `providers/dotsql/caddyfile/` and blank-import it in your Caddy build. See [`caddy/README.md`](../../caddy/README.md) and [ADR 0003](../adr/0003-caddyfile-provider-dispatch-via-caddy-module-registry.md).
 

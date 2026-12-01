@@ -2,7 +2,7 @@
 // exposes hardcoded in-memory data to templates as {{.Shop}}, which can range
 // over products and look one up by id.
 //
-// To write a dot provider: implement xtemplate.Provider (FieldName,
+// To write a dot provider: implement xtemplate.DotProvider (FieldName,
 // Prototype, Value), then register a factory with xtemplate.WithProvider
 // passed to app.Main. FieldName is the dot field name; Prototype is a typed
 // zero value for reflection; Value returns the value assigned to that field
@@ -43,7 +43,7 @@ func (Shop) Product(id int) Product {
 	return Product{}
 }
 
-// shopProvider implements xtemplate.Provider, attaching Shop under {{.Shop}}.
+// shopProvider implements xtemplate.DotProvider, attaching Shop under {{.Shop}}.
 type shopProvider struct{}
 
 func (shopProvider) FieldName() string { return "Shop" }

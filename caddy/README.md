@@ -56,7 +56,7 @@ xtemplate {
         insecure_bypass_patterns <pattern...> # Request path patterns exempt from cross-origin protection.
     }
 
-    provider <type> <field> {
+    provider <type> [<field>] {
         # provider-specific options (see Provider blocks below)
     }
 }
@@ -87,7 +87,7 @@ Built-in `os` is registered by this package. `watchfs` / `git` require linking t
 
 ### Provider blocks
 
-Dot providers are configured with `provider <type> <field> { }` blocks. The `<type>` selects the provider kind and `<field>` sets the dot field name templates use to access it (e.g. `.DB`, `.FS`).
+Providers are configured with `provider <type> [<field>] { }` blocks. The `<type>` selects the provider kind and `<field>` sets the dot field name templates use to access it (e.g. `.DB`, `.FS`); omit `<field>` for middleware-only providers. Middleware providers wrap the router in config order (first = outermost, inside `crossorigin`).
 
 Caddyfile syntax covers a curated subset of each provider's options. For advanced configuration use Caddy's JSON format ([caddy.json](../test/caddy.json) has examples); all JSON fields remain available as a full-fidelity escape hatch.
 

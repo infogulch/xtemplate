@@ -120,6 +120,7 @@ type DotFsConfig struct {
 }
 
 var (
+	_ xtemplate.DotProvider = &DotFsConfig{}
 	_ xtemplate.Initializer = &DotFsConfig{}
 	_ xtemplate.Finalizer   = &DotFsConfig{}
 )

@@ -16,7 +16,7 @@ func (dotReqProvider) Value(_ http.ResponseWriter, r *http.Request) (any, error)
 	return DotReq{r}, nil
 }
 
-var _ Provider = dotReqProvider{}
+var _ DotProvider = dotReqProvider{}
 
 // DefaultMaxBodyBytes is the maximum request body accepted by [DotReq.ReadBody]
 // when the caller does not pass a limit. It is 1 MiB.

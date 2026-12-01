@@ -85,6 +85,7 @@ func (dotFlushProvider) Finalize(v any, err error) error {
 }
 
 var (
+	_ DotProvider = (*dotFlushProvider)(nil)
 	_ Initializer = (*dotFlushProvider)(nil)
 	_ Finalizer   = (*dotFlushProvider)(nil)
 )
