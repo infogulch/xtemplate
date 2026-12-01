@@ -162,8 +162,9 @@ func (config *Config) buildInstance() (_ *Instance, err error) {
 	inst.templates = template.New(".").Delims(inst.config.LDelim, inst.config.RDelim).Funcs(inst.funcs)
 
 	build := &builder{
-		Instance: inst,
-		router:   http.NewServeMux(),
+		Instance:      inst,
+		router:        http.NewServeMux(),
+		templateKinds: make(map[string]templateDotKind),
 	}
 
 	if build.config.Minify != nil && *build.config.Minify {
@@ -305,6 +306,10 @@ func (config *Config) buildInstance() (_ *Instance, err error) {
 	}
 	if build.flusherDot, err = makeDot(slices.Concat([]DotProvider{dcInstance, dcReq, dcVars}, dotProviders, []DotProvider{dcFlush})); err != nil {
 		return nil, fmt.Errorf("failed to build flusher dot: %w", err)
+	}
+
+	if err := validateTemplates(build); err != nil {
+		return nil, err
 	}
 
 	// Wrap router with Middleware providers in config slice order (first = outermost),

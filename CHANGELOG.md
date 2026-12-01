@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Build-time static template validator checking `.` / `$` field and method chains against `DotProvider.Prototype()` types and verifying `{{template}}` / literal `.X.Template` targets exist, with `file:line` diagnostics. (#129)
 - Relative template path resolution (`./` and `../`) for `{{template}}` and `.X.Template` (including pipelines and `try .X "Template"`), rejecting paths that escape the template root. (#89)
 
 ### Changed

@@ -117,12 +117,13 @@ func makeDot(dps []DotProvider) (dot, error) {
 		}
 	}
 	typ := reflect.StructOf(fields)
-	return dot{dps, finalizers, &sync.Pool{New: func() any { v := reflect.New(typ).Elem(); return &v }}}, nil
+	return dot{dps, finalizers, typ, &sync.Pool{New: func() any { v := reflect.New(typ).Elem(); return &v }}}, nil
 }
 
 type dot struct {
 	dps        []DotProvider
 	finalizers []finalizer
+	typ        reflect.Type
 	pool       *sync.Pool
 }
 

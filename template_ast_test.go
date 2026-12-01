@@ -1,6 +1,7 @@
 package xtemplate
 
 import (
+	"iter"
 	"net/http"
 	"strings"
 	"testing"
@@ -106,4 +107,150 @@ func TestRelativeTemplateInvocations(t *testing.T) {
 			t.Fatalf("status = %d, want 500", w.Code)
 		}
 	})
+}
+
+type sampleItem struct {
+	ID   int
+	Name string
+}
+
+type sampleShop struct {
+	Dynamic any
+}
+
+func (*sampleShop) Items() []sampleItem                    { return []sampleItem{{1, "Widget"}} }
+func (*sampleShop) Rows() (iter.Seq[map[string]any], error) { return nil, nil }
+func (*sampleShop) Row() (map[string]any, error)            { return map[string]any{"k": "v"}, nil }
+
+type sampleShopProvider struct{}
+
+func (sampleShopProvider) FieldName() string { return "Shop" }
+func (sampleShopProvider) Prototype() any    { return &sampleShop{} }
+func (sampleShopProvider) Value(http.ResponseWriter, *http.Request) (any, error) {
+	return &sampleShop{}, nil
+}
+
+func TestValidateTemplates(t *testing.T) {
+	t.Run("valid templates with dynamic maps, interfaces, and polymorphic defines", func(t *testing.T) {
+		inst := buildInstance(t, map[string]string{
+			"index.html": `
+{{.Req.URL.Path}}
+{{.Req.PathValue "id"}}
+{{.Req.Header.Get "Accept"}}
+{{.Req.ReadBody}}
+{{.Vars.Set "k" "v"}}
+{{.Vars.anyDynamicKey}}
+{{.Shop.Dynamic.Anything.Nested}}
+{{range .Shop.Items}}{{.Name}} {{$.Req.Method}}{{end}}
+{{range .Shop.Rows}}{{.any_column}}{{end}}
+{{with .Shop.Row}}{{.any_key}}{{end}}
+{{with markdown "# hi"}}{{.Body}} {{.Meta.title}}{{end}}
+{{template "card" (dict "title" "Hello")}}
+{{define "card"}}<h1>{{.title}}</h1>{{end}}
+{{define "SSE /events"}}{{range .Flush.Repeat 1}}{{$.Flush.SendSSE "ping" "ok"}}{{end}}{{end}}
+{{define "INIT setup"}}{{.Shop.Items}}{{end}}
+`,
+		}, WithProvider(func() Provider { return sampleShopProvider{} }))
+		if inst == nil {
+			t.Fatal("expected valid instance")
+		}
+	})
+
+	cases := []struct {
+		name      string
+		files     map[string]string
+		wantParts []string
+	}{
+		{
+			name: "typo on provider method with line number",
+			files: map[string]string{
+				"index.html": "line1\nline2\n{{.Shop.Itemz}}\n",
+			},
+			wantParts: []string{"/index.html:3", "Itemz"},
+		},
+		{
+			name: "typo on nested builtin field",
+			files: map[string]string{
+				"index.html": "ok\n{{.Req.URL.NotAField}}",
+			},
+			wantParts: []string{"/index.html:2", "NotAField"},
+		},
+		{
+			name: "Flush used in buffered route",
+			files: map[string]string{
+				"index.html": "{{.Flush.SendSSE \"a\" \"b\"}}",
+			},
+			wantParts: []string{"/index.html:1", "Flush"},
+		},
+		{
+			name: "Resp used in SSE route",
+			files: map[string]string{
+				".sse.html": "\n{{define \"SSE /s\"}}{{.Resp.SetStatus 200}}{{end}}",
+			},
+			wantParts: []string{"/.sse.html:2", "Resp"},
+		},
+		{
+			name: "typo on range struct element",
+			files: map[string]string{
+				"index.html": "{{range .Shop.Items}}\n{{.Nmae}}\n{{end}}",
+			},
+			wantParts: []string{"/index.html:2", "Nmae"},
+		},
+		{
+			name: "typo on root $ inside range",
+			files: map[string]string{
+				"index.html": "{{range .Shop.Items}}\n{{$.Shop.Bogus}}\n{{end}}",
+			},
+			wantParts: []string{"/index.html:2", "Bogus"},
+		},
+		{
+			name: "typo in try method name",
+			files: map[string]string{
+				"index.html": `{{try .Shop "BogusMethod"}}`,
+			},
+			wantParts: []string{"/index.html:1", "BogusMethod"},
+		},
+		{
+			name: "undefined template target",
+			files: map[string]string{
+				"index.html": "a\nb\n{{template \"nope\" .}}",
+			},
+			wantParts: []string{"/index.html:3", `undefined template "nope"`},
+		},
+		{
+			name: "undefined relative template target",
+			files: map[string]string{
+				"posts/page.html": "{{template \"./.missing.html\" .}}",
+			},
+			wantParts: []string{"/posts/page.html:1", `undefined template "/posts/.missing.html"`},
+		},
+		{
+			name: "undefined literal DotX.Template target",
+			files: map[string]string{
+				"posts/page.html": "\n{{.X.Template \"./.nope.html\" .}}",
+			},
+			wantParts: []string{"/posts/page.html:2", `undefined template "/posts/.nope.html"`},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := New().Options(
+				WithTemplateFS(newMemFS(t, tc.files)),
+				WithProvider(func() Provider { return sampleShopProvider{} }),
+			)
+			if err != nil {
+				t.Fatalf("Options: %v", err)
+			}
+			_, err = cfg.Instance()
+			if err == nil {
+				t.Fatal("Instance succeeded, want validation error")
+			}
+			for _, part := range tc.wantParts {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("error = %q, want it to contain %q", err.Error(), part)
+				}
+			}
+		})
+	}
 }

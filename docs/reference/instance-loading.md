@@ -21,6 +21,14 @@ Each matching file under the template root is read once, optionally minified, an
 
 When `minify` is true (default `false`), HTML sources for path templates are minified at load time with [tdewolff/minify](https://github.com/tdewolff/minify) before parse. Minification is off by default so parse, validation, and runtime errors preserve original file and line numbers. This is a build-time transform of the template controller, not a per-response filter.
 
+### Static validation
+
+After templates are parsed and providers' `Prototype()` types are assembled, xtemplate walks every parsed template tree to validate:
+
+- Field and method chains on `.` and `$` against registered `DotProvider` prototypes (with graceful fallback for dynamic `map` / interface values and polymorphic reusable `{{define}}` templates).
+- Existence of `{{template "name"}}` targets and literal `.X.Template "name"` targets (including resolved `./` and `../` relative paths).
+- Route pattern syntax and conflicts on `ServeMux`.
+
 ### Initialization templates
 
 Any template whose name begins with `INIT ` (note the trailing space) is an initialization template. After the instance is fully built each initialization template is executed once with a synthetic request and the **buffered** dot context (`.Resp` is available; `.Flush` is not). Its output is discarded. An error fails the load (or reload), so the previous instance stays live if this was a reload.
