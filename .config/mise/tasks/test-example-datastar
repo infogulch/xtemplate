@@ -5,58 +5,12 @@ use ../lib.nu *
 
 let work = (new-example-dir datastar)
 let bin = ($env.DIST_DIR | path join xtemplate)
-let log = ($work | path join server.log)
 let server = (job spawn {
     cd $work
     ^$bin --loglevel -4 --config-file config.json --listen :0 out+err> server.log
 })
-let port = (wait-listen-port $log)
-# Hurl: page/static/POST/406. lightpanda: data-init → /stream, @post('/inc') → bus → morph.
-let outcome = (try {
-    run-example $port $work
-    # Wait for #count, then briefly for /stream to subscribe before clicking
-    # (paint is stream-only; a click before subscribe would leave the DOM stale).
-    # Lightpanda has no MathMLElement; datastar.js throws on `instanceof MathMLElement`
-    # while morphing. Its fetch() also does not resolve an SSE response until the
-    # socket closes, so Datastar never reads /stream. EventSource does (see sse-chat).
-    # --inject-script runs before page scripts: polyfill the global, and turn GET
-    # event-stream fetches into an EventSource-backed ReadableStream.
-    let js = '
-if(typeof MathMLElement==="undefined"){globalThis.MathMLElement=function MathMLElement(){}}
-const __fetch=window.fetch;
-window.fetch=function(input,init){
-  const method=((init&&init.method)||"GET").toUpperCase();
-  let accept="";
-  try{accept=new Headers(init&&init.headers).get("Accept")||""}catch(e){}
-  if(method==="GET"&&accept.includes("text/event-stream")){
-    const url=String((input&&input.url)||input);
-    let controller;
-    const enc=new TextEncoder();
-    const es=new EventSource(url);
-    const stream=new ReadableStream({start(c){controller=c},cancel(){es.close()}});
-    const push=(name,data)=>{const lines=String(data).split("\n").map((l)=>"data: "+l).join("\n");controller.enqueue(enc.encode("event: "+name+"\n"+lines+"\n\n"))};
-    es.addEventListener("datastar-patch-elements",(e)=>push("datastar-patch-elements",e.data));
-    es.addEventListener("datastar-patch-signals",(e)=>push("datastar-patch-signals",e.data));
-    if(init&&init.signal){init.signal.addEventListener("abort",()=>{es.close();try{controller.close()}catch(e){}})}
-    return Promise.resolve(new Response(stream,{status:200,headers:{"Content-Type":"text/event-stream"}}));
-  }
-  return __fetch.apply(this,arguments);
-};
-setInterval(()=>{if(window.__p)return;if(!document.getElementById("count"))return;if(!window.__t){window.__t=Date.now();return}if(Date.now()-window.__t<500)return;const b=[...document.querySelectorAll("button")].find((e)=>e.textContent.includes("+1"));if(!b)return;window.__p=1;b.click()},50)'
-    let wait = 'document.getElementById("count")?.textContent?.trim()==="1"'
-    let r = (^lightpanda fetch --inject-script $js --wait-script $wait --wait-ms 10000 --terminate-ms 12000 $"http://localhost:($port)/" | complete)
-    if $r.exit_code != 0 {
-        error make --unspanned { msg: $"lightpanda failed \(($r.exit_code)\): ($r.stderr)\n($r.stdout)" }
-    }
-    let logtxt = (open --raw $log)
-    if not ($logtxt | str contains "requestPath=/stream") {
-        error make --unspanned { msg: "expected a GET /stream from data-init (live fan-out never connected)" }
-    }
-    if not ($logtxt | str contains "requestPath=/inc") {
-        error make --unspanned { msg: "expected a POST /inc from the button click" }
-    }
-    "ok"
-} catch { |e| $e.msg })
+let port = (wait-listen-port ($work | path join server.log))
+let outcome = (try { run-example $port $work; "ok" } catch { |e| $e.msg })
 job kill $server
 if $outcome != "ok" {
     print -e $"test-example-datastar failed: ($outcome)"

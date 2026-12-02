@@ -7,8 +7,8 @@ body contains "Chat"
 body contains "EventSource"
 body contains "bus"
 
-# Publishing a message succeeds (browser EventSource round-trip is covered by
-# lightpanda in test-example-sse-chat; multi-sub bus fan-out by providers/dotbus)
+# Publishing a message succeeds (live SSE round-trip is covered by
+# sse_chat_test.go; multi-sub bus fan-out by providers/dotbus)
 POST http://localhost:8080/messages
 [FormParams]
 msg: hello from hurl
