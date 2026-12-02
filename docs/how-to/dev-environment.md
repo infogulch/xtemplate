@@ -1,0 +1,106 @@
+# How to set up your development environment
+
+Configure a fast edit-reload-check loop and Go template syntax highlighting for xtemplate projects.
+
+## The development loop
+
+The release `xtemplate` binary defaults to the `watchfs` controller, which watches your template directory and swaps in a newly compiled instance whenever files change.
+
+```shell
+xtemplate -f config.json --loglevel -4
+```
+
+- **Keep `--minify` off in development** (it is off by default) so parse and runtime error line numbers match your template files.
+- **Failed reloads are non-destructive.** If a save introduces a syntax error or invalid field reference, xtemplate logs the `file:line` error and continues serving the previous working instance until you fix it.
+- **Watch extra directories** such as data or content folders with `--watch data` (repeatable) and tune event coalescing with `--debounce 200ms`. See the [CLI reference](../reference/cli.md).
+- **Run offline static checks** before committing or in a save hook:
+
+```shell
+xtemplate check -f config.json
+```
+
+`xtemplate check` validates template syntax, `.` / `$` field and method chains against configured provider prototypes, `{{template}}` / `.X.Template` targets, `{{meta}}` declarations, and `dotauthz` route coverage without opening databases or starting a server. See [How to test template apps](test-template-apps.md) for Hurl and Go `httptest` workflows.
+
+## Syntax highlighting with Tree-sitter
+
+xtemplate templates use standard Go `html/template` syntax (typically saved as `.html` files). Editors that support Tree-sitter can highlight both Go template actions (`{{ ... }}`) and the surrounding HTML/CSS/JS using the existing [`gotmpl`](https://github.com/ngalaiko/tree-sitter-go-template) grammar with an HTML language injection on `(text)` nodes.
+
+Because template files usually share the `.html` extension with plain HTML, scope the filetype override to your project's `templates/` directory (or configure `--template-ext .gohtml` if you prefer a dedicated extension).
+
+### Neovim
+
+Install the `gotmpl` and `html` parsers (e.g. via `nvim-treesitter`), map your templates directory to `gotmpl`, and add an HTML injection query.
+
+In your Neovim config (`init.lua`):
+
+```lua
+vim.filetype.add({
+  extension = {
+    gohtml = "gotmpl",
+    gotmpl = "gotmpl",
+  },
+  pattern = {
+    [".*/templates/.*%.html"] = "gotmpl",
+  },
+})
+```
+
+In `~/.config/nvim/after/queries/gotmpl/injections.scm`:
+
+```scheme
+;; extends
+((text) @injection.content
+  (#set! injection.language "html")
+  (#set! injection.combined))
+```
+
+### Helix
+
+Add a `gotmpl` language entry (or extend the built-in one) in `~/.config/helix/languages.toml`:
+
+```toml
+[[language]]
+name = "gotmpl"
+scope = "source.gotmpl"
+file-types = ["gotmpl", "gohtml", { glob = "templates/**/*.html" }]
+```
+
+And add `~/.config/helix/runtime/queries/gotmpl/injections.scm`:
+
+```scheme
+((text) @injection.content
+  (#set! injection.language "html")
+  (#set! injection.combined))
+```
+
+### Zed
+
+Install a Go template extension from Zed's extension registry (such as **Gotmpl** / **Go Template**, which bundles the `gotmpl` Tree-sitter grammar and HTML injection), then scope `.html` files inside your project by adding `.zed/settings.json`:
+
+```json
+{
+  "file_types": {
+    "Go Template": ["templates/**/*.html"]
+  }
+}
+```
+
+### VS Code
+
+Install a Go template syntax extension (for example `jinliming2.vscode-go-template`) and associate your project's template directory in `.vscode/settings.json`:
+
+```json
+{
+  "files.associations": {
+    "templates/**/*.html": "gotmpl"
+  }
+}
+```
+
+> **Tip:** Disable HTML auto-formatters and HTML language-server diagnostics on template files if they choke on `{{ ... }}` actions inside attributes or tags.
+
+## Editor diagnostics and LSP
+
+For immediate editor diagnostics today, run `xtemplate check -f config.json` from an editor task, save hook, or terminal watcher (`file:line` output parses cleanly in quickfix lists and VS Code problem matchers).
+
+A built-in language server (`xtemplate lsp`) for go-to-definition, hover documentation, and live provider-aware completions is tracked in [#87](https://github.com/infogulch/xtemplate/issues/87). When available, its editor setup will live here.

@@ -14,6 +14,7 @@ See [glossary](reference/glossary.md) for terminology used throughout.
 - [Create a custom dot provider](how-to/create-a-provider.md)
 - [Add authentication with caddy-security](how-to/auth-caddy-security.md)
 - [Add ReBAC authorization with `dotauthz`](how-to/authorization.md)
+- [Set up your development environment](how-to/dev-environment.md) - live reload loop, Tree-sitter highlighting, editor diagnostics
 - [Test template apps](how-to/test-template-apps.md)
 
 ### Reference
