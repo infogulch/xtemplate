@@ -1,6 +1,11 @@
 package app
 
 import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -10,6 +15,7 @@ import (
 	"github.com/infogulch/xtemplate"
 	_ "github.com/infogulch/xtemplate"
 	"github.com/infogulch/xtemplate/controllers/watchfs"
+	_ "github.com/infogulch/xtemplate/providers/dotflags"
 )
 
 func TestLoadConfig_GetsArgsFromOSArgs(t *testing.T) {
@@ -251,4 +257,99 @@ func TestCheck_CLI(t *testing.T) {
 			t.Fatalf("Check(-f) = %v, want undefined template error", err)
 		}
 	})
+}
+
+func TestLSP_AutoDiscoverWorkspaceConfig(t *testing.T) {
+	dir := t.TempDir()
+	tplDir := filepath.Join(dir, "templates")
+	if err := os.MkdirAll(tplDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tplDir, "index.html"), []byte(`<h1>{{.Flags.Value "env"}}</h1>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgJSON := `{"controller":{"type":"os","path":"templates"},"providers":[{"type":"flags","name":"Flags","values":{"env":"dev"}}]}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfgJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	c2sR, c2sW := io.Pipe()
+	s2cR, s2cW := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		done <- LSP([]string{}, c2sR, s2cW)
+		_ = s2cW.Close()
+	}()
+
+	send := func(msg any) {
+		body, _ := json.Marshal(msg)
+		var buf bytes.Buffer
+		fmt.Fprintf(&buf, "Content-Length: %d\r\n\r\n", len(body))
+		buf.Write(body)
+		if _, err := c2sW.Write(buf.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	br := bufio.NewReader(s2cR)
+	readResp := func(wantID string) json.RawMessage {
+		for {
+			length := -1
+			for {
+				line, err := br.ReadString('\n')
+				if err != nil {
+					t.Fatal(err)
+				}
+				line = strings.TrimRight(line, "\r\n")
+				if line == "" {
+					break
+				}
+				if k, v, ok := strings.Cut(line, ":"); ok && strings.EqualFold(strings.TrimSpace(k), "Content-Length") {
+					length, _ = strconv.Atoi(strings.TrimSpace(v))
+				}
+			}
+			body := make([]byte, length)
+			if _, err := io.ReadFull(br, body); err != nil {
+				t.Fatal(err)
+			}
+			var env struct {
+				ID     json.RawMessage `json:"id"`
+				Result json.RawMessage `json:"result"`
+			}
+			_ = json.Unmarshal(body, &env)
+			if string(env.ID) == wantID {
+				return env.Result
+			}
+		}
+	}
+
+	send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"rootPath": dir}})
+	_ = readResp("1")
+	send(map[string]any{"jsonrpc": "2.0", "method": "initialized", "params": map[string]any{}})
+
+	indexPath := filepath.ToSlash(filepath.Join(tplDir, "index.html"))
+	if !strings.HasPrefix(indexPath, "/") {
+		indexPath = "/" + indexPath
+	}
+	send(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "textDocument/hover",
+		"params": map[string]any{
+			"textDocument": map[string]any{"uri": "file://" + indexPath},
+			"position":     map[string]any{"line": 0, "character": 15},
+		},
+	})
+	res := readResp("2")
+	if !strings.Contains(string(res), "Value(key string) string") {
+		t.Fatalf("expected Flags.Value hover from auto-discovered config.json, got %s", string(res))
+	}
+
+	send(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "shutdown"})
+	_ = readResp("3")
+	send(map[string]any{"jsonrpc": "2.0", "method": "exit"})
+	_ = c2sW.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("LSP() error = %v", err)
+	}
 }

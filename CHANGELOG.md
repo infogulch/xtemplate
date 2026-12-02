@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Built-in Language Server Protocol server (`xtemplate lsp` / `app.LSP`) and offline `Config.Analyze()` engine providing live diagnostics on unsaved buffers, provider-aware completions (with whitespace-masking recovery for incomplete actions), hover documentation, go-to-definition, references, and document symbols. (#87)
+- Optional `Documenter` provider capability (`MemberDoc`, `ProviderDocs`, `Documenter`) with generated Go doc comments and named-parameter method signatures for all built-in dot types, `xtemplateFuncs`, and core providers (`dotsql`, `dotfs`, `dotflags`, `dotbus`, `dotnats`, `dotsmtp`, `dotauthz`). (#87)
+
 ### Changed
 
 - **BREAKING**: Made `providers/dotnats` client-only by removing embedded `nats-server/v2` support (`InProcessServerOptions` / `in_process_server_options`, Caddyfile `in_process_server`, and the `serverOpts` parameter of `dotnats.WithNats`), significantly reducing CLI and Caddy binary sizes. Added `dotnats.WithNatsConn` for Go callers injecting an existing `*nats.Conn` (including caller-managed embedded servers/leafnodes); use `providers/dotbus` for single-binary pub/sub. (#139)

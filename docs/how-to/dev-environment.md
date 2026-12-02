@@ -56,18 +56,25 @@ In `~/.config/nvim/after/queries/gotmpl/injections.scm`:
 
 ### Helix
 
-Add a `gotmpl` language entry (or extend the built-in one) in `~/.config/helix/languages.toml`:
+Extend the built-in `gotmpl` language entry in `~/.config/helix/languages.toml` (using `**/` so globs match full paths at any depth):
 
 ```toml
 [[language]]
 name = "gotmpl"
-scope = "source.gotmpl"
-file-types = ["gotmpl", "gohtml", { glob = "templates/**/*.html" }]
+file-types = [
+  "gotmpl",
+  "gohtml",
+  { glob = "**/templates/*.html" },
+  { glob = "**/templates/**/*.html" },
+]
 ```
 
-And add `~/.config/helix/runtime/queries/gotmpl/injections.scm`:
+And add `~/.config/helix/runtime/queries/gotmpl/injections.scm` (keeping Helix's built-in `comment` injection alongside combined `html` injection):
 
 ```scheme
+((comment) @injection.content
+  (#set! injection.language "comment"))
+
 ((text) @injection.content
   (#set! injection.language "html")
   (#set! injection.combined))
@@ -75,12 +82,15 @@ And add `~/.config/helix/runtime/queries/gotmpl/injections.scm`:
 
 ### Zed
 
-Install a Go template extension from Zed's extension registry (such as **Gotmpl** / **Go Template**, which bundles the `gotmpl` Tree-sitter grammar and HTML injection), then scope `.html` files inside your project by adding `.zed/settings.json`:
+Install the **Gotmpl** extension from Zed's extension registry (`hjr265/zed-gotmpl`, which bundles the `gotmpl` Tree-sitter grammar and HTML injection as `"Go HTML Template"`), then scope `.html` files inside your project by adding `.zed/settings.json`:
 
 ```json
 {
   "file_types": {
-    "Go Template": ["templates/**/*.html"]
+    "Go HTML Template": [
+      "**/templates/*.html",
+      "**/templates/**/*.html"
+    ]
   }
 }
 ```
@@ -99,8 +109,54 @@ Install a Go template syntax extension (for example `jinliming2.vscode-go-templa
 
 > **Tip:** Disable HTML auto-formatters and HTML language-server diagnostics on template files if they choke on `{{ ... }}` actions inside attributes or tags.
 
-## Editor diagnostics and LSP
+## Built-in LSP (`xtemplate lsp`)
 
-For immediate editor diagnostics today, run `xtemplate check -f config.json` from an editor task, save hook, or terminal watcher (`file:line` output parses cleanly in quickfix lists and VS Code problem matchers).
+xtemplate ships a built-in Language Server Protocol server over stdio (`xtemplate lsp`) backed by the same offline analyzer as `xtemplate check`. Because it runs from your `xtemplate` binary (or your custom `app.Main(...)` build), completions, hover documentation, and diagnostics reflect the exact providers, `FuncMap`s, and `{{meta}}` handlers active in your project — without binding a port or opening databases.
 
-A built-in language server (`xtemplate lsp`) for go-to-definition, hover documentation, and live provider-aware completions is tracked in [#87](https://github.com/infogulch/xtemplate/issues/87). When available, its editor setup will live here.
+**Features:**
+- Live diagnostics (`publishDiagnostics`) on unsaved buffers for parse errors, invalid `.` / `$` / `$var` chains, undefined `{{template}}` / `.X.Template` targets, relative path escapes, invalid `{{meta}}` rules, and duplicate routes
+- Completions for `.` / `$.` / `$var.` provider fields and methods (with named-parameter Go signatures and doc comments), `{{template "..."}}` / `.X.Template "..."` targets (including `./` relative paths), `FuncMap` functions, and `{{meta "..."}}` directive names
+- Go-to-definition (`definition`), find all callers (`references`), hover docs (`hover`), and file route/partial outline (`documentSymbol`)
+
+When started with no arguments, `xtemplate lsp` auto-discovers `config.json`, `xtemplate.json`, or `templates/` in your editor's workspace root (and reloads config when you save a `.json` file). Pass `-f path/to/config.json` or a template directory if your layout differs.
+
+### Neovim
+
+Using Neovim 0.11+ built-in LSP (`vim.lsp.config`):
+
+```lua
+vim.lsp.config("xtemplate", {
+  cmd = { "xtemplate", "lsp" },
+  filetypes = { "gotmpl" },
+  root_markers = { "config.json", "xtemplate.json", "templates" },
+})
+vim.lsp.enable("xtemplate")
+```
+
+### Helix
+
+In `~/.config/helix/languages.toml` (verify with `hx --health gotmpl`):
+
+```toml
+[language-server.xtemplate]
+command = "xtemplate"
+args = ["lsp"]
+
+[[language]]
+name = "gotmpl"
+roots = ["config.json", "xtemplate.json", "templates"]
+file-types = [
+  "gotmpl",
+  "gohtml",
+  { glob = "**/templates/*.html" },
+  { glob = "**/templates/**/*.html" },
+]
+language-servers = ["xtemplate"]
+```
+
+### Zed / VS Code
+
+- **Zed:** Zed registers custom language servers through a Zed extension targeting `"Go HTML Template"` (running `xtemplate lsp` from `PATH`, or a custom binary configured under `"lsp": { "xtemplate": { "binary": { "path": "...", "arguments": ["lsp"] } } }` in `.zed/settings.json`).
+- **VS Code:** Configure a generic LSP client extension to launch `xtemplate lsp` (or `./my-custom-xtemplate lsp` for custom Go builds) on Go template buffers with the workspace root set to your project directory.
+
+For quick CLI or pre-commit checks outside an editor, `xtemplate check -f config.json` outputs `file:line` diagnostics suitable for terminal watchers and CI.

@@ -79,6 +79,22 @@ Accepts all standard config flags (`-f`, `-c`, `-t`, `--template-ext`, `--ldelim
 ./xtemplate check -f config.json
 ```
 
+## Language server (`xtemplate lsp`)
+
+`xtemplate lsp` starts a Language Server Protocol (LSP) server over stdin/stdout for editor diagnostics, provider-aware completions, hover documentation, go-to-definition, references, and document symbols. Like `check`, it runs offline (never opens databases, runs `INIT` templates, or binds a port) and reflects the exact providers and `FuncMap`s linked into the binary.
+
+Accepts the same config flags as `check` plus an optional leading template directory path. When invoked with no arguments, it auto-discovers `config.json`, `xtemplate.json`, or `templates/` in the editor's workspace root:
+
+```shell
+# Auto-discover config.json / xtemplate.json / templates in the editor workspace
+./xtemplate lsp
+
+# Explicit config file
+./xtemplate lsp -f config.json
+```
+
+Editor setup snippets: [How to set up your development environment](../how-to/dev-environment.md#built-in-lsp-xtemplate-lsp).
+
 ## Examples
 
 ```shell

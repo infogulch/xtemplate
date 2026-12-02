@@ -14,6 +14,7 @@ ARG LDFLAGS
 
 COPY app ./app/
 COPY cmd ./cmd/
+COPY internal ./internal/
 COPY providers ./providers/
 COPY controllers ./controllers/
 COPY *.go ./
