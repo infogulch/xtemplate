@@ -3,7 +3,7 @@
 #MISE depends=["build-caddy"]
 use ../lib.nu *
 
-let caddy = ($env.DIST_DIR | path join caddy)
+let caddy = (xt-bin caddy)
 
 # ── Round 1: JSON config ──────────────────────────────────────────────────────
 let work = (new-run-dir test-caddy)

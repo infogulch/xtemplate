@@ -2,4 +2,4 @@
 #MISE description="Build the dotprovider example binary into dist/"
 use ../lib.nu *
 cd $env.ROOT
-^go build -o ($env.DIST_DIR | path join example-dotprovider) ./examples/dotprovider
+^go build -o (xt-bin example-dotprovider) ./examples/dotprovider

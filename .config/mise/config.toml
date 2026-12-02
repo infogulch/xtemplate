@@ -12,17 +12,21 @@ hurl = "latest"
 golangci-lint = "v2.15.0"
 "go:github.com/caddyserver/xcaddy/cmd/xcaddy" = "latest"
 
-# Align Go module/build paths on local dev and CI.
+# Align Go module/build paths on local dev and CI (Windows uses USERPROFILE).
 [env]
-GOPATH = "{{env.HOME}}/.local/go"
+GOPATH = "{{ env.HOME | default(value=env.USERPROFILE) }}/.local/go"
 
 [tasks.lint]
 description = "Run lint checks"
 depends = ["lint-nu", "lint-go"]
 
+[tasks.test-native]
+description = "Run all native (non-Docker) lint and test tasks"
+depends = ["lint", "gotest", "test-caddy", "test-cli", "test-examples"]
+
 [tasks.test]
 description = "Run all tests and lints"
-depends = ["lint", "gotest", "test-caddy", "test-cli", "test-docker", "test-examples"]
+depends = ["test-native", "test-docker"]
 
 # Build, serve, and integration-test every app under examples/. Each
 # test-example-<name> task is a standalone Nushell script under tasks/; they run
