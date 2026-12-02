@@ -76,3 +76,49 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: "dist/*.zip"
+
+  # Run the native test suite (lint, go test -race, CLI, Caddy, and all examples)
+  # across all other supported platforms (linux/arm64, darwin/arm64, windows/amd64).
+  test-platforms:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            name: linux-arm64
+          - os: macos-latest
+            name: darwin-arm64
+          - os: windows-latest
+            name: windows-amd64
+    name: test (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: jdx/mise-action@v4
+
+      - name: Cache Go build and modules
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/Library/Caches/go-build
+            ~/AppData/Local/go-build
+            ~/.local/go/pkg/mod
+          key: go-${{ matrix.name }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-${{ matrix.name }}-
+
+      - name: Run native test suite
+        run: mise run test-native
+
+      - name: Archive test results
+        uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: logs-${{ matrix.name }}
+          path: |
+            dist/**/*.log
+            dist/**/report/

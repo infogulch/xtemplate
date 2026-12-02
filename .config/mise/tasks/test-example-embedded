@@ -4,7 +4,7 @@
 use ../lib.nu *
 
 let work = (new-example-dir embedded)
-let bin = ($env.DIST_DIR | path join example-embedded)
+let bin = (xt-bin example-embedded)
 let server = (job spawn {
     cd $work
     ^$bin --loglevel -4 --listen :0 out+err> server.log

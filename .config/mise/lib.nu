@@ -16,6 +16,17 @@ export-env {
     mkdir $env.DIST_DIR
 }
 
+# Path to a built binary in dist/, adding `.exe` on Windows.
+export def xt-bin [name: string]: nothing -> string {
+    let exe = (if $nu.os-info.name == "windows" { $"($name).exe" } else { $name })
+    $env.DIST_DIR | path join $exe
+}
+
+# Normalize path separators to forward slashes for Nushell's `glob` on Windows.
+def glob-base [dir: string]: nothing -> string {
+    $dir | str replace --all '\' '/'
+}
+
 # Emit a clean release version only when building exactly at a v* tag. Otherwise
 # return an empty string: the binary's Version() falls back to the module/VCS
 # info the Go toolchain embeds (see app.version), so non-tag builds get a useful
@@ -77,25 +88,25 @@ export def new-run-dir [target: string]: nothing -> string {
     mkdir $runs
 
     let stamp = (date now | format date '%Y%m%d-%H%M%S')
-    let dir = (^mktemp -d ($runs | path join $"($stamp)-($target)-XXXX") | str trim)
+    let suffix = (random chars --length 4)
+    let dir = ($runs | path join $"($stamp)-($target)-($suffix)")
+    mkdir $dir
 
-    ^cp -r ...[
-        ($env.TEST_DIR | path join templates)
-        ($env.TEST_DIR | path join data)
-        ($env.TEST_DIR | path join migrations)
-        ($env.TEST_DIR | path join caddy.json)
-        ($env.TEST_DIR | path join config.json)
-        ($env.TEST_DIR | path join Caddyfile)
-        $dir
-    ]
+    for item in [templates data migrations caddy.json config.json Caddyfile] {
+        cp -r ($env.TEST_DIR | path join $item) $dir
+    }
 
-    # Convenience pointer to the most recent run for this target.
-    ^ln -sfn $dir ($runs | path join $"latest-($target)")
+    # Convenience pointer to the most recent run for this target (Unix only;
+    # symlinks require elevated privileges on Windows).
+    if $nu.os-info.name != "windows" {
+        ^ln -sfn $dir ($runs | path join $"latest-($target)")
+    }
 
     # Keep only the 5 newest runs per target. The timestamped dirs start with a
     # digit (so this never matches the latest-* symlink) and sort
     # chronologically by name, so sort+reverse puts the newest first.
-    glob $"($runs)/[0-9]*-($target)-*"
+    let runs_glob = (glob-base $runs)
+    glob $"($runs_glob)/[0-9]*-($target)-*"
     | sort
     | reverse
     | skip 5
@@ -124,7 +135,7 @@ export def wait-ready [port: int, retries: int = 10] {
 export def wait-listen-port [log: string] {
     for _ in 1..50 {
         if ($log | path exists) {
-            let m = (open --raw $log | parse --regex '(?:actual_address":"|address=)[^" \n]*:(?<port>[0-9]+)')
+            let m = (open --raw $log | parse --regex '(?:actual_address":"|address=)[^" \r\n]*:(?<port>[0-9]+)')
             if not ($m | is-empty) { return ($m | last | get port | into int) }
         }
         sleep 100ms
@@ -137,7 +148,8 @@ export def wait-listen-port [log: string] {
 export def run-hurl [port: int, report: string] {
     wait-ready $port 10
     mkdir $report
-    ^hurl --continue-on-error --no-output --test --report-html $report --connect-to $"localhost:8080:localhost:($port)" ...(glob $"($env.TEST_DIR)/tests/*.hurl")
+    let test_glob = (glob-base $env.TEST_DIR)
+    ^hurl --continue-on-error --no-output --test --report-html $report --connect-to $"localhost:8080:localhost:($port)" ...(glob $"($test_glob)/tests/*.hurl")
 }
 
 # Copy an example app's directory (examples/<name>/) into a fresh run dir under
@@ -149,14 +161,19 @@ export def new-example-dir [name: string]: nothing -> string {
     let runs = ($env.DIST_DIR | path join _runs)
     mkdir $runs
     let stamp = (date now | format date '%Y%m%d-%H%M%S')
-    let dir = ($runs | path join $"($stamp)-example-($name)")
-    ^cp -r ($env.ROOT | path join examples $name) $dir
+    let suffix = (random chars --length 4)
+    let dir = ($runs | path join $"($stamp)-example-($name)-($suffix)")
+    cp -r ($env.ROOT | path join examples $name) $dir
     # Drop any *.sqlite a dev session left behind so each run starts from an
     # empty database. (The copied Go sources can stay: dist/_runs is invisible
     # to `go test ./...` and `golangci-lint run ./...` thanks to the `_` prefix.)
-    glob $"($dir)/**/*.sqlite*" | each { |f| rm -f $f }
-    ^ln -sfn $dir ($runs | path join $"latest-example-($name)")
-    glob $"($runs)/[0-9]*-example-($name)" | sort | reverse | skip 5 | each { |old| rm -rf $old }
+    let dir_glob = (glob-base $dir)
+    glob $"($dir_glob)/**/*.sqlite*" | each { |f| rm -f $f }
+    if $nu.os-info.name != "windows" {
+        ^ln -sfn $dir ($runs | path join $"latest-example-($name)")
+    }
+    let runs_glob = (glob-base $runs)
+    glob $"($runs_glob)/[0-9]*-example-($name)*" | sort | reverse | skip 5 | each { |old| rm -rf $old }
     $dir
 }
 
@@ -168,7 +185,8 @@ export def run-example [port: int, dir: string] {
     wait-ready $port 30
     let report = ($dir | path join report)
     mkdir $report
-    ^hurl --continue-on-error --no-output --test --report-html $report --connect-to $"localhost:8080:localhost:($port)" ...(glob $"($dir)/tests/*.hurl")
+    let dir_glob = (glob-base $dir)
+    ^hurl --continue-on-error --no-output --test --report-html $report --connect-to $"localhost:8080:localhost:($port)" ...(glob $"($dir_glob)/tests/*.hurl")
 }
 
 # List external dep packages for the current platform, configured by setting
@@ -215,7 +233,7 @@ export def xt-build-caddy [...extra: string] {
             --with github.com/infogulch/xtemplate=.
             --with github.com/infogulch/xtemplate/caddy/standard=./caddy/standard
             --with github.com/ncruces/go-sqlite3/driver
-            --output ($env.DIST_DIR | path join caddy)
+            --output (xt-bin caddy)
             ...$extra) e> ($env.DIST_DIR | path join caddy.build.log)
     }
 }

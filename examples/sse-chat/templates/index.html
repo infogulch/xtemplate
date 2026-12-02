@@ -39,8 +39,9 @@
 
 {{- /* Stream bus messages to every connected client. */}}
 {{- define "SSE /events"}}
+{{- $msgs := .Bus.Subscribe "messages"}}
 {{- $.Flush.SendSSE "" "connected"}}
-{{- range .Bus.Subscribe "messages"}}{{$.Flush.SendSSE "" .}}{{end}}
+{{- range $msgs}}{{$.Flush.SendSSE "" .}}{{end}}
 {{- end}}
 
 {{- define "POST /messages"}}

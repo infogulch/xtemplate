@@ -164,7 +164,9 @@ func confinedSubdir(cloneDir, subdir string) (string, error) {
 	if subdir == "" {
 		subdir = "templates"
 	}
-	if filepath.IsAbs(subdir) {
+	// Reject OS-absolute paths as well as leading '/' or '\' (which are
+	// drive-relative rather than IsAbs on Windows) and volume-prefixed paths.
+	if filepath.IsAbs(subdir) || strings.HasPrefix(subdir, "/") || strings.HasPrefix(subdir, `\`) || filepath.VolumeName(subdir) != "" {
 		return "", fmt.Errorf("xtemplate: git controller path must be relative, got %q", subdir)
 	}
 	clean := filepath.Clean(subdir)

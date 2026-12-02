@@ -3,5 +3,6 @@
 use ../lib.nu *
 cd $env.ROOT
 
-^go test -race $"-coverprofile=($env.DIST_DIR)/cover.out" ./...
-^go tool cover $"-func=($env.DIST_DIR)/cover.out" | lines | last
+let cover = ($env.DIST_DIR | path join cover.out)
+^go test -race $"-coverprofile=($cover)" ./...
+^go tool cover $"-func=($cover)" | lines | last
