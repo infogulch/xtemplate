@@ -1,5 +1,7 @@
 package xtemplate
 
+//go:generate go run ./internal/docgen
+
 import (
 	"errors"
 	"fmt"
