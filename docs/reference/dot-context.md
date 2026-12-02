@@ -147,7 +147,7 @@ Configure via [JSON](configuration.md#json) provider config, Caddyfile, or Go (`
 
 ### Queries and exec with `sql`
 
-Package: [`providers/dotsql`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotsql). Provider type: `"sql"`.
+Reference: **[Provider: `sql`](providers/sql.md)** · Package: [`providers/dotsql`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotsql) · Type: `"sql"`.
 
 ```html
 <ul>
@@ -157,15 +157,11 @@ Package: [`providers/dotsql`](https://pkg.go.dev/github.com/infogulch/xtemplate/
 </ul>
 ```
 
-Methods include `QueryRows`, `QueryRow`, `QueryVal`, `Exec`, and explicit `Commit`. Each request gets a value that opens a transaction on first use and commits on success or rolls back on error (via `Finalizer`).
-
-Default builds include the `sqlite3` driver ([ncruces/go-sqlite3](https://github.com/ncruces/go-sqlite3)); other drivers need a [custom build](../how-to/custom-build.md).
-
-See also [`examples/contacts`](../../examples/contacts/).
+Methods include `QueryRows`, `QueryRow`, `QueryVal`, `Exec`, `Commit`, and `Rollback`. Each request gets a value that opens a transaction on first use and commits on success or rolls back on error (via `Finalizer`). Default builds include `sqlite3`; other drivers need a [custom build](../how-to/custom-build.md). Demo: [`examples/contacts`](../../examples/contacts/).
 
 ### Filesystem access with `fs`
 
-Package: [`providers/dotfs`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotfs). Provider type: `"fs"`.
+Reference: **[Provider: `fs`](providers/fs.md)** · Package: [`providers/dotfs`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotfs) · Type: `"fs"`.
 
 ```html
 <ol>
@@ -175,101 +171,39 @@ Package: [`providers/dotfs`](https://pkg.go.dev/github.com/infogulch/xtemplate/p
 </ol>
 ```
 
-Optional `writable: true` exposes multipart upload (`ReceiveFiles`). Full API: package docs. Demo: [`examples/filebrowser`](../../examples/filebrowser/).
+Read-only by default (`Read`, `ReadDir`, `Open`, `Stat`, `Exists`, `ExistsDir`, `Chroot`); optional `writable: true` adds streaming multipart uploads (`ReceiveFiles`). Demo: [`examples/filebrowser`](../../examples/filebrowser/).
 
 ### Static key/value config with `flags`
 
-Package: [`providers/dotflags`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotflags). Provider type: `"flags"`. Exposes a fixed map of strings (feature flags, env labels, versions) without a separate config file format inside templates.
+Reference: **[Provider: `flags`](providers/flags.md)** · Package: [`providers/dotflags`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotflags) · Type: `"flags"`. Exposes a fixed map of strings via `.Flags.Value key` (feature flags, env labels, versions).
 
 ### In-process broadcast with `bus`
 
-Package: [`providers/dotbus`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotbus). Provider type: `"bus"`. Process-local multi-producer multi-consumer topic fan-out for SSE and live UI — no external broker.
-
-Typical field name: `.Bus`. Optional `buffer` is the per-subscriber channel capacity (default 16). Publish is best-effort: if a subscriber's buffer is full, that message is dropped for that subscriber (never blocks the publisher). Prefer `nats` when you need multi-process delivery, request/reply, or durable streams.
+Reference: **[Provider: `bus`](providers/bus.md)** · Package: [`providers/dotbus`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotbus) · Type: `"bus"`. Process-local multi-producer multi-consumer topic fan-out (`Publish`, `Subscribe`) for SSE and live UI — no external broker. Prefer [`nats`](providers/nats.md) for multi-process delivery, request/reply, or durable streams. Demos: [`examples/sse-chat`](../../examples/sse-chat/), [`examples/datastar`](../../examples/datastar/).
 
 ```html
 {{define "SSE /events"}}{{range .Bus.Subscribe "messages"}}{{$.Flush.SendSSE "" .}}{{end}}{{end}}
 {{define "POST /messages"}}{{.Req.ParseForm}}{{.Bus.Publish "messages" (.Req.FormValue "msg")}}ok{{end}}
 ```
 
-JSON:
-
-```json
-{ "type": "bus", "name": "Bus", "buffer": 16 }
-```
-
 ### Messaging with `nats`
 
-Package: [`providers/dotnats`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotnats). Provider type: `"nats"`. Send, request/reply, and stream-oriented patterns. Integration tests under [`test/templates/nats/`](../../test/templates/nats/) exercise a working configuration with an in-process server.
-
-For raw JSON provider config, nats connection options follow the [`nats.Options`](https://pkg.go.dev/github.com/nats-io/nats.go#Options) field names (e.g. `"Url"` with a capital `U` when setting the server URL). Caddyfile `conn_options { url … }` maps correctly via the Caddyfile adapter.
+Reference: **[Provider: `nats`](providers/nats.md)** · Package: [`providers/dotnats`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotnats) · Type: `"nats"`. Exposes `*nats.Conn` and `jetstream.JetStream` plus string-friendly `Publish`, `Subscribe`, and `Request` helpers, with optional embedded in-process server. Integration tests: [`test/templates/nats/`](../../test/templates/nats/).
 
 ### Email with `smtp`
 
-Package: [`providers/dotsmtp`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotsmtp). Provider type: `"smtp"`. Synchronous, send-only SMTP delivery. Body rendering stays with [`.X.Template`](#instance-data-in-x); this provider only transports already-rendered strings. There is no built-in queue — compose with `nats`/JetStream if you need durable async delivery.
-
-Typical field name: `.Email`. Config requires `host` and `from` (default sender). Optional connection settings: `port` (default 587), `username` / `password`, `auth` (`plain`, `login`, `cram-md5`, `none`, or empty for auto), `tls` (`starttls` default, `tls`, `none`), `helo`. Safety limits: `max_recipients` (default 50), `max_message_bytes` (default 1 MiB), `send_timeout` (default `"30s"`; JSON duration **string** only — see [Configuration](configuration.md#provider-types)).
+Reference: **[Provider: `smtp`](providers/smtp.md)** · Package: [`providers/dotsmtp`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotsmtp) · Type: `"smtp"`. Synchronous, send-only SMTP delivery via `.Email.Send to subject body [extraMap]` (returns the Message-ID). Body rendering stays with [`.X.Template`](#instance-data-in-x).
 
 ```html
 {{$body := .X.Template "email/welcome.html" .}}
 {{$id := .Email.Send "alice@example.com" "Welcome!" $body}}
 ```
 
-`Send(to, subject, body, extra…)` delivers one message and returns the generated Message-ID. `to` is a single address string or a list of address strings (each string is one RFC 5322 address; recipients are not split on commas). Optional final map keys: `cc`, `bcc` (same shape as `to`), `from` (override default sender), `replyTo`, `text` (plaintext alternative). Unknown keys and wrong value types error.
-
 ### Native ReBAC authorization with `authz`
 
-Package: [`providers/dotauthz`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotauthz). Provider type: `"authz"`. Combines `MetaHandler`, `Middleware`, and `DotProvider` to enforce fail-closed HTTP authorization alongside `.Authz` template helpers.
-
-- **Ops-only config**: `user_header` (default `X-Remote-User`), optional `roles_header` (comma-separated roles), `trusted_proxies` (IPs or CIDRs; empty means all requests are anonymous), `user_roles` (static user-to-role map), and SQL `driver` / `connstr` (or Go `DB` / `Check`).
-- **Fail-closed coverage**: every registered route (templates, SSE, static files, and `WithHandler`) must match a compiled rule at build time and during `xtemplate check`. Use ServeMux catch-all patterns (e.g. `{{meta "authz" "authenticated /"}}` or `{{meta "authz" "public GET /"}}` in `.authz.html`) when you want an explicit default.
-
-JSON:
-
-```json
-{
-  "type": "authz",
-  "name": "Authz",
-  "user_header": "X-Remote-User",
-  "trusted_proxies": ["127.0.0.1", "::1"],
-  "user_roles": { "alice": ["admin"], "bob": ["member"] },
-  "driver": "sqlite3",
-  "connstr": "file:./app.sqlite"
-}
-```
-
-Caddyfile:
-
-```Caddyfile
-provider authz Authz {
-	user_header     X-Remote-User
-	trusted_proxies 127.0.0.1 ::1
-	user_roles      alice admin
-	user_roles      bob member
-	driver          sqlite3
-	connstr         file:./app.sqlite
-}
-```
-
-Declare shared role hierarchy and static/subtree rules in a hidden template file (e.g. `templates/.authz.html`), and colocate route rules on each route template:
+Reference: **[Provider: `authz`](providers/authz.md)** · How-to: **[Add ReBAC authorization](../how-to/authorization.md)** · Package: [`providers/dotauthz`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotauthz) · Type: `"authz"`. Combines `MetaHandler`, `Middleware`, and `DotProvider` for fail-closed route and row-level authorization configured via ops-only settings + template-colocated `{{meta "authz" ...}}` rules and `.Authz` template helpers (`.Authz.User`, `.Authz.Roles`, `.Authz.HasRole`, `.Authz.Can`, `.Authz.Require`).
 
 ```html
-{{/* templates/.authz.html */}}
-{{- meta "authz"
-  "role admin member"
-  "public GET /assets/"
--}}
-```
-
-```html
-{{/* templates/index.html */}}
-{{- meta "authz" "public" -}}
-
-{{define "POST /notes"}}
-{{- meta "authz" "allow member" -}}
-...
-{{end}}
-
 {{define "DELETE /notes/{id}"}}
 {{- meta "authz"
   "allow admin"
@@ -278,34 +212,13 @@ Declare shared role hierarchy and static/subtree rules in a hidden template file
 -}}
 ...
 {{end}}
-```
 
-`{{meta "authz" ...}}` clauses:
-
-| Clause | Where | Meaning |
-|---|---|---|
-| `"public"` / `"public <pattern>"` | route / hidden file | Allow all requests including anonymous |
-| `"authenticated"` / `"authenticated <pattern>"` | route / hidden file | Allow any authenticated non-empty user |
-| `"deny"` / `"deny <pattern>"` | route / hidden file | Always deny (401 anon / 403 authed) while satisfying coverage |
-| `"check"` / `"check <pattern>"` | route / hidden file | Authorize via Go `DotAuthzConfig.Check` hook |
-| `"role <parent> <child...>"` | hidden file only | Transitive role hierarchy (`parent` implies `child...`) |
-| `"pattern <mux-pattern>"` | hidden file only | Target Go `ServeMux` pattern for following clauses in the same `meta` call |
-| `"allow <roles...>"` | route or after `"pattern"` | Allow users holding any listed role (expanded via hierarchy) |
-| `"query <sql>"` | route or after `"pattern"` | SQL boolean existence/ownership check (first column truthy grants access) |
-| `"role_query <sql>"` | route or after `"pattern"` | SQL query returning resource-scoped role(s) matched against `"allow"` |
-| `"params <names...>"` | with `query` / `role_query` | Positional args: `user`, `method`, `path`, or pattern `{wildcard}` (default: `user` + wildcards in order) |
-
-Template helpers (`.Authz.User`, `.Authz.Roles`, `.Authz.HasRole role`, `.Authz.Can method path`, `.Authz.Require method path`):
-
-```html
 {{if .Authz.Can "DELETE" (printf "/notes/%v" .id)}}
   <button hx-delete="/notes/{{.id}}">Delete</button>
 {{end}}
 ```
 
-`Require` returns `401`/`403` via `ErrorStatus` on denial. If a handler inserts a row via `.DB` and immediately checks `.Authz.Can` against that row in the same template, call `.DB.Commit` first so `.Authz`'s connection sees the committed row.
-
-See [`examples/authz`](../../examples/authz/) for a complete HTMX + SQLite demo.
+Demo: [`examples/authz`](../../examples/authz/).
 
 ## Custom providers
 

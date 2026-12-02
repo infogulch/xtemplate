@@ -110,7 +110,7 @@ provider fs FS {
 }
 ```
 
-See provider packages under `providers/*/caddyfile` for authz, flags, bus, nats, smtp.
+Full Caddyfile reference for every core provider: [`sql`](../docs/reference/providers/sql.md), [`fs`](../docs/reference/providers/fs.md), [`flags`](../docs/reference/providers/flags.md), [`bus`](../docs/reference/providers/bus.md), [`nats`](../docs/reference/providers/nats.md), [`smtp`](../docs/reference/providers/smtp.md), [`authz`](../docs/reference/providers/authz.md).
 
 ## Build
 

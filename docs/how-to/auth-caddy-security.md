@@ -55,6 +55,7 @@ Keep secrets and token validation in Caddy (or your IdP); templates should only 
 
 ## Related
 
+- [Add ReBAC authorization with `dotauthz`](authorization.md) — pair upstream authentication headers with template-colocated route & SQL authorization rules
 - [Deployment modes → Caddy](../reference/deployment-modes.md#caddy-module)
 - [`caddy/README.md`](../../caddy/README.md)
 - [AuthCrunch documentation](https://docs.authcrunch.com/)

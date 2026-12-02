@@ -145,15 +145,15 @@ Watchfs / git examples:
 
 ### Provider types
 
-| `type` | Package | Typical fields |
-|---|---|---|
-| `sql` | `providers/dotsql` | `name`, `driver`, `connstr`, `max_open_conns` |
-| `fs` | `providers/dotfs` | `name`, `path`, `writable` (bool, default false) |
-| `flags` | `providers/dotflags` | `name`, `values` (string map) |
-| `bus` | `providers/dotbus` | `name`, `buffer` (int, default 16) |
-| `nats` | `providers/dotnats` | `name`, `nats_config`, … |
-| `smtp` | `providers/dotsmtp` | `name`, `host`, `from`, `port`, …, `send_timeout` |
-| `authz` | `providers/dotauthz` | `name`, `user_header`, `roles_header`, `trusted_proxies`, `user_roles`, `driver`, `connstr` |
+| `type` | Package | Reference | Typical fields |
+|---|---|---|---|
+| `sql` | `providers/dotsql` | [`sql`](providers/sql.md) | `name`, `driver`, `connstr`, `max_open_conns` |
+| `fs` | `providers/dotfs` | [`fs`](providers/fs.md) | `name`, `path`, `writable` (bool, default false) |
+| `flags` | `providers/dotflags` | [`flags`](providers/flags.md) | `name`, `values` (string map) |
+| `bus` | `providers/dotbus` | [`bus`](providers/bus.md) | `name`, `buffer` (int, default 16) |
+| `nats` | `providers/dotnats` | [`nats`](providers/nats.md) | `name`, `nats_config`, … |
+| `smtp` | `providers/dotsmtp` | [`smtp`](providers/smtp.md) | `name`, `host`, `from`, `port`, …, `send_timeout` |
+| `authz` | `providers/dotauthz` | [`authz`](providers/authz.md) | `name`, `user_header`, `roles_header`, `trusted_proxies`, `user_roles`, `driver`, `connstr` |
 
 Unknown `type` values error at load with a hint to import the registering package. The standard CLI blank-imports all core providers.
 
