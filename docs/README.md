@@ -13,6 +13,8 @@ See [glossary](reference/glossary.md) for terminology used throughout.
 - [Custom build](how-to/custom-build.md) - drivers, embed, FuncMaps, providers
 - [Create a custom dot provider](how-to/create-a-provider.md)
 - [Add authentication with caddy-security](how-to/auth-caddy-security.md)
+- [Add ReBAC authorization with `dotauthz`](how-to/authorization.md)
+- [Test template apps](how-to/test-template-apps.md)
 
 ### Reference
 
@@ -24,6 +26,7 @@ See [glossary](reference/glossary.md) for terminology used throughout.
 - [Template semantics](reference/template-semantics.md)
 - [Dot context](reference/dot-context.md)
 - [Template functions](reference/functions.md)
+- Core providers: [`sql`](reference/providers/sql.md) · [`fs`](reference/providers/fs.md) · [`flags`](reference/providers/flags.md) · [`bus`](reference/providers/bus.md) · [`nats`](reference/providers/nats.md) · [`smtp`](reference/providers/smtp.md) · [`authz`](reference/providers/authz.md)
 
 ### Explanation
 
