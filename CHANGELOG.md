@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.13.0] - 2026-12-02
+
 ### Added
 
 - Build-time `{{meta "<name>" args...}}` template directive and `MetaHandler` (`HandleMeta([]RouteInfo) (handled []string, err error)`) provider capability, running before `Init` and during offline `xtemplate check` and failing closed on unclaimed meta names. (#132)
@@ -18,10 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Default `Minify` to `false` so parse, validation, and runtime template errors preserve original source line numbers; opt in with `minify: true` / `--minify`. (#111)
-- **BREAKING**: Redesigned `Provider` as a capability-interface model (`type Provider any`), splitting dot-field contribution into `DotProvider` (`FieldName`, `Prototype`, `Value`) and adding `Middleware` (`Wrap(http.Handler) http.Handler`) alongside `Initializer`, `Finalizer`, and `Closer`. Every configured provider is validated at `Instance` build time to implement at least one of `DotProvider`, `Middleware`, `Initializer`, or `Closer`. `Middleware` providers wrap the router in config slice order (first = outermost), inside `CrossOriginProtection`. Caddyfile `provider <type> [<field>] { }` makes `<field>` optional for middleware-only providers. (#127)
+- **BREAKING**: Redesigned `Provider` as a capability-interface model (`type Provider any`), splitting dot-field contribution into `DotProvider` (`FieldName`, `Prototype`, `Value`) and adding `Middleware` (`Wrap(http.Handler) http.Handler`) and `MetaHandler` alongside `Initializer`, `Finalizer`, and `Closer`. Every configured provider is validated at `Instance` build time to implement at least one of `DotProvider`, `Middleware`, `MetaHandler`, `Initializer`, or `Closer`. `Middleware` providers wrap the router in config slice order (first = outermost), inside `CrossOriginProtection`. Caddyfile `provider <type> [<field>] { }` makes `<field>` optional for middleware-only providers. (#127)
 
 ### Fixed
 
+- Fix `FuncTry` nil argument handling for variadic functions so passing `nil` as a variadic argument uses the slice element type instead of panicking.
 - Return errors from `CrossOriginProtection.AddTrustedOrigin` during `Instance` build instead of ignoring invalid origins.
 - Buffered page templates default `Content-Type` to `text/html; charset=utf-8` when the rendered body has non-whitespace content and the header was not already set by the template or the response. Empty or whitespace-only bodies and no-body statuses (`1xx`, `204`, `304`) stay unset, so action-only redirects and `204`s do not gain a `Content-Type`. An explicit `Content-Type` is preserved. `RespondWith` is unchanged: it still defaults only for non-empty `template.HTML`.
 
