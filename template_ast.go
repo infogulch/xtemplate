@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"maps"
 	"path"
 	"reflect"
 	"slices"
@@ -328,9 +329,9 @@ func forbidMetaBranch(tree *parse.Tree, b *parse.BranchNode, allowMeta bool) err
 // validateTemplates statically walks every parsed template tree in b to catch:
 //   - Undefined {{template "name"}} and literal .X.Template "name" targets.
 //   - Relative .X.Template paths that escape the template root.
-//   - Invalid field/method chains on . and $ against registered DotProvider
-//     Prototype() types (with graceful fallback for dynamic maps/interfaces and
-//     polymorphic reusable {{define}} templates).
+//   - Invalid field/method chains on ., $, and typed local variables against
+//     registered DotProvider Prototype() types (with graceful fallback for
+//     dynamic maps/interfaces and polymorphic reusable {{define}} templates).
 func validateTemplates(b *builder) error {
 	tmpls := b.templates.Templates()
 	slices.SortFunc(tmpls, func(a, c *template.Template) int {
@@ -354,90 +355,252 @@ func validateTemplates(b *builder) error {
 			rootType = b.flusherDot.typ
 		}
 		v.tree = tmpl.Tree
-		v.validateNode(tmpl.Tree.Root, rootType, rootType)
+		v.file = tmpl.Tree.ParseName
+		v.tmplName = tmpl.Name()
+		v.validateList(tmpl.Tree.Root, rootType, rootType, nil, -1)
 	}
 	return errors.Join(v.errs...)
 }
 
 type astValidator struct {
-	templates *template.Template
-	funcs     template.FuncMap
-	tree      *parse.Tree
-	errs      []error
+	templates   *template.Template
+	funcs       template.FuncMap
+	tree        *parse.Tree
+	file        string
+	tmplName    string
+	errs        []error
+	diagnostics []Diagnostic
+	refs        []TemplateRef
+	scopes      []Scope
+	collectInfo bool
 }
 
 func (v *astValidator) errorf(node parse.Node, format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
 	loc, _ := v.tree.ErrorContext(node)
-	v.errs = append(v.errs, fmt.Errorf("%s: %s", loc, fmt.Sprintf(format, args...)))
+	v.errs = append(v.errs, fmt.Errorf("%s: %s", loc, msg))
+	if v.collectInfo {
+		start, end := nodeSpan(node)
+		v.diagnostics = append(v.diagnostics, Diagnostic{
+			File:        v.file,
+			StartOffset: start,
+			EndOffset:   end,
+			Message:     msg,
+		})
+	}
 }
 
-func (v *astValidator) validateNode(node parse.Node, rootType, dotType reflect.Type) {
+func nodeSpan(node parse.Node) (int, int) {
+	if node == nil {
+		return 0, 0
+	}
+	start := int(node.Position())
+	switch n := node.(type) {
+	case *parse.StringNode:
+		return start, start + len(n.Quoted)
+	case *parse.IdentifierNode:
+		return start, start + len(n.Ident)
+	case *parse.FieldNode:
+		return start, start + len(n.String())
+	case *parse.VariableNode:
+		return start, start + len(n.String())
+	case *parse.TemplateNode:
+		return start, start + len(n.String())
+	default:
+		s := node.String()
+		if len(s) > 0 {
+			return start, start + len(s)
+		}
+		return start, start + 1
+	}
+}
+
+func (v *astValidator) recordScope(start, end int, rootType, dotType reflect.Type, vars map[string]reflect.Type) {
+	if !v.collectInfo || start < 0 {
+		return
+	}
+	var cloned map[string]reflect.Type
+	if len(vars) > 0 {
+		cloned = maps.Clone(vars)
+	}
+	v.scopes = append(v.scopes, Scope{
+		File:         v.file,
+		TemplateName: v.tmplName,
+		StartOffset:  start,
+		EndOffset:    end,
+		RootType:     rootType,
+		DotType:      dotType,
+		Vars:         cloned,
+	})
+}
+
+func (v *astValidator) validateList(list *parse.ListNode, rootType, dotType reflect.Type, parentVars map[string]reflect.Type, endOffset int) {
+	if list == nil {
+		return
+	}
+	vars := maps.Clone(parentVars)
+	if vars == nil {
+		vars = make(map[string]reflect.Type)
+	}
+	start := int(list.Pos)
+	if endOffset < start {
+		endOffset = listEndOffset(list)
+	}
+	v.recordScope(start, endOffset, rootType, dotType, vars)
+
+	for i, child := range list.Nodes {
+		nextPos := endOffset
+		if i+1 < len(list.Nodes) {
+			nextPos = int(list.Nodes[i+1].Position())
+		}
+		v.validateNode(child, rootType, dotType, vars, nextPos)
+		// If this child declared a local variable, record a tightened scope
+		// starting after it so later nodes in the same list see the new var.
+		if act, ok := child.(*parse.ActionNode); ok && act.Pipe != nil && len(act.Pipe.Decl) > 0 {
+			v.recordScope(nextPos, endOffset, rootType, dotType, vars)
+		}
+	}
+}
+
+func listEndOffset(list *parse.ListNode) int {
+	if list == nil || len(list.Nodes) == 0 {
+		if list == nil {
+			return 0
+		}
+		return int(list.Pos)
+	}
+	last := list.Nodes[len(list.Nodes)-1]
+	_, end := nodeSpan(last)
+	return end
+}
+
+func (v *astValidator) validateNode(node parse.Node, rootType, dotType reflect.Type, vars map[string]reflect.Type, nextPos int) {
 	if node == nil {
 		return
 	}
 	switch n := node.(type) {
 	case *parse.ListNode:
-		if n == nil {
-			return
-		}
-		for _, child := range n.Nodes {
-			v.validateNode(child, rootType, dotType)
-		}
+		v.validateList(n, rootType, dotType, vars, nextPos)
 	case *parse.ActionNode:
-		v.validateNode(n.Pipe, rootType, dotType)
+		v.validatePipe(n.Pipe, rootType, dotType, vars)
 	case *parse.PipeNode:
-		if n == nil {
-			return
-		}
-		for _, cmd := range n.Cmds {
-			v.validateNode(cmd, rootType, dotType)
-		}
+		v.validatePipe(n, rootType, dotType, vars)
 	case *parse.CommandNode:
-		v.validateCommand(n, rootType, dotType)
+		v.validateCommand(n, rootType, dotType, vars)
 	case *parse.FieldNode:
 		if _, err := resolveChain(dotType, n.Ident); err != nil {
 			v.errorf(n, "%v", err)
 		}
 	case *parse.VariableNode:
-		if len(n.Ident) >= 2 && n.Ident[0] == "$" {
-			if _, err := resolveChain(rootType, n.Ident[1:]); err != nil {
-				v.errorf(n, "%v", err)
+		if len(n.Ident) >= 2 {
+			if n.Ident[0] == "$" {
+				if _, err := resolveChain(rootType, n.Ident[1:]); err != nil {
+					v.errorf(n, "%v", err)
+				}
+			} else if vt, ok := vars[n.Ident[0]]; ok && vt != nil {
+				if _, err := resolveChain(vt, n.Ident[1:]); err != nil {
+					v.errorf(n, "%v", err)
+				}
 			}
 		}
 	case *parse.ChainNode:
-		v.validateNode(n.Node, rootType, dotType)
-		base := v.inferNodeType(n.Node, rootType, dotType)
+		v.validateNode(n.Node, rootType, dotType, vars, nextPos)
+		base := v.inferNodeType(n.Node, rootType, dotType, vars)
 		if _, err := resolveChain(base, n.Field); err != nil {
 			v.errorf(n, "%v", err)
 		}
 	case *parse.TemplateNode:
+		if v.collectInfo {
+			start, end := nodeSpan(n)
+			v.refs = append(v.refs, TemplateRef{
+				File:        v.file,
+				StartOffset: start,
+				EndOffset:   end,
+				Target:      n.Name,
+				Kind:        "template",
+			})
+		}
 		if v.templates.Lookup(n.Name) == nil {
 			v.errorf(n, "undefined template %q", n.Name)
 		}
-		v.validateNode(n.Pipe, rootType, dotType)
+		v.validatePipe(n.Pipe, rootType, dotType, vars)
 	case *parse.IfNode:
-		v.validateNode(n.Pipe, rootType, dotType)
-		v.validateNode(n.List, rootType, dotType)
-		v.validateNode(n.ElseList, rootType, dotType)
+		v.validatePipe(n.Pipe, rootType, dotType, vars)
+		listEnd := nextPos
+		if n.ElseList != nil {
+			listEnd = int(n.ElseList.Pos)
+		}
+		v.validateList(n.List, rootType, dotType, vars, listEnd)
+		v.validateList(n.ElseList, rootType, dotType, vars, nextPos)
 	case *parse.WithNode:
-		v.validateNode(n.Pipe, rootType, dotType)
-		inner := v.inferPipeType(n.Pipe, rootType, dotType)
-		v.validateNode(n.List, rootType, inner)
-		v.validateNode(n.ElseList, rootType, dotType)
+		v.validatePipe(n.Pipe, rootType, dotType, vars)
+		inner := v.inferPipeType(n.Pipe, rootType, dotType, vars)
+		branchVars := maps.Clone(vars)
+		if branchVars == nil {
+			branchVars = make(map[string]reflect.Type)
+		}
+		if n.Pipe != nil && len(n.Pipe.Decl) == 1 && len(n.Pipe.Decl[0].Ident) == 1 {
+			branchVars[n.Pipe.Decl[0].Ident[0]] = inner
+		}
+		listEnd := nextPos
+		if n.ElseList != nil {
+			listEnd = int(n.ElseList.Pos)
+		}
+		v.validateList(n.List, rootType, inner, branchVars, listEnd)
+		v.validateList(n.ElseList, rootType, dotType, vars, nextPos)
 	case *parse.RangeNode:
-		v.validateNode(n.Pipe, rootType, dotType)
-		inner := rangeElemType(v.inferPipeType(n.Pipe, rootType, dotType))
-		v.validateNode(n.List, rootType, inner)
-		v.validateNode(n.ElseList, rootType, dotType)
+		v.validatePipe(n.Pipe, rootType, dotType, vars)
+		pipeType := v.inferPipeType(n.Pipe, rootType, dotType, vars)
+		inner := rangeElemType(pipeType)
+		branchVars := maps.Clone(vars)
+		if branchVars == nil {
+			branchVars = make(map[string]reflect.Type)
+		}
+		if n.Pipe != nil {
+			switch len(n.Pipe.Decl) {
+			case 1:
+				if len(n.Pipe.Decl[0].Ident) == 1 {
+					branchVars[n.Pipe.Decl[0].Ident[0]] = inner
+				}
+			case 2:
+				if len(n.Pipe.Decl[0].Ident) == 1 {
+					branchVars[n.Pipe.Decl[0].Ident[0]] = rangeKeyType(pipeType)
+				}
+				if len(n.Pipe.Decl[1].Ident) == 1 {
+					branchVars[n.Pipe.Decl[1].Ident[0]] = inner
+				}
+			}
+		}
+		listEnd := nextPos
+		if n.ElseList != nil {
+			listEnd = int(n.ElseList.Pos)
+		}
+		v.validateList(n.List, rootType, inner, branchVars, listEnd)
+		v.validateList(n.ElseList, rootType, dotType, vars, nextPos)
 	}
 }
 
-func (v *astValidator) validateCommand(n *parse.CommandNode, rootType, dotType reflect.Type) {
+func (v *astValidator) validatePipe(p *parse.PipeNode, rootType, dotType reflect.Type, vars map[string]reflect.Type) {
+	if p == nil {
+		return
+	}
+	for _, cmd := range p.Cmds {
+		v.validateCommand(cmd, rootType, dotType, vars)
+	}
+	if len(p.Decl) == 1 && len(p.Decl[0].Ident) == 1 && vars != nil {
+		name := p.Decl[0].Ident[0]
+		if name != "$" && name != "$_" {
+			vars[name] = v.inferPipeType(p, rootType, dotType, vars)
+		}
+	}
+}
+
+func (v *astValidator) validateCommand(n *parse.CommandNode, rootType, dotType reflect.Type, vars map[string]reflect.Type) {
 	if len(n.Args) == 0 {
 		return
 	}
 	for _, arg := range n.Args {
-		v.validateNode(arg, rootType, dotType)
+		v.validateNode(arg, rootType, dotType, vars, -1)
 	}
 
 	// Rewritten .X.Template <base> <name> [<dot>]
@@ -455,7 +618,7 @@ func (v *astValidator) validateCommand(n *parse.CommandNode, rootType, dotType r
 	// Validate method name in `try <recv> "Method" ...` when receiver type is known.
 	if id, ok := n.Args[0].(*parse.IdentifierNode); ok && id.Ident == "try" && len(n.Args) >= 3 {
 		if methodLit, ok := n.Args[2].(*parse.StringNode); ok {
-			recvType := v.inferNodeType(n.Args[1], rootType, dotType)
+			recvType := v.inferNodeType(n.Args[1], rootType, dotType, vars)
 			if recvType != nil && recvType.Kind() != reflect.Func && recvType.Kind() != reflect.Interface {
 				if _, found := lookupMethod(recvType, methodLit.Text); !found {
 					v.errorf(methodLit, "type %s has no method %q", recvType, methodLit.Text)
@@ -476,6 +639,16 @@ func (v *astValidator) checkLiteralTemplateRef(errNode, baseArg, nameArg parse.N
 		v.errorf(errNode, "%v", err)
 		return
 	}
+	if v.collectInfo {
+		start, end := nodeSpan(errNode)
+		v.refs = append(v.refs, TemplateRef{
+			File:        v.file,
+			StartOffset: start,
+			EndOffset:   end,
+			Target:      resolved,
+			Kind:        "xtemplate",
+		})
+	}
 	if v.templates.Lookup(resolved) == nil {
 		if resolved != nameLit.Text {
 			v.errorf(errNode, "undefined template %q (resolved from %q)", resolved, nameLit.Text)
@@ -485,21 +658,21 @@ func (v *astValidator) checkLiteralTemplateRef(errNode, baseArg, nameArg parse.N
 	}
 }
 
-func (v *astValidator) inferPipeType(p *parse.PipeNode, rootType, dotType reflect.Type) reflect.Type {
+func (v *astValidator) inferPipeType(p *parse.PipeNode, rootType, dotType reflect.Type, vars map[string]reflect.Type) reflect.Type {
 	if p == nil || len(p.Cmds) == 0 {
 		return nil
 	}
-	return v.inferCommandType(p.Cmds[len(p.Cmds)-1], rootType, dotType)
+	return v.inferCommandType(p.Cmds[len(p.Cmds)-1], rootType, dotType, vars)
 }
 
-func (v *astValidator) inferCommandType(cmd *parse.CommandNode, rootType, dotType reflect.Type) reflect.Type {
+func (v *astValidator) inferCommandType(cmd *parse.CommandNode, rootType, dotType reflect.Type, vars map[string]reflect.Type) reflect.Type {
 	if cmd == nil || len(cmd.Args) == 0 {
 		return nil
 	}
-	return v.inferNodeType(cmd.Args[0], rootType, dotType)
+	return v.inferNodeType(cmd.Args[0], rootType, dotType, vars)
 }
 
-func (v *astValidator) inferNodeType(node parse.Node, rootType, dotType reflect.Type) reflect.Type {
+func (v *astValidator) inferNodeType(node parse.Node, rootType, dotType reflect.Type, vars map[string]reflect.Type) reflect.Type {
 	switch n := node.(type) {
 	case *parse.DotNode:
 		return dotType
@@ -510,26 +683,32 @@ func (v *astValidator) inferNodeType(node parse.Node, rootType, dotType reflect.
 		}
 		return t
 	case *parse.VariableNode:
-		if len(n.Ident) == 1 && n.Ident[0] == "$" {
-			return rootType
+		if len(n.Ident) == 0 {
+			return nil
 		}
-		if len(n.Ident) >= 2 && n.Ident[0] == "$" {
-			t, err := resolveChain(rootType, n.Ident[1:])
-			if err != nil {
-				return nil
-			}
-			return t
+		var base reflect.Type
+		if n.Ident[0] == "$" {
+			base = rootType
+		} else if vars != nil {
+			base = vars[n.Ident[0]]
 		}
-		return nil
+		if len(n.Ident) == 1 || base == nil {
+			return base
+		}
+		t, err := resolveChain(base, n.Ident[1:])
+		if err != nil {
+			return nil
+		}
+		return t
 	case *parse.ChainNode:
-		base := v.inferNodeType(n.Node, rootType, dotType)
+		base := v.inferNodeType(n.Node, rootType, dotType, vars)
 		t, err := resolveChain(base, n.Field)
 		if err != nil {
 			return nil
 		}
 		return t
 	case *parse.PipeNode:
-		return v.inferPipeType(n, rootType, dotType)
+		return v.inferPipeType(n, rootType, dotType, vars)
 	case *parse.IdentifierNode:
 		fn, ok := v.funcs[n.Ident]
 		if !ok || fn == nil {
@@ -669,6 +848,35 @@ func rangeElemType(t reflect.Type) reflect.Type {
 				case 2:
 					return yield.In(1)
 				}
+			}
+		}
+		return nil
+	default:
+		return nil
+	}
+}
+
+// rangeKeyType returns the key/index type bound to `$k` in `{{range $k, $v := x}}`.
+func rangeKeyType(t reflect.Type) reflect.Type {
+	if t == nil {
+		return nil
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Slice, reflect.Array:
+		return reflect.TypeFor[int]()
+	case reflect.Map:
+		return t.Key()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return t
+	case reflect.Func:
+		if t.NumIn() == 1 && t.NumOut() == 0 {
+			yield := t.In(0)
+			if yield.Kind() == reflect.Func && yield.NumIn() == 2 && yield.NumOut() == 1 && yield.Out(0).Kind() == reflect.Bool {
+				return yield.In(0)
 			}
 		}
 		return nil

@@ -11,8 +11,9 @@ import (
 
 // Provider is a pluggable component participating in an Instance's lifecycle
 // and request pipeline. Every configured Provider must implement at least one
-// capability interface: [DotProvider], [Middleware], [MetaHandler],
-// [Initializer], or [Closer].
+// runtime capability interface: [DotProvider], [Middleware], [MetaHandler],
+// [Initializer], or [Closer]. Providers may also implement [Documenter] to
+// supply hover and completion documentation for tooling such as `xtemplate lsp`.
 //
 // Capabilities are asserted dynamically at instance build time (similar to
 // Caddy modules), so a provider may contribute a dot field, wrap the HTTP
@@ -114,6 +115,35 @@ type Finalizer interface {
 // context cancellation when the provider owns connections or similar handles.
 type Closer interface {
 	Close() error
+}
+
+// MemberDoc describes one exported field or method on a provider's template
+// value, a {{meta}} directive, or a template function for editor tooling.
+type MemberDoc struct {
+	// Signature is the Go signature with parameter names when available,
+	// e.g. "QueryRows(query string, args ...any) ([]map[string]any, error)".
+	Signature string
+	// Doc is the plain-text or Markdown documentation comment.
+	Doc string
+}
+
+// ProviderDocs describes a provider's template-facing documentation for
+// tooling such as `xtemplate lsp`.
+type ProviderDocs struct {
+	// Doc summarizes the provider's dot field or overall role.
+	Doc string
+	// Members maps exported field/method names on the provider's Prototype
+	// value to their signatures and doc comments.
+	Members map[string]MemberDoc
+	// Meta maps {{meta "<name>" ...}} directive names handled by the provider
+	// to their documentation.
+	Meta map[string]MemberDoc
+}
+
+// Documenter is an optional capability for providers that supply hover and
+// completion documentation for their template value and/or {{meta}} directives.
+type Documenter interface {
+	Docs() ProviderDocs
 }
 
 // validateProviderFieldName checks that name is a non-empty exported Go
