@@ -1,3 +1,10 @@
+// Package dotnats implements the nats core dot provider: a NATS client
+// connection (and JetStream context) exposed to templates via a dot field.
+//
+// For single-process in-memory pub/sub with no external server, use
+// providers/dotbus instead. Go callers who want to run an embedded NATS
+// server/leafnode can manage it in their own main and inject the *nats.Conn
+// via [WithNatsConn].
 package dotnats
 
 import (
@@ -8,7 +15,6 @@ import (
 	"time"
 
 	"github.com/infogulch/xtemplate"
-	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
@@ -17,20 +23,34 @@ func init() {
 	xtemplate.RegisterProvider("nats", func() xtemplate.Provider { return &DotNatsConfig{} })
 }
 
-// WithNats creates an [xtemplate.Option] that adds a nats dot provider to the
-// config. Each Instance / Reload build gets a fresh [DotNatsConfig]; options
-// pointers are shared via the factory closure.
-func WithNats(name string, serverOpts *server.Options, connOpts *nats.Options, jsOpts []jetstream.JetStreamOpt) xtemplate.Option {
+// WithNats creates an [xtemplate.Option] that adds a nats dot provider
+// connecting to an external NATS server. Each Instance / Reload build gets a
+// fresh [DotNatsConfig] and owned connection.
+func WithNats(name string, connOpts *nats.Options, jsOpts []jetstream.JetStreamOpt) xtemplate.Option {
 	return xtemplate.WithProvider(func() xtemplate.Provider {
-		return &DotNatsConfig{Name: name, NatsConfig: &NatsConfig{serverOpts, connOpts, jsOpts}}
+		return &DotNatsConfig{Name: name, NatsConfig: &NatsConfig{ConnOptions: connOpts, JetStreamOptions: jsOpts}}
 	})
+}
+
+// WithNatsConn creates an [xtemplate.Option] that adds a nats dot provider
+// backed by an existing *nats.Conn (not closed on instance retire). Useful for
+// sharing a connection across reloads or wiring a caller-managed embedded NATS
+// server/leafnode.
+func WithNatsConn(name string, conn *nats.Conn, jsOpts []jetstream.JetStreamOpt) xtemplate.Option {
+	return func(c *xtemplate.Config) error {
+		if conn == nil {
+			return fmt.Errorf("dotnats: cannot create provider %q with nil *nats.Conn", name)
+		}
+		return xtemplate.WithProvider(func() xtemplate.Provider {
+			return &DotNatsConfig{Name: name, Conn: conn, NatsConfig: &NatsConfig{JetStreamOptions: jsOpts}}
+		})(c)
+	}
 }
 
 // NatsConfig holds the configuration needed to connect to a NATS server.
 type NatsConfig struct {
-	InProcessServerOptions *server.Options          `json:"in_process_server_options"`
-	ConnOptions            *nats.Options            `json:"conn_options"`
-	JetStreamOptions       []jetstream.JetStreamOpt // encode jetstream opts into json?
+	ConnOptions      *nats.Options            `json:"conn_options"`
+	JetStreamOptions []jetstream.JetStreamOpt `json:"-"`
 }
 
 // DotNatsConfig configures an xtemplate dot field to provide NATS messaging
@@ -41,11 +61,10 @@ type DotNatsConfig struct {
 	*NatsConfig `json:"nats_config"`
 	Conn        *nats.Conn `json:"-"`
 
-	server *server.Server
-	js     jetstream.JetStream
+	js jetstream.JetStream
 
-	// owned is true when Init created Conn (and possibly the in-process server).
-	// Injected Conn values are not closed.
+	// owned is true when Init created Conn (so Close drains it).
+	// Injected Conn values are left open.
 	owned bool
 }
 
@@ -58,8 +77,9 @@ var (
 func (d *DotNatsConfig) FieldName() string { return d.Name }
 func (d *DotNatsConfig) Prototype() any    { return &DotNats{} }
 
-// Init opens owned connections/servers. Instance context cancel does not destroy
-// them; [Close] does after in-flight drain.
+// Init opens an owned NATS client connection (or wraps an injected Conn) and
+// creates a JetStream handle. Instance context cancel does not close Conn;
+// [Close] drains owned connections after in-flight requests finish.
 func (d *DotNatsConfig) Init(_ context.Context) error {
 	var err error
 	if d.Conn != nil {
@@ -76,67 +96,37 @@ func (d *DotNatsConfig) Init(_ context.Context) error {
 	if d.NatsConfig == nil {
 		return fmt.Errorf("no nats client and no config provided to initialize nats client")
 	}
-	var connOpt nats.Options
-	if d.ConnOptions == nil {
-		connOpt = nats.GetDefaultOptions()
-	} else {
+	connOpt := nats.GetDefaultOptions()
+	if d.ConnOptions != nil {
 		connOpt = *d.ConnOptions
-	}
-	if d.InProcessServerOptions != nil {
-		// start an internal server for this instance; destroyed only in Close
-		// after drain so grace-period handlers keep a live server.
-		d.server, err = server.NewServer(d.InProcessServerOptions)
-		if err != nil {
-			return fmt.Errorf("failed to start in-process nats server: %w", err)
+		if connOpt.Timeout == 0 {
+			connOpt.Timeout = nats.DefaultTimeout
 		}
-		d.server.Start()
-
-		_ = nats.InProcessServer(d.server)(&connOpt)
 	}
 	d.Conn, err = connOpt.Connect()
 	if err != nil {
-		d.cleanupPartial()
 		return fmt.Errorf("failed to connect to nats server: %w", err)
 	}
 	d.owned = true
 	d.js, err = jetstream.New(d.Conn, d.JetStreamOptions...)
 	if err != nil {
-		d.cleanupPartial()
+		d.Conn.Close()
+		d.Conn = nil
+		d.owned = false
 		return err
 	}
 	return nil
 }
 
-// cleanupPartial releases resources opened during a failed Init before Closer
-// registration. Safe if nothing was opened yet.
-func (d *DotNatsConfig) cleanupPartial() {
-	if d.Conn != nil {
-		d.Conn.Close()
-		d.Conn = nil
-	}
-	d.owned = false
-	d.js = nil
-	if d.server != nil {
-		d.server.Shutdown()
-		d.server = nil
-	}
-}
-
-// Close drains/closes a connection opened by Init and shuts down any in-process
-// server. Injected connections are left alone. Call after in-flight drain so
-// grace-period handlers still see a live connection/server.
+// Close drains a connection opened by Init. Injected connections are left open.
 func (d *DotNatsConfig) Close() error {
-	var err error
 	if d.owned && d.Conn != nil {
-		err = d.Conn.Drain()
+		err := d.Conn.Drain()
 		d.Conn = nil
 		d.owned = false
+		return err
 	}
-	if d.server != nil {
-		d.server.Shutdown()
-		d.server = nil
-	}
-	return err
+	return nil
 }
 
 func (d *DotNatsConfig) Value(_ http.ResponseWriter, r *http.Request) (any, error) {

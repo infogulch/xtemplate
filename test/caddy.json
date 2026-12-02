@@ -36,15 +36,6 @@
                         "b": "2",
                         "hello": "world"
                       }
-                    },
-                    {
-                      "type": "nats",
-                      "name": "Nats",
-                      "nats_config": {
-                        "in_process_server_options": {
-                          "dont_listen": true
-                        }
-                      }
                     }
                   ]
                 }

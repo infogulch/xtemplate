@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING**: Made `providers/dotnats` client-only by removing embedded `nats-server/v2` support (`InProcessServerOptions` / `in_process_server_options`, Caddyfile `in_process_server`, and the `serverOpts` parameter of `dotnats.WithNats`), significantly reducing CLI and Caddy binary sizes. Added `dotnats.WithNatsConn` for Go callers injecting an existing `*nats.Conn` (including caller-managed embedded servers/leafnodes); use `providers/dotbus` for single-binary pub/sub. (#139)
+
 ## [v0.13.0] - 2026-12-02
 
 ### Added

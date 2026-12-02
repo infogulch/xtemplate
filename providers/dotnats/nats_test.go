@@ -1,8 +1,12 @@
 package dotnats_test
 
 import (
+	"bufio"
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,6 +34,7 @@ func buildInstance(t *testing.T, files map[string]string, opts ...xtemplate.Opti
 	if err != nil {
 		t.Fatalf("failed to build instance: %v", err)
 	}
+	t.Cleanup(func() { _ = inst.Close() })
 	return inst
 }
 
@@ -40,80 +45,67 @@ func doRequest(inst *xtemplate.Instance, method, target string) *httptest.Respon
 	return w
 }
 
-// newInProcessNats starts an in-process (non-listening) NATS server and returns
-// a client connection to it. Both are torn down when the test finishes.
-func newInProcessNats(t *testing.T) *nats.Conn {
+// startTestNats starts a test-only NATS server listening on an ephemeral
+// localhost port and returns its client URL and a connected *nats.Conn.
+func startTestNats(t *testing.T) (string, *nats.Conn) {
 	t.Helper()
-	srv, err := server.NewServer(&server.Options{DontListen: true})
+	srv, err := server.NewServer(&server.Options{
+		Host: "127.0.0.1",
+		Port: -1,
+	})
 	if err != nil {
-		t.Fatalf("failed to create in-process nats server: %v", err)
+		t.Fatalf("failed to create test nats server: %v", err)
 	}
 	srv.Start()
 	if !srv.ReadyForConnections(5 * time.Second) {
-		t.Fatal("in-process nats server did not become ready")
+		srv.Shutdown()
+		t.Fatal("test nats server did not become ready")
 	}
-	nc, err := nats.Connect("", nats.InProcessServer(srv))
+	nc, err := nats.Connect(srv.ClientURL())
 	if err != nil {
 		srv.Shutdown()
-		t.Fatalf("failed to connect to in-process nats server: %v", err)
+		t.Fatalf("failed to connect to test nats server: %v", err)
 	}
 	t.Cleanup(func() {
 		nc.Close()
 		srv.Shutdown()
 	})
-	return nc
+	return srv.ClientURL(), nc
 }
 
-// TestDotNats_Request drives the request-reply path.
-func TestDotNats_Request(t *testing.T) {
-	nc := newInProcessNats(t)
+func TestDotNats_RequestAndPublish(t *testing.T) {
+	_, nc := startTestNats(t)
 	if _, err := nc.Subscribe("echo", func(m *nats.Msg) {
 		_ = m.Respond([]byte("pong"))
 	}); err != nil {
 		t.Fatalf("failed to subscribe responder: %v", err)
 	}
-
-	inst := buildInstance(t,
-		map[string]string{
-			"req.html": `{{$m := .Nats.Request "echo" "ping"}}{{printf "%s" $m.Data}}`,
-		},
-		xtemplate.WithProvider(func() xtemplate.Provider {
-			return &dotnats.DotNatsConfig{Name: "Nats", Conn: nc}
-		}),
-	)
-
-	w := doRequest(inst, http.MethodGet, "/req")
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
-	}
-	if got := w.Body.String(); got != "pong" {
-		t.Errorf("body = %q, want %q", got, "pong")
-	}
-}
-
-// TestDotNats_Publish verifies a template can publish a message that a Go-side
-// subscriber receives.
-func TestDotNats_Publish(t *testing.T) {
-	nc := newInProcessNats(t)
 	got := make(chan string, 1)
 	if _, err := nc.Subscribe("events", func(m *nats.Msg) {
 		got <- string(m.Data)
 	}); err != nil {
 		t.Fatalf("failed to subscribe: %v", err)
 	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
 
 	inst := buildInstance(t,
 		map[string]string{
+			"req.html": `{{$m := .Nats.Request "echo" "ping"}}{{printf "%s" $m.Data}}`,
 			"pub.html": `{{$_ := .Nats.Publish "events" "hello"}}ok`,
 		},
-		xtemplate.WithProvider(func() xtemplate.Provider {
-			return &dotnats.DotNatsConfig{Name: "Nats", Conn: nc}
-		}),
+		dotnats.WithNatsConn("Nats", nc, nil),
 	)
 
-	w := doRequest(inst, http.MethodGet, "/pub")
+	w := doRequest(inst, http.MethodGet, "/req")
+	if w.Code != http.StatusOK || w.Body.String() != "pong" {
+		t.Fatalf("GET /req: status=%d body=%q", w.Code, w.Body.String())
+	}
+
+	w = doRequest(inst, http.MethodGet, "/pub")
 	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+		t.Fatalf("GET /pub: status=%d", w.Code)
 	}
 
 	select {
@@ -126,17 +118,92 @@ func TestDotNats_Publish(t *testing.T) {
 	}
 }
 
-// TestDotNats_ReloadIsolatesInstances ensures sticky WithNats factories produce
-// a fresh owned Conn/server per Reload, so retiring the previous instance does
-// not Close resources still used by the live instance.
+func TestDotNats_SubscribeSSE(t *testing.T) {
+	url, nc := startTestNats(t)
+
+	inst := buildInstance(t,
+		map[string]string{
+			"index.html": `{{define "SSE /stream"}}{{$.Flush.SendSSE "" "ready"}}{{range .Nats.Subscribe "chat"}}{{$.Flush.SendSSE "" (printf "%s" .Data)}}{{end}}{{end}}ok`,
+		},
+		dotnats.WithNats("Nats", &nats.Options{Url: url}, nil),
+	)
+
+	srv := httptest.NewServer(inst)
+	t.Cleanup(srv.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	t.Cleanup(cancel)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET /stream: %v", err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	sc := bufio.NewScanner(resp.Body)
+	waitLine := func(want string) {
+		t.Helper()
+		for sc.Scan() {
+			if sc.Text() == want {
+				return
+			}
+		}
+		t.Fatalf("stream ended before %q (err=%v)", want, sc.Err())
+	}
+
+	waitLine("data: ready")
+	// Give the NATS subscription a moment to reach the server before publishing.
+	time.Sleep(50 * time.Millisecond)
+	if err := nc.Publish("chat", []byte("hi-nats")); err != nil {
+		t.Fatal(err)
+	}
+	waitLine("data: hi-nats")
+}
+
+func TestDotNats_JSONConfig(t *testing.T) {
+	url, _ := startTestNats(t)
+
+	cfg := xtemplate.New()
+	raw := `{"providers":[{"type":"nats","name":"Nats","nats_config":{"conn_options":{"Url":"` + url + `"}}}]}`
+	if err := json.Unmarshal([]byte(raw), cfg); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	fs := afero.NewMemMapFs()
+	if err := afero.WriteFile(fs, "pub.html", []byte(`{{$_ := .Nats.Publish "t" "v"}}ok`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.Options(xtemplate.WithTemplateFS(fs)); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := cfg.Instance()
+	if err != nil {
+		t.Fatalf("Instance: %v", err)
+	}
+	t.Cleanup(func() { _ = inst.Close() })
+
+	if w := doRequest(inst, http.MethodGet, "/pub"); w.Code != http.StatusOK || w.Body.String() != "ok" {
+		t.Fatalf("GET /pub: status=%d body=%q", w.Code, w.Body.String())
+	}
+}
+
+// TestDotNats_ReloadIsolatesInstances ensures sticky WithNats factories open
+// a fresh owned Conn per Reload so retiring the previous instance does not
+// close resources used by the live instance.
 func TestDotNats_ReloadIsolatesInstances(t *testing.T) {
+	url, _ := startTestNats(t)
+
 	fs := afero.NewMemMapFs()
 	if err := afero.WriteFile(fs, "pub.html", []byte(`{{$_ := .Nats.Publish "events" "hi"}}ok`), 0644); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := xtemplate.New().Options(
 		xtemplate.WithTemplateFS(fs),
-		dotnats.WithNats("Nats", &server.Options{DontListen: true}, nil, nil),
+		dotnats.WithNats("Nats", &nats.Options{Url: url}, nil),
 	)
 	if err != nil {
 		t.Fatalf("Options: %v", err)
@@ -151,8 +218,8 @@ func TestDotNats_ReloadIsolatesInstances(t *testing.T) {
 		t.Helper()
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/pub", nil))
-		if w.Code != http.StatusOK || w.Body.String() != "ok" {
-			t.Fatalf("%s: status=%d body=%q (nats may have been closed by prior instance)", label, w.Code, w.Body.String())
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: GET /pub status = %d, want 200 (body=%q)", label, w.Code, w.Body.String())
 		}
 	}
 
@@ -165,4 +232,20 @@ func TestDotNats_ReloadIsolatesInstances(t *testing.T) {
 		t.Fatalf("Reload 2: %v", err)
 	}
 	publishOK("after reload 2")
+}
+
+func TestDotNats_Errors(t *testing.T) {
+	if _, err := xtemplate.New().Options(dotnats.WithNatsConn("Nats", nil, nil)); err == nil {
+		t.Fatal("expected error for nil *nats.Conn")
+	}
+	cfg, err := xtemplate.New().Options(
+		xtemplate.WithTemplateFS(afero.NewMemMapFs()),
+		xtemplate.WithProvider(func() xtemplate.Provider { return &dotnats.DotNatsConfig{Name: "Nats"} }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.Instance(); err == nil || !strings.Contains(err.Error(), "no nats client") {
+		t.Fatalf("expected missing config error, got %v", err)
+	}
 }

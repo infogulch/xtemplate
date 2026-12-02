@@ -25,11 +25,6 @@
 				b     2
 				hello world
 			}
-			provider nats Nats {
-				in_process_server {
-					dont_listen true
-				}
-			}
 		}
 	}
 }
