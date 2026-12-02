@@ -56,18 +56,25 @@ In `~/.config/nvim/after/queries/gotmpl/injections.scm`:
 
 ### Helix
 
-Add a `gotmpl` language entry (or extend the built-in one) in `~/.config/helix/languages.toml`:
+Extend the built-in `gotmpl` language entry in `~/.config/helix/languages.toml` (using `**/` so globs match full paths at any depth):
 
 ```toml
 [[language]]
 name = "gotmpl"
-scope = "source.gotmpl"
-file-types = ["gotmpl", "gohtml", { glob = "templates/**/*.html" }]
+file-types = [
+  "gotmpl",
+  "gohtml",
+  { glob = "**/templates/*.html" },
+  { glob = "**/templates/**/*.html" },
+]
 ```
 
-And add `~/.config/helix/runtime/queries/gotmpl/injections.scm`:
+And add `~/.config/helix/runtime/queries/gotmpl/injections.scm` (keeping Helix's built-in `comment` injection alongside combined `html` injection):
 
 ```scheme
+((comment) @injection.content
+  (#set! injection.language "comment"))
+
 ((text) @injection.content
   (#set! injection.language "html")
   (#set! injection.combined))
@@ -75,12 +82,15 @@ And add `~/.config/helix/runtime/queries/gotmpl/injections.scm`:
 
 ### Zed
 
-Install a Go template extension from Zed's extension registry (such as **Gotmpl** / **Go Template**, which bundles the `gotmpl` Tree-sitter grammar and HTML injection), then scope `.html` files inside your project by adding `.zed/settings.json`:
+Install the **Gotmpl** extension from Zed's extension registry (`hjr265/zed-gotmpl`, which bundles the `gotmpl` Tree-sitter grammar and HTML injection as `"Go HTML Template"`), then scope `.html` files inside your project by adding `.zed/settings.json`:
 
 ```json
 {
   "file_types": {
-    "Go Template": ["templates/**/*.html"]
+    "Go HTML Template": [
+      "**/templates/*.html",
+      "**/templates/**/*.html"
+    ]
   }
 }
 ```
@@ -125,7 +135,7 @@ vim.lsp.enable("xtemplate")
 
 ### Helix
 
-In `~/.config/helix/languages.toml`:
+In `~/.config/helix/languages.toml` (verify with `hx --health gotmpl`):
 
 ```toml
 [language-server.xtemplate]
@@ -134,13 +144,19 @@ args = ["lsp"]
 
 [[language]]
 name = "gotmpl"
-scope = "source.gotmpl"
-file-types = ["gotmpl", "gohtml", { glob = "templates/**/*.html" }]
+roots = ["config.json", "xtemplate.json", "templates"]
+file-types = [
+  "gotmpl",
+  "gohtml",
+  { glob = "**/templates/*.html" },
+  { glob = "**/templates/**/*.html" },
+]
 language-servers = ["xtemplate"]
 ```
 
 ### Zed / VS Code
 
-Configure your custom language server or LSP client extension to launch `xtemplate lsp` (or `./my-custom-xtemplate lsp` for custom Go builds) on Go template buffers with the workspace root set to your project directory.
+- **Zed:** Zed registers custom language servers through a Zed extension targeting `"Go HTML Template"` (running `xtemplate lsp` from `PATH`, or a custom binary configured under `"lsp": { "xtemplate": { "binary": { "path": "...", "arguments": ["lsp"] } } }` in `.zed/settings.json`).
+- **VS Code:** Configure a generic LSP client extension to launch `xtemplate lsp` (or `./my-custom-xtemplate lsp` for custom Go builds) on Go template buffers with the workspace root set to your project directory.
 
 For quick CLI or pre-commit checks outside an editor, `xtemplate check -f config.json` outputs `file:line` diagnostics suitable for terminal watchers and CI.
