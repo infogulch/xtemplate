@@ -99,8 +99,48 @@ Install a Go template syntax extension (for example `jinliming2.vscode-go-templa
 
 > **Tip:** Disable HTML auto-formatters and HTML language-server diagnostics on template files if they choke on `{{ ... }}` actions inside attributes or tags.
 
-## Editor diagnostics and LSP
+## Built-in LSP (`xtemplate lsp`)
 
-For immediate editor diagnostics today, run `xtemplate check -f config.json` from an editor task, save hook, or terminal watcher (`file:line` output parses cleanly in quickfix lists and VS Code problem matchers).
+xtemplate ships a built-in Language Server Protocol server over stdio (`xtemplate lsp`) backed by the same offline analyzer as `xtemplate check`. Because it runs from your `xtemplate` binary (or your custom `app.Main(...)` build), completions, hover documentation, and diagnostics reflect the exact providers, `FuncMap`s, and `{{meta}}` handlers active in your project — without binding a port or opening databases.
 
-A built-in language server (`xtemplate lsp`) for go-to-definition, hover documentation, and live provider-aware completions is tracked in [#87](https://github.com/infogulch/xtemplate/issues/87). When available, its editor setup will live here.
+**Features:**
+- Live diagnostics (`publishDiagnostics`) on unsaved buffers for parse errors, invalid `.` / `$` / `$var` chains, undefined `{{template}}` / `.X.Template` targets, relative path escapes, invalid `{{meta}}` rules, and duplicate routes
+- Completions for `.` / `$.` / `$var.` provider fields and methods (with named-parameter Go signatures and doc comments), `{{template "..."}}` / `.X.Template "..."` targets (including `./` relative paths), `FuncMap` functions, and `{{meta "..."}}` directive names
+- Go-to-definition (`definition`), find all callers (`references`), hover docs (`hover`), and file route/partial outline (`documentSymbol`)
+
+When started with no arguments, `xtemplate lsp` auto-discovers `config.json`, `xtemplate.json`, or `templates/` in your editor's workspace root (and reloads config when you save a `.json` file). Pass `-f path/to/config.json` or a template directory if your layout differs.
+
+### Neovim
+
+Using Neovim 0.11+ built-in LSP (`vim.lsp.config`):
+
+```lua
+vim.lsp.config("xtemplate", {
+  cmd = { "xtemplate", "lsp" },
+  filetypes = { "gotmpl" },
+  root_markers = { "config.json", "xtemplate.json", "templates" },
+})
+vim.lsp.enable("xtemplate")
+```
+
+### Helix
+
+In `~/.config/helix/languages.toml`:
+
+```toml
+[language-server.xtemplate]
+command = "xtemplate"
+args = ["lsp"]
+
+[[language]]
+name = "gotmpl"
+scope = "source.gotmpl"
+file-types = ["gotmpl", "gohtml", { glob = "templates/**/*.html" }]
+language-servers = ["xtemplate"]
+```
+
+### Zed / VS Code
+
+Configure your custom language server or LSP client extension to launch `xtemplate lsp` (or `./my-custom-xtemplate lsp` for custom Go builds) on Go template buffers with the workspace root set to your project directory.
+
+For quick CLI or pre-commit checks outside an editor, `xtemplate check -f config.json` outputs `file:line` diagnostics suitable for terminal watchers and CI.

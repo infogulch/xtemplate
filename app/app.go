@@ -94,7 +94,10 @@ Examples:
     ❯ %[3]s --template-ext ".go.html" --minify
 
     Validate templates, routes, and provider references without starting a server:
-    ❯ %[3]s check -f config.json`, controllers, def, os.Args[0])
+    ❯ %[3]s check -f config.json
+
+    Start the Language Server Protocol server over stdio for editor tooling:
+    ❯ %[3]s lsp`, controllers, def, os.Args[0])
 }
 
 // version is stamped at build time for releases via
@@ -143,6 +146,13 @@ func Main(overrides ...xtemplate.Option) {
 	args := os.Args[1:]
 	if len(args) > 0 && args[0] == "check" {
 		if err := Check(args[1:], overrides...); err != nil {
+			fmt.Fprintf(os.Stderr, "%v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(args) > 0 && args[0] == "lsp" {
+		if err := LSP(args[1:], os.Stdin, os.Stdout, overrides...); err != nil {
 			fmt.Fprintf(os.Stderr, "%v\n", err)
 			os.Exit(1)
 		}
