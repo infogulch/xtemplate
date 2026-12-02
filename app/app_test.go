@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -242,7 +243,7 @@ func TestCheck_CLI(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfgPath := filepath.Join(dir, "config.json")
-		if err := os.WriteFile(cfgPath, []byte(`{"controller":{"type":"os","path":"`+tplDir+`"}}`), 0o644); err != nil {
+		if err := os.WriteFile(cfgPath, []byte(`{"controller":{"type":"os","path":`+strconv.Quote(tplDir)+`}}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		err := Check([]string{"-f", cfgPath})
