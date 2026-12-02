@@ -50,6 +50,23 @@ That keeps reloads simple: a running instance is never mutated. The same pattern
 
 See [Deployment modes](../reference/deployment-modes.md) and [ADR 0004 - Reload swaps a new immutable instance](../adr/0004-reload-swaps-a-new-immutable-instance.md).
 
+## When to use xtemplate
+
+xtemplate deliberately optimizes for **small-to-medium hypermedia web apps** where the shortest path from HTTP request to HTML response matters more than layers of abstraction.
+
+### Where xtemplate shines
+
+- **Internal tools and admin dashboards:** CRUD interfaces, operational consoles, report viewers, and approval workflows backed by SQLite or an existing SQL database. Adding a feature is often creating one `.html` file.
+- **SQLite-backed hypermedia apps:** Personal and small-team apps (like a todo list, RSS reader, bookmark manager, or note app) built with HTMX, Datastar, or plain forms + SSE, deployed as a single binary or container with zero frontend build pipeline.
+- **Rapid prototypes and git-synced sites:** Push a template edit to Git and watch the running server swap in a validated new instance automatically—no compiler toolchain required on the server or in CI.
+- **Progressive escape hatch into Go:** When one slice of the app outgrows template logic (a billing integration, complex validation, or a custom data store), you do not have to rewrite the whole app—move that slice into a [custom Go provider](../how-to/create-a-provider.md) and call it from templates like any built-in field.
+
+### Where other stacks fit better
+
+- **Full Go web apps (`net/http` + `templ`):** If your app is mostly complex Go domain logic, multi-step transactional workflows, or shared across a large team that relies on Go's compiler and IDE refactoring across every handler, writing handlers in Go directly is a better fit than pushing that logic into `html/template`.
+- **Client-heavy SPAs:** If the UX requires rich local state, offline-first sync, or canvas/editor-style interactivity, a dedicated JS/TS frontend talking to a JSON API is the right tool.
+- **Public high-churn JSON APIs:** xtemplate can read and emit JSON, but its strengths—`html/template` escaping, file-based HTML routes, static file hashing, and SSE fragments—are built for hypermedia, not OpenAPI-first REST services.
+
 ---
 
 This design enables app authors to focus on the web's primitives: request paths, templates, and static files.
