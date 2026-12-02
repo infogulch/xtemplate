@@ -2,7 +2,7 @@
 
 Package: [`providers/dotnats`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotnats) · Provider type: `"nats"` · Caddyfile module: `xtemplate.providers.nats`
 
-Exposes a NATS client connection (and JetStream context) to templates, with optional embedded in-process NATS server support. Use [`bus`](bus.md) when you only need single-process topic fan-out.
+Exposes a NATS client connection (and JetStream context) to templates for connecting to an external NATS server. Use [`bus`](bus.md) when you only need single-process topic fan-out without an external broker.
 
 ## Capabilities
 
@@ -13,25 +13,10 @@ Exposes a NATS client connection (and JetStream context) to templates, with opti
 | JSON field | Caddyfile block / key | Type | Default | Notes |
 |---|---|---|---|---|
 | `name` | `<field>` token | `string` | *(required)* | Exported dot field name (e.g. `"Nats"` → `.Nats`). |
-| `nats_config.in_process_server_options` | `in_process_server { dont_listen <bool> }` | `*server.Options` | `nil` | When non-nil, starts an embedded in-process NATS server for the instance lifetime and connects to it automatically. JSON accepts any `nats-server/v2/server.Options` field; Caddyfile covers `dont_listen`. |
-| `nats_config.conn_options` | `conn_options { url <string> }` | `*nats.Options` | `nil` | Client connection options. In raw JSON, `nats.Options` fields have no `json` tags so field names are PascalCase (e.g. `"Url": "nats://127.0.0.1:4222"`). Caddyfile `url` maps to `"Url"`. |
+| `nats_config.conn_options` | `conn_options { url <string> }` | `*nats.Options` | `nil` | Client connection options. In raw JSON, `nats.Options` fields have no `json` tags so field names are PascalCase (e.g. `"Url": "nats://127.0.0.1:4222"`). Zero `Timeout` defaults to `nats.DefaultTimeout`. Caddyfile `url` maps to `"Url"`. |
 | *(Go only)* `JetStreamOptions` | — | `[]jetstream.JetStreamOpt` | `nil` | Optional JetStream client options passed to `jetstream.New`. |
 
 ### JSON
-
-```json
-{
-  "type": "nats",
-  "name": "Nats",
-  "nats_config": {
-    "in_process_server_options": {
-      "dont_listen": true
-    }
-  }
-}
-```
-
-Connecting to an external server:
 
 ```json
 {
@@ -49,14 +34,6 @@ Connecting to an external server:
 
 ```Caddyfile
 provider nats Nats {
-	in_process_server {
-		dont_listen true
-	}
-}
-```
-
-```Caddyfile
-provider nats Nats {
 	conn_options {
 		url nats://127.0.0.1:4222
 	}
@@ -66,7 +43,9 @@ provider nats Nats {
 ### Go
 
 ```go
-dotnats.WithNats("Nats", serverOpts, connOpts, jsOpts)
+dotnats.WithNats("Nats", connOpts, jsOpts)
+// Or inject an existing *nats.Conn (e.g. shared across reloads or connected to a caller-managed embedded NATS server):
+dotnats.WithNatsConn("Nats", conn, jsOpts)
 ```
 
 ## Template API (`*dotnats.DotNats`)
@@ -83,8 +62,8 @@ All exported methods on `*nats.Conn` and `jetstream.JetStream` are also accessib
 
 ## Lifecycle and notes
 
-- `Init` requires either an injected Go `Conn` or a non-nil `nats_config`.
-- `Close` drains owned connections and shuts down any in-process server after in-flight requests finish; Go-injected `Conn` handles are left open.
+- `Init` requires either an injected Go `Conn` (via `WithNatsConn`) or a non-nil `nats_config`.
+- `Close` drains owned connections after in-flight requests finish; Go-injected `Conn` handles are left open.
 
 ## Example
 
@@ -100,5 +79,3 @@ ok
 {{end}}
 {{end}}
 ```
-
-Integration tests: [`test/templates/nats/`](../../../test/templates/nats/).

@@ -103,8 +103,8 @@ Flag list and controller-type selection: [CLI reference](cli.md).
       "type": "nats",
       "name": "Nats",
       "nats_config": {
-        "in_process_server_options": {
-          "dont_listen": true
+        "conn_options": {
+          "Url": "nats://127.0.0.1:4222"
         }
       }
     },
