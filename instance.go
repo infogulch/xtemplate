@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
+	"path"
 	"reflect"
 	"regexp"
 	"slices"
@@ -224,15 +224,14 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 		build.m = m
 	}
 
-	if err := afero.Walk(build.config.TemplateFS, ".", func(path_ string, d fs.FileInfo, err error) error {
-		path_ = strings.ReplaceAll(path_, "\\", "/")
+	if err := fs.WalkDir(afero.NewIOFS(build.config.TemplateFS), ".", func(path_ string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		// Don't walk hidden dirs (e.g. .git) which often hold sensitive or junk files.
 		if d.IsDir() {
 			if name := d.Name(); name != "." && strings.HasPrefix(name, ".") {
-				return filepath.SkipDir
+				return fs.SkipDir
 			}
 			return nil
 		}
@@ -242,7 +241,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 			// Do not serve hidden basenames as static routes (e.g. .env,
 			// config/.htpasswd). Aligns with path templates, which parse hidden
 			// files into the namespace but register no file-based GET route.
-			if base := filepath.Base(path_); len(base) > 0 && base[0] == '.' {
+			if base := path.Base(path_); len(base) > 0 && base[0] == '.' {
 				return nil
 			}
 			err = build.addStaticFileHandler(path_)

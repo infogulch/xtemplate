@@ -13,7 +13,6 @@ import (
 	"maps"
 	"net/http"
 	"path"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -92,17 +91,17 @@ func (b *builder) addStaticFileHandler(path_ string) error {
 	var sri string
 	// Calculate the file hash. If there's a compressed file with the same
 	// prefix, calculate the hash of the contents and check that they match.
-	ext := filepath.Ext(path_)
+	ext := path.Ext(path_)
 	identityPath := strings.TrimSuffix(path.Clean("/"+path_), ext)
 	var reader io.Reader = fsfile
 	encoding = "identity"
 	var exists bool
 	// This relies on the identity file (e.g. "foo.css") being walked before any of
-	// its compressed siblings ("foo.css.gz", "foo.css.zst", "foo.css.br"). afero.Walk
-	// visits entries in lexical order, and the identity name is a prefix of each
-	// compressed name, so it always sorts first. If that ordering ever changed, a
-	// compressed file could be processed before its identity entry exists here and
-	// would be misregistered as its own identity file.
+	// its compressed siblings ("foo.css.gz", "foo.css.zst", "foo.css.br"). fs.WalkDir
+	// over afero.NewIOFS visits entries in lexical order, and the identity name is a
+	// prefix of each compressed name, so it always sorts first. If that ordering ever
+	// changed, a compressed file could be processed before its identity entry exists
+	// here and would be misregistered as its own identity file.
 	file, exists = b.files[identityPath]
 	if exists {
 		switch ext {
@@ -245,7 +244,7 @@ func (b *builder) addTemplateHandler(path_ string) error {
 		var handler http.HandlerFunc
 		if name == path_ {
 			// don't register routes to hidden files
-			_, file := filepath.Split(path_)
+			_, file := path.Split(path_)
 			if len(file) > 0 && file[0] == '.' {
 				metas, err := extractMeta(tree, true)
 				if err != nil {

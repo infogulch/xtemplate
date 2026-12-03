@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/spf13/afero"
@@ -403,4 +404,59 @@ func TestSproutMustFuncsAbort(t *testing.T) {
 			t.Fatalf("status = %d, want %d; body %q", w.Code, http.StatusInternalServerError, w.Body.String())
 		}
 	})
+}
+
+func TestFromIOFS_NestedWalk(t *testing.T) {
+	// fstest.MapFS enforces fs.ValidPath (forward slashes only), matching embed.FS on Windows.
+	mfs := fstest.MapFS{
+		"index.html":        {Data: []byte("HOME")},
+		"sub/page.html":     {Data: []byte("SUBPAGE")},
+		"assets/app.css":    {Data: []byte("body{color:red}")},
+		"assets/.env":       {Data: []byte("SECRET=1")},
+		".hidden/leak.txt":  {Data: []byte("NOPE")},
+		".hidden/page.html": {Data: []byte("NOPE")},
+	}
+	tfs := afero.FromIOFS{FS: mfs}
+
+	cfg, err := New().Options(WithTemplateFS(tfs))
+	if err != nil {
+		t.Fatalf("Options failed: %v", err)
+	}
+	inst, err := cfg.Instance()
+	if err != nil {
+		t.Fatalf("Instance() on FromIOFS failed: %v", err)
+	}
+	t.Cleanup(func() { _ = inst.Close() })
+
+	for _, tc := range []struct {
+		path string
+		code int
+		body string
+	}{
+		{"/", http.StatusOK, "HOME"},
+		{"/sub/page", http.StatusOK, "SUBPAGE"},
+		{"/assets/app.css", http.StatusOK, "body{color:red}"},
+		{"/assets/.env", http.StatusNotFound, ""},
+		{"/.hidden/leak.txt", http.StatusNotFound, ""},
+		{"/.hidden/page", http.StatusNotFound, ""},
+	} {
+		w := doRequest(inst, http.MethodGet, tc.path)
+		if w.Code != tc.code {
+			t.Errorf("GET %s: status = %d, want %d", tc.path, w.Code, tc.code)
+		}
+		if tc.body != "" && w.Body.String() != tc.body {
+			t.Errorf("GET %s: body = %q, want %q", tc.path, w.Body.String(), tc.body)
+		}
+	}
+
+	an, err := cfg.Analyze()
+	if err != nil {
+		t.Fatalf("Analyze() on FromIOFS failed: %v", err)
+	}
+	if len(an.Diagnostics) != 0 {
+		t.Errorf("Analyze() diagnostics = %v, want none", an.Diagnostics)
+	}
+	if _, ok := an.Files["/sub/page.html"]; !ok {
+		t.Errorf("Analyze() missing /sub/page.html, got keys: %v", an.Files)
+	}
 }
