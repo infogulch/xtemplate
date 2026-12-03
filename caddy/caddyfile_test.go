@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/caddyserver/caddy/v2"
@@ -110,33 +109,6 @@ func TestParseCaddyfile_Precompress(t *testing.T) {
 	}
 }
 
-func TestParseCaddyfile_LegacyTemplatesDirRejected(t *testing.T) {
-	err := parseErr(t, `xtemplate {
-		templates_dir tpl
-	}`)
-	if err != nil && !strings.Contains(err.Error(), "no longer supported") {
-		t.Errorf("error %q should mention no longer supported", err)
-	}
-}
-
-func TestParseCaddyfile_LegacyWatchRejected(t *testing.T) {
-	err := parseErr(t, `xtemplate {
-		watch_template_path true
-	}`)
-	if err != nil && !strings.Contains(err.Error(), "no longer supported") {
-		t.Errorf("error %q should mention no longer supported", err)
-	}
-}
-
-func TestParseCaddyfile_TemplatesPathAliasRejected(t *testing.T) {
-	err := parseErr(t, `xtemplate {
-		templates_path legacy
-	}`)
-	if err != nil && !strings.Contains(err.Error(), "no longer supported") {
-		t.Errorf("error %q should mention no longer supported", err)
-	}
-}
-
 func TestParseCaddyfile_CrossOrigin(t *testing.T) {
 	m := parse(t, `xtemplate {
 		crossorigin {
@@ -163,14 +135,12 @@ func TestParseCaddyfile_Errors(t *testing.T) {
 	cases := map[string]string{
 		"unknown directive":        "xtemplate {\n\tbogus\n}",
 		"non-bool minify":          "xtemplate {\n\tminify notabool\n}",
-		"legacy watch":             "xtemplate {\n\twatch_template_path maybe\n}",
 		"precompress no args":      "xtemplate {\n\tprecompress\n}",
 		"precompress bad encoding": "xtemplate {\n\tprecompress lzma\n}",
 		"unknown crossorigin opt":  "xtemplate {\n\tcrossorigin {\n\t\tbogus true\n\t}\n}",
 		"non-bool crossorigin":     "xtemplate {\n\tcrossorigin {\n\t\tdisabled notabool\n\t}\n}",
 		"missing trusted_origins":  "xtemplate {\n\tcrossorigin {\n\t\ttrusted_origins\n\t}\n}",
 		"too few delimiters":       "xtemplate {\n\tdelimiters [[\n}",
-		"legacy templates_dir":     "xtemplate {\n\ttemplates_dir\n}",
 	}
 	for name, input := range cases {
 		t.Run(name, func(t *testing.T) {

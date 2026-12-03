@@ -156,46 +156,6 @@ func (c *Config) cloneSlices() {
 	c.CrossOrigin.InsecureBypassPatterns = slices.Clone(c.CrossOrigin.InsecureBypassPatterns)
 }
 
-// bannedTemplateKeys hard-reject renamed top-level JSON keys with migrate text.
-// REMOVE BEFORE 1.0.
-var bannedTemplateKeys = map[string]string{
-	"templates_dir":       `templates_dir is no longer supported; use "controller": {"type":"os","path":"…"} (or watchfs/git as appropriate)`,
-	"templates_path":      `templates_path is no longer supported; use "controller": {"type":"os","path":"…"} (or watchfs/git as appropriate)`,
-	"watch_dirs":          `watch_dirs is no longer supported; use "controller": {"type":"watchfs","path":"…","watch_dirs":[…]}`,
-	"watch_template_path": `watch_template_path is no longer supported; use controller os or watchfs to control reload behavior`,
-	"git_repo":            `git_repo is no longer supported; use "controller": {"type":"git","repo":"…"}`,
-	"git_ref":             `git_ref is no longer supported; use "controller": {"type":"git","ref":"…"}`,
-	"git_interval":        `git_interval is no longer supported; use "controller": {"type":"git","interval":"…"}`,
-}
-
-// CheckLegacyTemplateKeys returns a migrate error if banned top-level keys are present.
-func CheckLegacyTemplateKeys(data []byte) error {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(data, &m); err != nil {
-		return nil
-	}
-	for key, msg := range bannedTemplateKeys {
-		if _, ok := m[key]; ok {
-			return fmt.Errorf("xtemplate: %s", msg)
-		}
-	}
-	return nil
-}
-
-// UnmarshalJSON applies the ban-list then unmarshals into Config.
-func (c *Config) UnmarshalJSON(data []byte) error {
-	if err := CheckLegacyTemplateKeys(data); err != nil {
-		return err
-	}
-	type alias Config
-	var a alias
-	if err := json.Unmarshal(data, &a); err != nil {
-		return err
-	}
-	*c = Config(a)
-	return nil
-}
-
 type Option func(*Config) error
 
 // Options applies the given options to the Config, returning the updated Config

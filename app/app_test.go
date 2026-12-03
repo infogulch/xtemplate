@@ -116,13 +116,6 @@ func TestLoadConfig_FileController(t *testing.T) {
 	}
 }
 
-func TestLoadConfig_BannedKey(t *testing.T) {
-	_, err := LoadConfig([]string{"-c", `{"templates_dir":"x"}`})
-	if err == nil {
-		t.Fatal("expected error for banned templates_dir key")
-	}
-}
-
 func TestLoadConfig_CLIControllerTypeWinsOverJSON(t *testing.T) {
 	// CLI --controller-type overrides JSON controller.type (CLI > JSON).
 	config, err := LoadConfig([]string{

@@ -122,36 +122,6 @@ func TestMaterializeController_AlreadySetClearsRaw(t *testing.T) {
 	}
 }
 
-func TestCheckLegacyTemplateKeys(t *testing.T) {
-	for _, key := range []string{
-		"templates_dir", "templates_path", "watch_dirs", "watch_template_path",
-		"git_repo", "git_ref", "git_interval",
-	} {
-		err := CheckLegacyTemplateKeys([]byte(`{"` + key + `":"x"}`))
-		if err == nil {
-			t.Errorf("key %s: want error", key)
-			continue
-		}
-		if !strings.Contains(err.Error(), "no longer supported") {
-			t.Errorf("key %s: error %q missing migrate text", key, err)
-		}
-	}
-	// Unknown keys are not banned
-	if err := CheckLegacyTemplateKeys([]byte(`{"bogus_key":1,"minify":true}`)); err != nil {
-		t.Errorf("unknown keys should be ignored by ban-list, got %v", err)
-	}
-}
-
-func TestConfigUnmarshalJSON_BannedKeys(t *testing.T) {
-	var c Config
-	if err := json.Unmarshal([]byte(`{"templates_dir":"x"}`), &c); err == nil {
-		t.Fatal("want ban-list error on Config JSON decode")
-	}
-	if err := json.Unmarshal([]byte(`{"git_repo":"https://example.com/r.git"}`), &c); err == nil {
-		t.Fatal("want ban-list error for git_repo")
-	}
-}
-
 func TestServer_ControllerRaw_Materializes(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("FROM-CONTROLLER-RAW"), 0o644); err != nil {

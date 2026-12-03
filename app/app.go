@@ -29,32 +29,6 @@ type controllerTypeFlag struct {
 	Type string `arg:"--controller-type" help:"template controller type (see DefaultControllerType when omitted)"`
 }
 
-// UnmarshalJSON fills app + embedded xtemplate fields. Uses a method-less Config
-// alias so listen/log_level are not dropped. listen and log_level overwrite only
-// when present so defaults survive omitted keys. Call CheckLegacyTemplateKeys
-// before this when needed (LoadConfig does).
-func (a *Config) UnmarshalJSON(data []byte) error {
-	type plainXT xtemplate.Config
-	type alias struct {
-		plainXT
-		Listen   *string `json:"listen"`
-		LogLevel *int    `json:"log_level"`
-	}
-	var raw alias
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	a.Config = xtemplate.Config(raw.plainXT)
-	if raw.Listen != nil {
-		a.Listen = *raw.Listen
-	}
-	if raw.LogLevel != nil {
-		v := *raw.LogLevel
-		a.LogLevel = &v
-	}
-	return nil
-}
-
 // defaultListenAddress allows a build-time override:
 //
 //	-ldflags="-X 'github.com/infogulch/xtemplate/app.defaultListenAddress=0.0.0.0:80'"
@@ -288,9 +262,6 @@ func flagValues(args []string, names ...string) ([]string, error) {
 // mergeJSON applies config files then inline fragments in order. Later sources win.
 func mergeJSON(config *Config, configFiles, configs []string) error {
 	apply := func(data []byte, origin string) error {
-		if err := xtemplate.CheckLegacyTemplateKeys(data); err != nil {
-			return fmt.Errorf("%s: %w", origin, err)
-		}
 		if err := json.Unmarshal(data, config); err != nil {
 			return fmt.Errorf("%s: %w", origin, err)
 		}

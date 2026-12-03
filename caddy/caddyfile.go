@@ -13,8 +13,7 @@ func init() {
 }
 
 // parseCaddyfile sets up the handler from Caddyfile tokens.
-// Omitted controller uses DefaultControllerType. Banned legacy keys hard-reject
-// until 1.0 (REMOVE BEFORE 1.0).
+// Omitted controller uses DefaultControllerType.
 func parseCaddyfile(h httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, error) {
 	t := &XTemplateModule{
 		Config: *xtemplate.New(),
@@ -23,10 +22,6 @@ func parseCaddyfile(h httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, error)
 	for h.Next() {
 		for h.NextBlock(0) {
 			switch h.Val() {
-			case "templates_dir", "templates_path": // REMOVE BEFORE 1.0
-				return nil, h.Errf("templates_dir is no longer supported; use: controller os { path <dir> } (or controller watchfs { path <dir> … } if they need reload)")
-			case "watch_template_path": // REMOVE BEFORE 1.0
-				return nil, h.Errf("watch_template_path is no longer supported; use controller os or watchfs to control reload behavior")
 			case "template_extension":
 				if !h.AllArgs(&t.TemplateExtension) {
 					return nil, h.ArgErr()

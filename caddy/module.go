@@ -2,7 +2,6 @@ package xtemplate_caddy
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -34,26 +33,6 @@ type XTemplateModule struct {
 	handler        *xtemplate.Server
 	cancel         func()
 	funcsProviders []FuncsProvider
-}
-
-// UnmarshalJSON applies the ban-list then unmarshals. Uses a method-less Config
-// alias so embedded UnmarshalJSON does not swallow module-only fields (funcs_modules).
-func (m *XTemplateModule) UnmarshalJSON(data []byte) error {
-	if err := xtemplate.CheckLegacyTemplateKeys(data); err != nil {
-		return err
-	}
-	type plainConfig xtemplate.Config
-	type moduleAlias struct {
-		plainConfig
-		FuncsModules []string `json:"funcs_modules,omitempty"`
-	}
-	var a moduleAlias
-	if err := json.Unmarshal(data, &a); err != nil {
-		return err
-	}
-	m.Config = xtemplate.Config(a.plainConfig)
-	m.FuncsModules = a.FuncsModules
-	return nil
 }
 
 // Validate ensures t has a valid configuration. Implements caddy.Validator.
@@ -133,5 +112,4 @@ var (
 	_ caddy.Provisioner           = (*XTemplateModule)(nil)
 	_ caddyhttp.MiddlewareHandler = (*XTemplateModule)(nil)
 	_ caddy.CleanerUpper          = (*XTemplateModule)(nil)
-	_ json.Unmarshaler            = (*XTemplateModule)(nil)
 )

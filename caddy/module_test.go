@@ -73,24 +73,6 @@ func TestModuleUnmarshalJSON(t *testing.T) {
 	}
 }
 
-func TestModuleUnmarshalJSON_BannedKeys(t *testing.T) {
-	for _, key := range []string{
-		"templates_dir", "templates_path", "watch_dirs", "watch_template_path",
-		"git_repo", "git_ref", "git_interval",
-	} {
-		raw := `{"` + key + `": true}`
-		var m XTemplateModule
-		err := json.Unmarshal([]byte(raw), &m)
-		if err == nil {
-			t.Errorf("key %s: want ban-list error", key)
-			continue
-		}
-		if !strings.Contains(err.Error(), "no longer supported") {
-			t.Errorf("key %s: error %q", key, err)
-		}
-	}
-}
-
 // TestServer_ControllerRaw_ViaModuleConfig ensures Caddy-style ControllerRaw is honored
 // when Config.Server runs (not only when app.LoadConfig materializes).
 func TestServer_ControllerRaw_ViaModuleConfig(t *testing.T) {
