@@ -100,7 +100,7 @@ func parsePackage(dir string) (*token.FileSet, *doc.Package, map[string]string, 
 	}
 	// Scan unexported xtemplateFuncs before doc.NewFromFiles prunes unexported decls.
 	funcMapping := scanFuncMap(fileSlice, "xtemplateFuncs")
-	dpkg, err := doc.NewFromFiles(fset, fileSlice, dir, doc.PreserveAST)
+	dpkg, err := doc.NewFromFiles(fset, fileSlice, dir, doc.PreserveAST|doc.AllDecls)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("doc %s: %w", dir, err)
 	}

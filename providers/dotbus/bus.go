@@ -105,11 +105,11 @@ func (b *Bus) removeLocked(ch <-chan string) {
 	close(entry.ch)
 }
 
-// Kick closes every subscriber channel and clears topic maps, but leaves the
+// kick closes every subscriber channel and clears topic maps, but leaves the
 // bus open for further Publish/Subscribe. Used on instance context cancel so
 // in-flight SSE ranges end while grace-period handlers can still publish.
 // No-op after Shutdown. Safe to call more than once.
-func (b *Bus) Kick() {
+func (b *Bus) kick() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {

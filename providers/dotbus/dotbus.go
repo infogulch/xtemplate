@@ -62,7 +62,7 @@ func (d *DotBusConfig) Init(ctx context.Context) error {
 	}
 	d.bus = New(d.Buffer)
 	if ctx != nil {
-		d.stopKick = context.AfterFunc(ctx, d.bus.Kick)
+		d.stopKick = context.AfterFunc(ctx, d.bus.kick)
 	}
 	return nil
 }

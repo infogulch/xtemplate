@@ -188,7 +188,7 @@ func TestKick(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.Kick()
+	b.kick()
 	if _, ok := <-ch; ok {
 		t.Fatal("expected closed channel after Kick")
 	}
@@ -211,9 +211,9 @@ func TestKick(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("timeout after Kick")
 	}
-	b.Kick() // idempotent while open
+	b.kick() // idempotent while open
 	b.Shutdown()
-	b.Kick() // no-op after Shutdown
+	b.kick() // no-op after Shutdown
 }
 
 func TestEmptyTopic(t *testing.T) {

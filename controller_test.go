@@ -16,7 +16,7 @@ import (
 )
 
 func TestResolveController_Unknown(t *testing.T) {
-	_, err := ResolveController(json.RawMessage(`{"type":"watchfs"}`))
+	_, err := resolveController(json.RawMessage(`{"type":"watchfs"}`))
 	if err == nil {
 		t.Fatal("expected error for unregistered watchfs in core tests")
 	}
