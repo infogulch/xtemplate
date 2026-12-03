@@ -160,3 +160,22 @@ language-servers = ["xtemplate"]
 - **VS Code:** Configure a generic LSP client extension to launch `xtemplate lsp` (or `./my-custom-xtemplate lsp` for custom Go builds) on Go template buffers with the workspace root set to your project directory.
 
 For quick CLI or pre-commit checks outside an editor, `xtemplate check -f config.json` outputs `file:line` diagnostics suitable for terminal watchers and CI.
+
+## Working with coding agents
+
+xtemplate gives coding agents a fast, deterministic edit-verify loop without requiring a headless browser or live infrastructure:
+
+1. **Static check on every edit:** Run `xtemplate check -f config.json` to catch template syntax errors, typos in `.` / `$` / `$var` plugin chains, missing `{{template}}` / `.X.Template` targets, invalid `{{meta}}` directives, and uncovered `dotauthz` routes in milliseconds without opening databases.
+2. **HTTP integration checks:** Run [Hurl](https://hurl.dev/) suites against a temporary `xtemplate` process (or Go `httptest` tests against `xtemplate.Config.Instance()`) to verify rendered HTML, status codes, headers, and SQL/FS mutations end to end. See [How to test template apps](test-template-apps.md).
+3. **LSP integration (when supported):** Point agent harnesses with LSP support at `xtemplate lsp` (or your custom Go binary's `lsp` subcommand) so the agent gets live diagnostics and plugin method signatures directly.
+
+A minimal `AGENTS.md` snippet you can adapt for your own xtemplate app repository:
+
+```markdown
+## xtemplate workflow
+
+- Run `xtemplate check -f config.json` after editing templates or `config.json` to validate syntax, dot field/method chains, template references, and `{{meta}}` rules offline.
+- Run your HTTP test suite (e.g. `hurl --test tests/*.hurl` or `go test ./...`) against a local instance before finishing.
+- Keep `minify` disabled during development so error line numbers match template files.
+- Put authorization rules in `{{meta "authz" ...}}` at the top of each route template and keep operational settings (trusted proxies, roles, DB DSN) in `config.json`.
+```
