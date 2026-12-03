@@ -3,9 +3,10 @@ package xtemplate_caddy
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-
+	"errors"
 	"log/slog"
+	"net/http"
+	"time"
 
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
@@ -30,8 +31,9 @@ type XTemplateModule struct {
 
 	FuncsModules []string `json:"funcs_modules,omitempty"`
 
-	handler *xtemplate.Server
-	cancel  func()
+	handler        *xtemplate.Server
+	cancel         func()
+	funcsProviders []FuncsProvider
 }
 
 // UnmarshalJSON applies the ban-list then unmarshals. Uses a method-less Config
@@ -85,14 +87,17 @@ func (m *XTemplateModule) Provision(ctx caddy.Context) error {
 
 	_, err = m.Options(opts...)
 	if err != nil {
+		_ = cleanupFuncsModules(fps)
 		m.cancel()
 		return err
 	}
 	server, err := m.Server()
 	if err != nil {
+		_ = cleanupFuncsModules(fps)
 		m.cancel()
 		return err
 	}
+	m.funcsProviders = fps
 	m.handler = server
 	return nil
 }
@@ -103,16 +108,23 @@ func (m *XTemplateModule) ServeHTTP(w http.ResponseWriter, r *http.Request, _ ca
 }
 
 // Cleanup discards resources held by t. Implements caddy.CleanerUpper.
-// Stops the xtemplate Server so instance providers and contexts tear down even
-// though Caddy never calls Serve (handler-only embed).
+// Drains and shuts down the xtemplate Server so in-flight requests and
+// instance providers tear down cleanly even though Caddy never calls Serve.
 func (m *XTemplateModule) Cleanup() error {
+	var err error
 	if m.handler != nil {
-		m.handler.Stop()
+		drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err = errors.Join(err, m.handler.Shutdown(drainCtx))
+		cancel()
 	}
 	if m.cancel != nil {
 		m.cancel()
 	}
-	return nil
+	if len(m.funcsProviders) > 0 {
+		err = errors.Join(err, cleanupFuncsModules(m.funcsProviders))
+		m.funcsProviders = nil
+	}
+	return err
 }
 
 // Interface guards

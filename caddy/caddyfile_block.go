@@ -61,7 +61,7 @@ func parseProviderBlock(h httpcaddyfile.Helper, t *XTemplateModule) error {
 	mi, err := caddy.GetModule("xtemplate.providers." + typeName)
 	if err != nil {
 		return h.Errf("provider type %q is not available in this build; "+
-			"add it with --with github.com/infogulch/xtemplate/providers/%s/caddyfile",
+			"add it with --with github.com/infogulch/xtemplate/providers/dot%s/caddyfile",
 			typeName, typeName)
 	}
 	parser, ok := mi.New().(CaddyfileBlockParser)

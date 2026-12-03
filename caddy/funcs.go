@@ -1,8 +1,10 @@
 package xtemplate_caddy
 
 import (
+	"errors"
 	"fmt"
 	"html/template"
+	"slices"
 
 	"github.com/caddyserver/caddy/v2"
 )
@@ -44,19 +46,32 @@ func resolveFuncsModules(names []string) ([]FuncsProvider, error) {
 
 // provisionFuncsModules provisions each FuncsProvider that is also a
 // caddy.Provisioner and collects the template.FuncMap each one provides.
+// On failure, any already-provisioned CleanerUpper modules are cleaned up.
 func provisionFuncsModules(ctx caddy.Context, fps []FuncsProvider) ([]template.FuncMap, error) {
 	funcMaps := make([]template.FuncMap, 0, len(fps))
-	for _, fp := range fps {
+	for i, fp := range fps {
 		if prov, ok := fp.(caddy.Provisioner); ok {
 			if err := prov.Provision(ctx); err != nil {
 				id := ""
 				if mod, ok := fp.(caddy.Module); ok {
 					id = string(mod.CaddyModule().ID)
 				}
-				return nil, fmt.Errorf("failed to provision module '%s': %w", id, err)
+				return nil, errors.Join(
+					fmt.Errorf("failed to provision module '%s': %w", id, err),
+					cleanupFuncsModules(fps[:i]),
+				)
 			}
 		}
 		funcMaps = append(funcMaps, fp.Funcs())
 	}
 	return funcMaps, nil
+}
+
+func cleanupFuncsModules(fps []FuncsProvider) (err error) {
+	for _, fp := range slices.Backward(fps) {
+		if cu, ok := fp.(caddy.CleanerUpper); ok {
+			err = errors.Join(err, cu.Cleanup())
+		}
+	}
+	return err
 }
