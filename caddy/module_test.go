@@ -43,7 +43,7 @@ func TestModuleUnmarshalJSON(t *testing.T) {
 			"trusted_origins": ["https://a.example"],
 			"insecure_bypass_patterns": ["/hook"]
 		},
-		"providers": [
+		"plugins": [
 			{"type": "sql", "name": "DB", "driver": "sqlite3", "connstr": "file:./test.sqlite"},
 			{"type": "fs", "name": "FS", "path": "data"},
 			{"type": "flags", "name": "Flags", "values": {"a": "1"}}
@@ -70,8 +70,8 @@ func TestModuleUnmarshalJSON(t *testing.T) {
 	if got := m.CrossOrigin.InsecureBypassPatterns; !equalStrings(got, []string{"/hook"}) {
 		t.Errorf("InsecureBypassPatterns = %v, want [/hook]", got)
 	}
-	if len(m.ProvidersRaw) != 3 {
-		t.Errorf("ProvidersRaw len = %d, want 3", len(m.ProvidersRaw))
+	if len(m.PluginsRaw) != 3 {
+		t.Errorf("PluginsRaw len = %d, want 3", len(m.PluginsRaw))
 	}
 }
 

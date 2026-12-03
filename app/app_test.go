@@ -17,7 +17,7 @@ import (
 	"github.com/infogulch/xtemplate"
 	_ "github.com/infogulch/xtemplate"
 	"github.com/infogulch/xtemplate/controllers/watchfs"
-	_ "github.com/infogulch/xtemplate/providers/dotflags"
+	_ "github.com/infogulch/xtemplate/plugins/dotflags"
 	"github.com/spf13/afero"
 )
 
@@ -310,7 +310,7 @@ func TestLSP_AutoDiscoverWorkspaceConfig(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tplDir, "index.html"), []byte(`<h1>{{.Flags.Value "env"}}</h1>`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfgJSON := `{"controller":{"type":"os","path":"templates"},"providers":[{"type":"flags","name":"Flags","values":{"env":"dev"}}]}`
+	cfgJSON := `{"controller":{"type":"os","path":"templates"},"plugins":[{"type":"flags","name":"Flags","values":{"env":"dev"}}]}`
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfgJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}

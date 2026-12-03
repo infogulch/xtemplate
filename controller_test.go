@@ -422,10 +422,10 @@ func TestWithController_RejectedOnReload(t *testing.T) {
 	}
 }
 
-func TestRegisterProvider_IsPublicName(t *testing.T) {
-	// Compile-time / runtime: RegisterProvider is the public registration API.
+func TestRegisterPlugin_IsPublicName(t *testing.T) {
+	// Compile-time / runtime: RegisterPlugin is the public registration API.
 	raw := json.RawMessage(`{"type":"_test","name":"X","value":"v"}`)
-	got, err := resolveProviders([]json.RawMessage{raw})
+	got, err := resolvePlugins([]json.RawMessage{raw})
 	if err != nil {
 		t.Fatal(err)
 	}

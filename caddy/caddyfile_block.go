@@ -9,7 +9,7 @@ import (
 )
 
 // CaddyfileBlockParser is implemented by Caddy modules in the
-// "xtemplate.providers.*" and "xtemplate.controllers.*" namespaces that want to
+// "xtemplate.plugins.*" and "xtemplate.controllers.*" namespaces that want to
 // expose Caddyfile block syntax. ParseCaddyfile must return a JSON object
 // containing only the type-specific fields. Reserved keys are injected by the
 // dispatch (providers: "type", plus "name" when a field name argument is given;
@@ -40,13 +40,13 @@ func injectReserved(raw json.RawMessage, inject map[string]any) (json.RawMessage
 	return json.Marshal(m)
 }
 
-// parseProviderBlock handles a `provider <type> [<field>] { }` block inside
+// parsePluginBlock handles a `plugin <type> [<field>] { }` block inside
 // parseCaddyfile. It looks up the named Caddy module, asserts CaddyfileBlockParser,
 // calls ParseCaddyfile, injects "type" (and "name" when <field> is given), and
-// appends to ProvidersRaw.
-func parseProviderBlock(h httpcaddyfile.Helper, t *Module) error {
+// appends to PluginsRaw.
+func parsePluginBlock(h httpcaddyfile.Helper, t *Module) error {
 	if !h.NextArg() {
-		return h.Errf("provider requires a type")
+		return h.Errf("plugin requires a type")
 	}
 	typeName := h.Val()
 
@@ -58,15 +58,15 @@ func parseProviderBlock(h httpcaddyfile.Helper, t *Module) error {
 		}
 	}
 
-	mi, err := caddy.GetModule("xtemplate.providers." + typeName)
+	mi, err := caddy.GetModule("xtemplate.plugins." + typeName)
 	if err != nil {
-		return h.Errf("provider type %q is not available in this build; "+
-			"add it with --with github.com/infogulch/xtemplate/providers/dot%s/caddyfile",
+		return h.Errf("plugin type %q is not available in this build; "+
+			"add it with --with github.com/infogulch/xtemplate/plugins/dot%s/caddyfile",
 			typeName, typeName)
 	}
 	parser, ok := mi.New().(CaddyfileBlockParser)
 	if !ok {
-		return h.Errf("module xtemplate.providers.%s does not implement CaddyfileBlockParser", typeName)
+		return h.Errf("module xtemplate.plugins.%s does not implement CaddyfileBlockParser", typeName)
 	}
 
 	raw, err := parser.ParseCaddyfile(h)
@@ -80,9 +80,9 @@ func parseProviderBlock(h httpcaddyfile.Helper, t *Module) error {
 	}
 	final, err := injectReserved(raw, inject)
 	if err != nil {
-		return h.Errf("provider %s: %v", typeName, err)
+		return h.Errf("plugin %s: %v", typeName, err)
 	}
-	t.ProvidersRaw = append(t.ProvidersRaw, final)
+	t.PluginsRaw = append(t.PluginsRaw, final)
 	return nil
 }
 

@@ -84,11 +84,11 @@ func analyzeConfig(raw any) (_ *analyze.Analysis, err error) {
 	dcResp := dotRespProvider{}
 	dcFlush := &dotFlushProvider{}
 
-	rawProviders, err := resolveProviders(config.ProvidersRaw)
+	rawProviders, err := resolvePlugins(config.PluginsRaw)
 	if err != nil {
 		return nil, err
 	}
-	goProviders, err := materializeFactories(config.Providers)
+	goProviders, err := materializeFactories(config.Plugins)
 	if err != nil {
 		return nil, err
 	}
@@ -96,24 +96,24 @@ func analyzeConfig(raw any) (_ *analyze.Analysis, err error) {
 
 	var dotProviders []DotProvider
 	var metaHandlers []MetaHandler
-	fieldDocs := make(map[string]analyze.ProviderDocs)
+	fieldDocs := make(map[string]analyze.PluginDocs)
 	metaDocs := make(map[string]analyze.MemberDoc)
 
-	recordDocs := func(p Provider) {
+	recordDocs := func(p Plugin) {
 		doc, ok := p.(Documenter)
 		if !ok {
 			return
 		}
 		pd := doc.Docs()
 		if dp, ok := p.(DotProvider); ok {
-			fieldDocs[dp.FieldName()] = toAnalyzeProviderDocs(pd)
+			fieldDocs[dp.FieldName()] = toAnalyzePluginDocs(pd)
 		}
 		for k, v := range pd.Meta {
 			metaDocs[k] = analyze.MemberDoc{Signature: v.Signature, Doc: v.Doc}
 		}
 	}
 
-	for _, bp := range []Provider{dcInstance, dcReq, dcVars, dcResp, dcFlush} {
+	for _, bp := range []Plugin{dcInstance, dcReq, dcVars, dcResp, dcFlush} {
 		recordDocs(bp)
 	}
 
@@ -131,11 +131,11 @@ func analyzeConfig(raw any) (_ *analyze.Analysis, err error) {
 		_, isInit := p.(Initializer)
 		_, isClose := p.(Closer)
 		if !isDot && !isMW && !isMeta && !isInit && !isClose {
-			return nil, fmt.Errorf("xtemplate: provider %T implements no capability interfaces (DotProvider, Middleware, MetaHandler, Initializer, Closer)", p)
+			return nil, fmt.Errorf("xtemplate: plugin %T implements no capability interfaces (DotProvider, Middleware, MetaHandler, Initializer, Closer)", p)
 		}
 		if isDot {
 			name := dp.FieldName()
-			if err := validateProviderFieldName(name); err != nil {
+			if err := validatePluginFieldName(name); err != nil {
 				return nil, fmt.Errorf("dot provider %T: %w", p, err)
 			}
 			if seen[name] {
@@ -204,8 +204,8 @@ func analyzeConfig(raw any) (_ *analyze.Analysis, err error) {
 	})
 }
 
-func toAnalyzeProviderDocs(pd ProviderDocs) analyze.ProviderDocs {
-	out := analyze.ProviderDocs{Doc: pd.Doc}
+func toAnalyzePluginDocs(pd PluginDocs) analyze.PluginDocs {
+	out := analyze.PluginDocs{Doc: pd.Doc}
 	if len(pd.Members) > 0 {
 		out.Members = make(map[string]analyze.MemberDoc, len(pd.Members))
 		for k, v := range pd.Members {

@@ -273,11 +273,11 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 	var metaHandlers []MetaHandler
 
 	{
-		rawProviders, err := resolveProviders(build.config.ProvidersRaw)
+		rawProviders, err := resolvePlugins(build.config.PluginsRaw)
 		if err != nil {
 			return nil, err
 		}
-		goProviders, err := materializeFactories(build.config.Providers)
+		goProviders, err := materializeFactories(build.config.Plugins)
 		if err != nil {
 			return nil, err
 		}
@@ -297,11 +297,11 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 			_, isInit := p.(Initializer)
 			_, isClose := p.(Closer)
 			if !isDot && !isMW && !isMeta && !isInit && !isClose {
-				return nil, fmt.Errorf("xtemplate: provider %T implements no capability interfaces (DotProvider, Middleware, MetaHandler, Initializer, Closer)", p)
+				return nil, fmt.Errorf("xtemplate: plugin %T implements no capability interfaces (DotProvider, Middleware, MetaHandler, Initializer, Closer)", p)
 			}
 			if isDot {
 				name := dp.FieldName()
-				if err := validateProviderFieldName(name); err != nil {
+				if err := validatePluginFieldName(name); err != nil {
 					return nil, fmt.Errorf("dot provider %T: %w", p, err)
 				}
 				if seen[name] {
@@ -344,7 +344,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 
 		if !checkOnly {
 			// Process all providers for initialization and closing.
-			allProviders := slices.Concat([]Provider{dcInstance, dcReq, dcVars, dcResp, dcFlush}, userProviders)
+			allProviders := slices.Concat([]Plugin{dcInstance, dcReq, dcVars, dcResp, dcFlush}, userProviders)
 			for _, p := range allProviders {
 				if di, ok := p.(Initializer); ok {
 					start := time.Now()
@@ -464,7 +464,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 	return build.Instance, nil
 }
 
-func providerName(p Provider) string {
+func providerName(p Plugin) string {
 	if dp, ok := p.(DotProvider); ok {
 		return dp.FieldName()
 	}

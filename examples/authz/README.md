@@ -1,6 +1,6 @@
 # Authz (Native ReBAC + HTMX)
 
-Demonstrates `providers/dotauthz` enforcing fail-closed HTTP authorization alongside `.Authz.Can` keeping HTMX UI controls in sync with middleware rules:
+Demonstrates `plugins/dotauthz` enforcing fail-closed HTTP authorization alongside `.Authz.Can` keeping HTMX UI controls in sync with middleware rules:
 
 - **Ops-only config (`config.json`)**: configures identity headers (`X-Remote-User`), trusted proxies (`127.0.0.1` / `::1`), user role assignments, and SQLite connection.
 - **Template-colocated policy (`{{meta "authz" ...}}`)**: route rules live directly on each route in `templates/index.html`, while shared role hierarchy (`role admin member`) and static asset coverage (`public GET /assets/`) live in `templates/.authz.html`.

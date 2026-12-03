@@ -1,6 +1,6 @@
 # How to add ReBAC authorization with `dotauthz`
 
-This guide adds fail-closed route and row-level authorization to an xtemplate app using [`providers/dotauthz`](../reference/providers/authz.md), keeping operational wiring in config and authorization policy colocated with routes in templates.
+This guide adds fail-closed route and row-level authorization to an xtemplate app using [`plugins/dotauthz`](../reference/plugins/authz.md), keeping operational wiring in config and authorization policy colocated with routes in templates.
 
 **Prerequisites:** an upstream reverse proxy or auth gateway (such as Caddy with [`caddy-security`](auth-caddy-security.md), Authelia, OAuth2-Proxy, or Tailscale) that authenticates users and sets an identity header like `X-Remote-User`. `dotauthz` handles **authorization** (AuthZ), not login or session management.
 
@@ -10,7 +10,7 @@ Add the `"authz"` provider to `config.json` (or Caddyfile) with your trusted pro
 
 ```json
 {
-  "providers": [
+  "plugins": [
     {
       "type": "authz",
       "name": "Authz",
@@ -129,6 +129,6 @@ Without opening the database or running `INIT` templates, `xtemplate check` vali
 
 ## Related
 
-- [Provider reference: `authz`](../reference/providers/authz.md) — full config, clause, and template API reference
+- [Provider reference: `authz`](../reference/plugins/authz.md) — full config, clause, and template API reference
 - [Add authentication with `caddy-security`](auth-caddy-security.md) — pairing Caddy authentication in front of xtemplate
 - [Complete HTMX + SQLite demo (`examples/authz`)](../../examples/authz/)

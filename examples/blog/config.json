@@ -1,5 +1,5 @@
 {
-  "providers": [
+  "plugins": [
     {
       "type": "fs",
       "name": "Posts",

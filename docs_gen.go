@@ -2,8 +2,8 @@
 
 package xtemplate
 
-func (dotXProvider) Docs() ProviderDocs {
-	return ProviderDocs{
+func (dotXProvider) Docs() PluginDocs {
+	return PluginDocs{
 		Doc: "DotX is used as the field at .X in all template invocations.",
 		Members: map[string]MemberDoc{
 			"Func":           {Signature: "Func(name string) any", Doc: "Func returns a function by name to call manually. Can be used in combination\nwith the call and try funcs."},
@@ -13,8 +13,8 @@ func (dotXProvider) Docs() ProviderDocs {
 	}
 }
 
-func (dotReqProvider) Docs() ProviderDocs {
-	return ProviderDocs{
+func (dotReqProvider) Docs() PluginDocs {
+	return PluginDocs{
 		Doc: "DotReq is used as the .Req field for template invocations with an associated\nrequest, and contains the current HTTP request struct which can be used to\nread request data. See [http.Request] for detailed documentation. Some\nnotable methods and fields:\n\n[http.Request.Method], [http.Request.PathValue], [http.Request.URL],\n[http.Request.URL.Query], [http.Request.Cookie], [http.Request.Header],\n[http.Request.Header.Get], [http.Request.FormValue], [DotReq.ReadBody].\n\nNote that [http.Request.ParseForm] must be called before using\n[http.Request.Form] and [http.Request.PostForm] ([http.Request.FormValue]\nand [http.Request.PostFormValue] parse automatically).\n[DotReq.ReadBody] reads the raw body (JSON, webhooks, and other non-form\npayloads) without parsing it as a form.",
 		Members: map[string]MemberDoc{
 			"ReadBody": {Signature: "ReadBody(maxBytes ...int64) (string, error)", Doc: "ReadBody reads the raw request body and returns it as a string.\n\nAn optional maxBytes argument is the maximum number of bytes to accept.\nWhen it is omitted, the limit is [DefaultMaxBodyBytes] (1 MiB). More than\none argument, or a limit less than or equal to zero, returns an error.\nPass an integer literal from a template, for example {{.Req.ReadBody 4096}}.\n\nThe body is read up to one byte past the limit. If it is larger than the\nlimit, ReadBody returns an error wrapping [StatusError] with\n[http.StatusRequestEntityTooLarge] so the buffered handler responds with\nHTTP 413 Request Entity Too Large instead of 500. A nil [DotReq], a nil\n[http.Request], or a nil body returns \"\" and a nil error.\n\nOn success the request body is replaced with a replay of the bytes just\nread (`io.NopCloser(bytes.NewReader(buf))`). A later ReadBody in the same\nrequest — including a second call in the same template — returns those bytes\nagain when its limit is at least that length. Because the body is restored,\nFormValue and ParseForm still see the payload when ReadBody runs first.\nPipe the string to Sprout's fromJson for JSON payloads:\n{{.Req.ReadBody | fromJson}}."},
@@ -22,8 +22,8 @@ func (dotReqProvider) Docs() ProviderDocs {
 	}
 }
 
-func (dotVarsProvider) Docs() ProviderDocs {
-	return ProviderDocs{
+func (dotVarsProvider) Docs() PluginDocs {
+	return PluginDocs{
 		Doc: "DotVars is the per-request scratch map at .Vars. It is map-shaped so FuncMaps\nthat work on `map[string]any` work with it.",
 		Members: map[string]MemberDoc{
 			"Delete": {Signature: "Delete(key string) (string, error)", Doc: "Delete removes key if present. key must be non-empty. Returns an empty string."},
@@ -34,8 +34,8 @@ func (dotVarsProvider) Docs() ProviderDocs {
 	}
 }
 
-func (dotRespProvider) Docs() ProviderDocs {
-	return ProviderDocs{
+func (dotRespProvider) Docs() PluginDocs {
+	return PluginDocs{
 		Doc: "DotResp is used as the .Resp field in buffered template invocations.\n\nA successful render defaults Content-Type to text/html; charset=utf-8 when\nthe body has non-whitespace content and neither the template nor the\nresponse writer already set it. Empty and whitespace-only bodies, and\nstatuses that must not include a body (1xx, 204, 304), do not get that\ndefault.",
 		Members: map[string]MemberDoc{
 			"AddHeader":    {Signature: "AddHeader(field, val string) string", Doc: "AddHeader adds a header field value, appending val to\nexisting values for that field. It returns an\nempty string."},
@@ -49,8 +49,8 @@ func (dotRespProvider) Docs() ProviderDocs {
 	}
 }
 
-func (*dotFlushProvider) Docs() ProviderDocs {
-	return ProviderDocs{
+func (*dotFlushProvider) Docs() PluginDocs {
+	return PluginDocs{
 		Doc: "DotFlush is used as the .Flush field for flushing template handlers (SSE).",
 		Members: map[string]MemberDoc{
 			"Flush":             {Signature: "Flush() string", Doc: "Flush flushes any content waiting to be written to the client."},
@@ -68,7 +68,7 @@ func init() {
 		"humanize":     {Signature: "humanize(formatType, data string) (string, error)", Doc: "humanize transforms size and time inputs to a human readable format using\nthe go-humanize library.\n\nCall with two parameters: format type and value to format. Supported format\ntypes are:\n\n\"size\" which turns an integer amount of bytes into a string like \"2.3 MB\",\nfor example:\n\n\t{{humanize \"size\" \"2048000\"}}\n\n\"time\" which turns a time string into a relative time string like \"2 weeks\nago\", for example:\n\n\t{{humanize \"time\" \"Fri, 05 May 2022 15:04:05 +0200\"}}"},
 		"idx":          {Signature: "idx(idx int, arr any) (any, error)", Doc: "idx gets an item from a list, similar to the built-in index, but with\nreversed args: index first, then array. This is useful to use index in a\npipeline, for example:\n\n\t{{generate-list | idx 5}}\n\nReturns an error if the value is not indexable or the index is out of range."},
 		"markdown":     {Signature: "markdown(input any, configName ...string) (MarkdownDoc, error)", Doc: "markdown parses front matter out of the input and renders the remaining\nMarkdown to HTML in a single pass, returning both .Meta and .Body. input may\nbe a string, []byte, or io.Reader. This uses the Goldmark library, which is\nCommonMark compliant. If an alternative markdown policy is not named, it uses\nthe default policy which has these extensions enabled: YAML/TOML front matter,\nGithub Flavored Markdown, Footnote, and syntax highlighting provided by Chroma."},
-		"meta":         {Signature: "meta(name string, args ...string) string", Doc: "meta is a build-time metadata declaration directive ({{meta \"<name>\" args...}}).\nDeclarations are extracted from the template AST during instance build and\ndispatched to [MetaHandler] providers; at render time meta is a no-op."},
+		"meta":         {Signature: "meta(name string, args ...string) string", Doc: "meta is a build-time metadata declaration directive ({{meta \"<name>\" args...}}).\nDeclarations are extracted from the template AST during instance build and\ndispatched to [MetaHandler] plugins; at render time meta is a no-op."},
 		"return":       {Signature: "return() (string, error)", Doc: "return causes the template to exit early with a success status."},
 		"sanitizeHtml": {Signature: "sanitizeHtml(policyName string, html string) (template.HTML, error)", Doc: "sanitizeHtml uses the BlueMonday library to sanitize strings with HTML content.\nFirst parameter is the name of the chosen sanitization policy."},
 		"trustAttr":    {Signature: "trustAttr(s string) template.HTMLAttr", Doc: "trustAttr marks the string s as safe and does not escape its contents in\nhtml attribute context."},

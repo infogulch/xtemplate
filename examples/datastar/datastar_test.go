@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/infogulch/xtemplate"
-	"github.com/infogulch/xtemplate/providers/dotbus"
-	"github.com/infogulch/xtemplate/providers/dotsql"
+	"github.com/infogulch/xtemplate/plugins/dotbus"
+	"github.com/infogulch/xtemplate/plugins/dotsql"
 
 	_ "github.com/ncruces/go-sqlite3/driver"
 )

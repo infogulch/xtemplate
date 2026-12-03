@@ -13,13 +13,13 @@ import (
 	_ "github.com/infogulch/xtemplate/controllers/git/caddyfile"
 	_ "github.com/infogulch/xtemplate/controllers/watchfs/caddyfile"
 
-	_ "github.com/infogulch/xtemplate/providers/dotauthz/caddyfile"
-	_ "github.com/infogulch/xtemplate/providers/dotbus/caddyfile"
-	_ "github.com/infogulch/xtemplate/providers/dotflags/caddyfile"
-	_ "github.com/infogulch/xtemplate/providers/dotfs/caddyfile"
-	_ "github.com/infogulch/xtemplate/providers/dotnats/caddyfile"
-	_ "github.com/infogulch/xtemplate/providers/dotsmtp/caddyfile"
-	_ "github.com/infogulch/xtemplate/providers/dotsql/caddyfile"
+	_ "github.com/infogulch/xtemplate/plugins/dotauthz/caddyfile"
+	_ "github.com/infogulch/xtemplate/plugins/dotbus/caddyfile"
+	_ "github.com/infogulch/xtemplate/plugins/dotflags/caddyfile"
+	_ "github.com/infogulch/xtemplate/plugins/dotfs/caddyfile"
+	_ "github.com/infogulch/xtemplate/plugins/dotnats/caddyfile"
+	_ "github.com/infogulch/xtemplate/plugins/dotsmtp/caddyfile"
+	_ "github.com/infogulch/xtemplate/plugins/dotsql/caddyfile"
 
 	_ "github.com/ncruces/go-sqlite3/driver"
 )

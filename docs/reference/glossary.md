@@ -14,7 +14,7 @@ Domain terms for xtemplate. Behavior and APIs live in the rest of the [docs](/do
 
 **Sticky base**: Base Server config after construction (including options returned from `Controller.Init`, typically a sticky template root via `WithTemplateFS`/`Dir`). Never updated by later Reloads; ephemeral Reload options apply only to that build.
 
-**Controller**: Optional component attached once per Server (`Config.Controller`, JSON `"controller"`). `Init` returns sticky options; `Start` may call `server.Reload`. Built-ins: `os`; optional: `watchfs`, `git`. When unset, Server uses **`DefaultControllerType`** (core `"os"`; CLI/standard builds often `"watchfs"`).
+**Controller**: Optional server-scoped component attached once per Server (`Config.Controller`, JSON `"controller"`). Lives across reloads: `Init` returns sticky options; `Start` may call `server.Reload`. Built-ins: `os`; optional: `watchfs`, `git`. When unset, Server uses **`DefaultControllerType`** (core `"os"`; CLI/standard builds often `"watchfs"`). Contrast with **Plugin** (instance-scoped).
 
 **Template root**: Directory (`fs.FS`) of templates and static files that defines the app.
 
@@ -30,7 +30,7 @@ Domain terms for xtemplate. Behavior and APIs live in the rest of the [docs](/do
 
 **Dot context** (dot): Per-request value of `.`, assembled from dot providers. Sole channel for request data, response control, and data sources.
 
-**Template function**: Stateless FuncMap entry (`{{myFunc x}}`). Defaults: Go builtins, Sprout (Sprig-compatible names), xtemplate additions. Not request-scoped (contrast: providers).
+**Template function**: Stateless FuncMap entry (`{{myFunc x}}`). Defaults: Go builtins, Sprout (Sprig-compatible names), xtemplate additions. Not request-scoped (contrast: dot providers / plugins).
 
 **Early return**: Deliberate successful halt mid-template (`return`, `.Resp.ReturnStatus`, `.Resp.RespondWith`, some `.Flush` helpers). Not an error. _Avoid_: abort, halt, ReturnError (as the user-facing name)
 
@@ -44,33 +44,33 @@ Domain terms for xtemplate. Behavior and APIs live in the rest of the [docs](/do
 
 **Flushing handler**: Streaming template handler for `SSE` routes; uses `.Flush`.
 
-## Providers
+## Plugins
 
-**Provider**: Pluggable component participating in an Instance's lifecycle and request pipeline (`Provider = any`). Must implement at least one capability interface: `DotProvider`, `Middleware`, `MetaHandler`, `Initializer`, or `Closer` (plus optional `Finalizer` for dot providers).
+**Plugin**: Pluggable instance-scoped component participating in an Instance's lifecycle and request pipeline (`Plugin = any`). Materialized fresh per Instance / Reload from a `PluginFactory` (or decoded JSON). Must implement at least one capability interface: `DotProvider`, `Middleware`, `MetaHandler`, `Initializer`, or `Closer` (plus optional `Finalizer` for dot providers and `Documenter` for editor tooling). _Avoid_: provider (for the umbrella concept; reserve "dot provider" for `DotProvider`).
 
-**Dot provider**: A provider implementing `DotProvider` to contribute one named field on the per-request dot (`{{.Field}}`): field name, prototype type, and per-request value.
+**Dot provider**: A plugin implementing `DotProvider` to contribute one named field on the per-request dot (`{{.Field}}`): field name, prototype type, and per-request value.
 
-**Middleware provider**: A provider implementing `Middleware` (`Wrap(http.Handler) http.Handler`) to wrap the instance router in config slice order (first = outermost), inside `CrossOriginProtection`. May also implement `DotProvider`.
+**Middleware plugin**: A plugin implementing `Middleware` (`Wrap(http.Handler) http.Handler`) to wrap the instance router in config slice order (first = outermost), inside `CrossOriginProtection`. May also implement `DotProvider`.
 
 **Dot field**: That field's name (`FieldName`); unique per instance.
 
-**Provider type**: Registry key / JSON `"type"` that selects the constructor.
+**Plugin type**: Registry key / JSON `"type"` that selects the constructor.
 
-**Builtin provider**: Supplied by xtemplate: `.X`, `.Req`, and `.Vars` always; `.Resp` on buffered handlers; `.Flush` on flushing handlers.
+**Builtin dot provider**: Supplied by xtemplate: `.X`, `.Req`, and `.Vars` always; `.Resp` on buffered handlers; `.Flush` on flushing handlers.
 
 **Request vars** (`.Vars`): Per-request scratch `map[string]any` for out-params between define-templates. Not a session or flash store.
 
-**Core provider**: Package under `xtemplate/providers` (`authz`, `sql`, `fs`, `flags`, `bus`, `nats`, `smtp`).
+**Core plugin**: Package under `xtemplate/plugins` (`authz`, `sql`, `fs`, `flags`, `bus`, `nats`, `smtp`).
 
-**Standard provider set**: Types included in release binaries (`cmd/xtemplate`). For Caddy, blank-import `xtemplate/caddy/standard`.
+**Standard plugin set**: Types included in release binaries (`cmd/xtemplate`). For Caddy, blank-import `xtemplate/caddy/standard`.
 
-**Provider package**: Go package that self-registers a provider type in `init()`.
+**Plugin package**: Go package that self-registers a plugin type in `init()`.
 
-**Custom provider**: User Go code attached via `Config.Providers` / `WithProvider` as a factory (`func() Provider`), not via the type registry. Factories run on each Instance / Reload so Init/Close stay per-instance.
+**Custom plugin**: User Go code attached via `Config.Plugins` / `WithPlugin` as a factory (`func() Plugin`), not via the type registry. Factories run on each Instance / Reload so Init/Close stay per-instance.
 
-**Provider config**: Type, field name, and type-specific settings (JSON via the registry, or produced by a factory / package helper).
+**Plugin config**: Type, field name, and type-specific settings (JSON via the registry, or produced by a factory / package helper).
 
-**Caddyfile provider**: Caddy module `xtemplate.providers.*` that parses `provider <type> [<field>] { }` into config JSON.
+**Caddyfile plugin**: Caddy module `xtemplate.plugins.*` that parses `plugin <type> [<field>] { }` into config JSON.
 
 ## Builds and CI
 

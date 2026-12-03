@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/infogulch/xtemplate"
-	"github.com/infogulch/xtemplate/providers/dotbus"
+	"github.com/infogulch/xtemplate/plugins/dotbus"
 )
 
 func TestSSEChatFanOut(t *testing.T) {

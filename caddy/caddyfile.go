@@ -53,8 +53,8 @@ func parseCaddyfile(h httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, error)
 				if err := parseCrossOrigin(h, &t.CrossOrigin); err != nil {
 					return nil, err
 				}
-			case "provider":
-				if err := parseProviderBlock(h, t); err != nil {
+			case "plugin":
+				if err := parsePluginBlock(h, t); err != nil {
 					return nil, err
 				}
 			case "controller":

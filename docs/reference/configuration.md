@@ -23,7 +23,7 @@ Details: [CLI reference](cli.md).
 | `precompress` | `--precompress` | `[]` | Static file encodings: `gzip`, `zstd`, `br` |
 | `left` | `--ldelim` | `{{` | Left delimiter |
 | `right` | `--rdelim` | `}}` | Right delimiter |
-| `providers` | (JSON / Caddyfile only) | `[]` | Dot provider configs |
+| `plugins` | (JSON / Caddyfile only) | `[]` | Plugin configs |
 | `crossorigin` | (JSON / Caddyfile object) | enabled | CSRF / cross-origin protection |
 
 App-only (not on `xtemplate.Config` itself):
@@ -33,7 +33,7 @@ App-only (not on `xtemplate.Config` itself):
 | `listen` | `-l` / `--listen` | `0.0.0.0:8080` | HTTP listen address |
 | `log_level` | `--log-level` | `-2` | slog level |
 
-Go-only options (not in JSON): `Controller`, `FuncMaps`, `Handlers`, `Ctx`, `Logger`, and providers via `WithProvider` factories (or package helpers like `dotbus.WithBus`). Dual-write: `WithTemplateFS`, `WithTemplateDir`.
+Go-only options (not in JSON): `Controller`, `FuncMaps`, `Handlers`, `Ctx`, `Logger`, and providers via `WithPlugin` factories (or package helpers like `dotbus.WithBus`). Dual-write: `WithTemplateFS`, `WithTemplateDir`.
 
 ### Controller types
 
@@ -61,7 +61,7 @@ Flag list and controller-type selection: [CLI reference](cli.md).
   "template_extension": ".html",
   "minify": true,
   "precompress": ["gzip"],
-  "providers": [
+  "plugins": [
     {
       "type": "fs",
       "name": "FS",
@@ -133,13 +133,13 @@ Watchfs / git examples:
 
 | `type` | Package | Reference | Typical fields |
 |---|---|---|---|
-| `sql` | `providers/dotsql` | [`sql`](providers/sql.md) | `name`, `driver`, `connstr`, `max_open_conns` |
-| `fs` | `providers/dotfs` | [`fs`](providers/fs.md) | `name`, `path`, `writable` (bool, default false) |
-| `flags` | `providers/dotflags` | [`flags`](providers/flags.md) | `name`, `values` (string map) |
-| `bus` | `providers/dotbus` | [`bus`](providers/bus.md) | `name`, `buffer` (int, default 16) |
-| `nats` | `providers/dotnats` | [`nats`](providers/nats.md) | `name`, `conn_options` |
-| `smtp` | `providers/dotsmtp` | [`smtp`](providers/smtp.md) | `name`, `host`, `from`, `port`, …, `send_timeout` |
-| `authz` | `providers/dotauthz` | [`authz`](providers/authz.md) | `name`, `user_header`, `roles_header`, `trusted_proxies`, `user_roles`, `driver`, `connstr` |
+| `sql` | `plugins/dotsql` | [`sql`](plugins/sql.md) | `name`, `driver`, `connstr`, `max_open_conns` |
+| `fs` | `plugins/dotfs` | [`fs`](plugins/fs.md) | `name`, `path`, `writable` (bool, default false) |
+| `flags` | `plugins/dotflags` | [`flags`](plugins/flags.md) | `name`, `values` (string map) |
+| `bus` | `plugins/dotbus` | [`bus`](plugins/bus.md) | `name`, `buffer` (int, default 16) |
+| `nats` | `plugins/dotnats` | [`nats`](plugins/nats.md) | `name`, `conn_options` |
+| `smtp` | `plugins/dotsmtp` | [`smtp`](plugins/smtp.md) | `name`, `host`, `from`, `port`, …, `send_timeout` |
+| `authz` | `plugins/dotauthz` | [`authz`](plugins/authz.md) | `name`, `user_header`, `roles_header`, `trusted_proxies`, `user_roles`, `driver`, `connstr` |
 
 Unknown `type` values error at load with a hint to import the registering package. The standard CLI blank-imports all core providers.
 
@@ -168,17 +168,17 @@ route {
 			trusted_origins https://example.com
 		}
 
-		provider sql DB {
+		plugin sql DB {
 			driver  sqlite3
 			connstr file:./app.sqlite
 		}
-		provider fs FS {
+		plugin fs FS {
 			path data
 		}
-		provider flags Flags {
+		plugin flags Flags {
 			env production
 		}
-		provider authz Authz {
+		plugin authz Authz {
 			user_header     X-Remote-User
 			trusted_proxies 127.0.0.1 ::1
 			user_roles      alice admin

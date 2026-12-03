@@ -27,9 +27,9 @@ type MemberDoc struct {
 	Doc       string
 }
 
-// ProviderDocs holds documentation for a provider's dot value, members, and
+// PluginDocs holds documentation for a provider's dot value, members, and
 // {{meta}} directives.
-type ProviderDocs struct {
+type PluginDocs struct {
 	Doc     string
 	Members map[string]MemberDoc
 	Meta    map[string]MemberDoc
@@ -104,7 +104,7 @@ type Analysis struct {
 	FlusherDotType    reflect.Type
 	Funcs             template.FuncMap
 	MetaNames         []string
-	FieldDocs         map[string]ProviderDocs
+	FieldDocs         map[string]PluginDocs
 	MetaDocs          map[string]MemberDoc
 	FuncDocs          map[string]MemberDoc
 	Files             map[string]*FileAnalysis
@@ -123,7 +123,7 @@ type WorkspaceInput struct {
 	FlusherDotType    reflect.Type
 	Funcs             template.FuncMap
 	ExtraPatterns     []string
-	FieldDocs         map[string]ProviderDocs
+	FieldDocs         map[string]PluginDocs
 	MetaDocs          map[string]MemberDoc
 	FuncDocs          map[string]MemberDoc
 	HandleMeta        func(routes []RouteInfo) (claimed map[string]bool, errs []error)

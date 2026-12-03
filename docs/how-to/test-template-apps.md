@@ -87,7 +87,7 @@ import (
 	"testing"
 
 	"github.com/infogulch/xtemplate"
-	"github.com/infogulch/xtemplate/providers/dotsql"
+	"github.com/infogulch/xtemplate/plugins/dotsql"
 
 	_ "github.com/ncruces/go-sqlite3/driver"
 )

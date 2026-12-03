@@ -42,8 +42,8 @@ func (*sampleDocProvider) Value(http.ResponseWriter, *http.Request) (any, error)
 func (*sampleDocProvider) HandleMeta([]xtemplate.RouteInfo) ([]string, error) {
 	return []string{"sample"}, nil
 }
-func (*sampleDocProvider) Docs() xtemplate.ProviderDocs {
-	return xtemplate.ProviderDocs{
+func (*sampleDocProvider) Docs() xtemplate.PluginDocs {
+	return xtemplate.PluginDocs{
 		Doc: "Sample provider docs.",
 		Members: map[string]xtemplate.MemberDoc{
 			"Greet": {Signature: "Greet(name string) string", Doc: "Returns a greeting."},
@@ -69,7 +69,7 @@ func TestAnalyze_DefsRefsScopesAndDocs(t *testing.T) {
 
 	cfg, err := xtemplate.New().Options(
 		xtemplate.WithTemplateFS(fs),
-		xtemplate.WithProvider(func() xtemplate.Provider { return prov }),
+		xtemplate.WithPlugin(func() xtemplate.Plugin { return prov }),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +115,7 @@ func TestAnalyze_ContinuesPastParseErrorAndValidatesLocalVars(t *testing.T) {
 
 	cfg, err := xtemplate.New().Options(
 		xtemplate.WithTemplateFS(fs),
-		xtemplate.WithProvider(func() xtemplate.Provider { return prov }),
+		xtemplate.WithPlugin(func() xtemplate.Plugin { return prov }),
 	)
 	if err != nil {
 		t.Fatal(err)

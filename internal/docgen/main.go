@@ -52,14 +52,14 @@ func run() error {
 	}
 
 	targets := []providerTarget{
-		{dir: "providers/dotsql", pkg: "dotsql", configType: "DotSQLConfig", valueTypes: []string{"DotSQL"}},
-		{dir: "providers/dotfs", pkg: "dotfs", configType: "DotFSConfig", valueTypes: []string{"DotFS", "DotFSRW"}, writable: true},
-		{dir: "providers/dotflags", pkg: "dotflags", configType: "DotFlagsConfig", valueTypes: []string{"DotFlags"}},
-		{dir: "providers/dotbus", pkg: "dotbus", configType: "DotBusConfig", valueTypes: []string{"DotBus"}},
-		{dir: "providers/dotnats", pkg: "dotnats", configType: "DotNATSConfig", valueTypes: []string{"DotNATS"}},
-		{dir: "providers/dotsmtp", pkg: "dotsmtp", configType: "DotSMTPConfig", valueTypes: []string{"DotSMTP"}},
+		{dir: "plugins/dotsql", pkg: "dotsql", configType: "DotSQLConfig", valueTypes: []string{"DotSQL"}},
+		{dir: "plugins/dotfs", pkg: "dotfs", configType: "DotFSConfig", valueTypes: []string{"DotFS", "DotFSRW"}, writable: true},
+		{dir: "plugins/dotflags", pkg: "dotflags", configType: "DotFlagsConfig", valueTypes: []string{"DotFlags"}},
+		{dir: "plugins/dotbus", pkg: "dotbus", configType: "DotBusConfig", valueTypes: []string{"DotBus"}},
+		{dir: "plugins/dotnats", pkg: "dotnats", configType: "DotNATSConfig", valueTypes: []string{"DotNATS"}},
+		{dir: "plugins/dotsmtp", pkg: "dotsmtp", configType: "DotSMTPConfig", valueTypes: []string{"DotSMTP"}},
 		{
-			dir:        "providers/dotauthz",
+			dir:        "plugins/dotauthz",
 			pkg:        "dotauthz",
 			configType: "DotAuthzConfig",
 			valueTypes: []string{"DotAuthz"},
@@ -244,7 +244,7 @@ func generateRoot() error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(&buf, "func (%s) Docs() ProviderDocs {\n\treturn ProviderDocs{\n", b.providerType)
+		fmt.Fprintf(&buf, "func (%s) Docs() PluginDocs {\n\treturn PluginDocs{\n", b.providerType)
 		fmt.Fprintf(&buf, "\t\tDoc: %s,\n", strconv.Quote(ti.Doc))
 		writeMembersMap(&buf, "Members", "MemberDoc", ti.Members)
 		buf.WriteString("\t}\n}\n\n")
@@ -293,19 +293,19 @@ func generateProvider(t providerTarget) error {
 			rwDoc = base.Doc
 		}
 		fmt.Fprintf(&buf, "// Docs returns template-facing documentation for %s.\n", t.configType)
-		fmt.Fprintf(&buf, "func (p *%s) Docs() xtemplate.ProviderDocs {\n", t.configType)
-		buf.WriteString("\tif p.Writable {\n\t\treturn xtemplate.ProviderDocs{\n")
+		fmt.Fprintf(&buf, "func (p *%s) Docs() xtemplate.PluginDocs {\n", t.configType)
+		buf.WriteString("\tif p.Writable {\n\t\treturn xtemplate.PluginDocs{\n")
 		fmt.Fprintf(&buf, "\t\t\tDoc: %s,\n", strconv.Quote(rwDoc))
 		writeMembersMap(&buf, "Members", "xtemplate.MemberDoc", merged)
 		buf.WriteString("\t\t}\n\t}\n")
-		buf.WriteString("\treturn xtemplate.ProviderDocs{\n")
+		buf.WriteString("\treturn xtemplate.PluginDocs{\n")
 		fmt.Fprintf(&buf, "\t\tDoc: %s,\n", strconv.Quote(base.Doc))
 		writeMembersMap(&buf, "Members", "xtemplate.MemberDoc", base.Members)
 		buf.WriteString("\t}\n}\n")
 	} else {
 		fmt.Fprintf(&buf, "// Docs returns template-facing documentation for %s.\n", t.configType)
-		fmt.Fprintf(&buf, "func (*%s) Docs() xtemplate.ProviderDocs {\n", t.configType)
-		buf.WriteString("\treturn xtemplate.ProviderDocs{\n")
+		fmt.Fprintf(&buf, "func (*%s) Docs() xtemplate.PluginDocs {\n", t.configType)
+		buf.WriteString("\treturn xtemplate.PluginDocs{\n")
 		fmt.Fprintf(&buf, "\t\tDoc: %s,\n", strconv.Quote(base.Doc))
 		writeMembersMap(&buf, "Members", "xtemplate.MemberDoc", base.Members)
 		if len(t.metaDocs) > 0 {

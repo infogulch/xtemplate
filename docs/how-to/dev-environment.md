@@ -19,7 +19,7 @@ xtemplate -f config.json --log-level -4
 xtemplate check -f config.json
 ```
 
-`xtemplate check` validates template syntax, `.` / `$` field and method chains against configured provider prototypes, `{{template}}` / `.X.Template` targets, `{{meta}}` declarations, and `dotauthz` route coverage without opening databases or starting a server. See [How to test template apps](test-template-apps.md) for Hurl and Go `httptest` workflows.
+`xtemplate check` validates template syntax, `.` / `$` field and method chains against configured plugin prototypes, `{{template}}` / `.X.Template` targets, `{{meta}}` declarations, and `dotauthz` route coverage without opening databases or starting a server. See [How to test template apps](test-template-apps.md) for Hurl and Go `httptest` workflows.
 
 ## Syntax highlighting with Tree-sitter
 
@@ -111,11 +111,11 @@ Install a Go template syntax extension (for example `jinliming2.vscode-go-templa
 
 ## Built-in LSP (`xtemplate lsp`)
 
-xtemplate ships a built-in Language Server Protocol server over stdio (`xtemplate lsp`) backed by the same offline analyzer as `xtemplate check`. Because it runs from your `xtemplate` binary (or your custom `app.Main(...)` build), completions, hover documentation, and diagnostics reflect the exact providers, `FuncMap`s, and `{{meta}}` handlers active in your project — without binding a port or opening databases.
+xtemplate ships a built-in Language Server Protocol server over stdio (`xtemplate lsp`) backed by the same offline analyzer as `xtemplate check`. Because it runs from your `xtemplate` binary (or your custom `app.Main(...)` build), completions, hover documentation, and diagnostics reflect the exact plugins, `FuncMap`s, and `{{meta}}` handlers active in your project — without binding a port or opening databases.
 
 **Features:**
 - Live diagnostics (`publishDiagnostics`) on unsaved buffers for parse errors, invalid `.` / `$` / `$var` chains, undefined `{{template}}` / `.X.Template` targets, relative path escapes, invalid `{{meta}}` rules, and duplicate routes
-- Completions for `.` / `$.` / `$var.` provider fields and methods (with named-parameter Go signatures and doc comments), `{{template "..."}}` / `.X.Template "..."` targets (including `./` relative paths), `FuncMap` functions, and `{{meta "..."}}` directive names
+- Completions for `.` / `$.` / `$var.` plugin fields and methods (with named-parameter Go signatures and doc comments), `{{template "..."}}` / `.X.Template "..."` targets (including `./` relative paths), `FuncMap` functions, and `{{meta "..."}}` directive names
 - Go-to-definition (`definition`), find all callers (`references`), hover docs (`hover`), and file route/partial outline (`documentSymbol`)
 
 When started with no arguments, `xtemplate lsp` auto-discovers `config.json`, `xtemplate.json`, or `templates/` in your editor's workspace root (and reloads config when you save a `.json` file). Pass `-f path/to/config.json` or a template directory if your layout differs.

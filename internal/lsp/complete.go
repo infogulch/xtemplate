@@ -399,7 +399,7 @@ func completeMemberChain(a *analyze.Analysis, scope analyze.Scope, root string, 
 		return nil
 	}
 
-	var providerDoc analyze.ProviderDocs
+	var providerDoc analyze.PluginDocs
 	hasProviderDoc := false
 	if rootField != "" {
 		providerDoc, hasProviderDoc = a.FieldDocs[rootField]
