@@ -13,7 +13,6 @@ import (
 	"maps"
 	"net/http"
 	"path"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -21,6 +20,7 @@ import (
 	"time"
 
 	"github.com/andybalholm/brotli"
+	"github.com/infogulch/xtemplate/internal/analyze"
 	"github.com/klauspost/compress/zstd"
 	"github.com/spf13/afero"
 	"github.com/tdewolff/minify/v2"
@@ -30,7 +30,7 @@ type builder struct {
 	*Instance
 	m             *minify.M
 	router        *http.ServeMux
-	templateKinds map[string]templateDotKind
+	templateKinds map[string]analyze.DotKind
 	routeInfos    []RouteInfo
 }
 
@@ -203,10 +203,6 @@ func catch(description string, fn func()) (err error) {
 	return
 }
 
-// routeMatcher recognizes define names that register HTTP routes.
-// SSE is a pseudo-method (flushing handler, registered as GET).
-var routeMatcher *regexp.Regexp = regexp.MustCompile("^(GET|POST|PUT|PATCH|DELETE|SSE) (.*)$")
-
 func (b *builder) addTemplateHandler(path_ string) error {
 	content, err := afero.ReadFile(b.config.TemplateFS, path_)
 	if err != nil {
@@ -221,7 +217,7 @@ func (b *builder) addTemplateHandler(path_ string) error {
 	path_ = path.Clean("/" + path_)
 	// parse each template file manually to have more control over its final
 	// names in the template namespace.
-	newtemplates, err := parse.Parse(path_, string(content), b.config.LDelim, b.config.RDelim, b.funcs, builtinsSkeleton)
+	newtemplates, err := parse.Parse(path_, string(content), b.config.LDelim, b.config.RDelim, b.funcs, analyze.BuiltinsSkeleton)
 	if err != nil {
 		return fmt.Errorf("could not parse template file '%s': %v", path_, err)
 	}
@@ -230,7 +226,7 @@ func (b *builder) addTemplateHandler(path_ string) error {
 	// add parsed templates, register handlers (sorted for deterministic order)
 	for _, name := range slices.Sorted(maps.Keys(newtemplates)) {
 		tree := newtemplates[name]
-		if err := rewriteRelativeTemplates(path_, tree); err != nil {
+		if err := analyze.RewriteRelativeTemplates(path_, tree); err != nil {
 			return err
 		}
 		if b.templates.Lookup(name) != nil {
@@ -248,17 +244,17 @@ func (b *builder) addTemplateHandler(path_ string) error {
 			// don't register routes to hidden files
 			_, file := path.Split(path_)
 			if len(file) > 0 && file[0] == '.' {
-				metas, err := extractMeta(tree, true)
+				metas, err := analyze.ExtractMeta(tree, true)
 				if err != nil {
 					return err
 				}
 				if len(metas) > 0 {
-					b.routeInfos = append(b.routeInfos, RouteInfo{Path: path_, Meta: metas})
+					b.routeInfos = append(b.routeInfos, RouteInfo{Path: path_, Meta: fromAnalyzeMetas(metas)})
 				}
-				b.templateKinds[name] = dotKindDynamic
+				b.templateKinds[name] = analyze.DotKindDynamic
 				continue
 			}
-			b.templateKinds[name] = dotKindBuffer
+			b.templateKinds[name] = analyze.DotKindBuffer
 			// strip the extension from the handled path
 			routePath := strings.TrimSuffix(path_, b.config.TemplateExtension)
 			// files named 'index' handle requests to the directory
@@ -280,31 +276,31 @@ func (b *builder) addTemplateHandler(path_ string) error {
 			}
 			pattern = "GET " + routePath
 			handler = bufferingTemplateHandler(b.Instance, tmpl)
-		} else if matches := routeMatcher.FindStringSubmatch(name); len(matches) == 3 {
+		} else if matches := analyze.RouteMatcher.FindStringSubmatch(name); len(matches) == 3 {
 			method, routePath := matches[1], matches[2]
 			if method == "SSE" {
 				// Pseudo-method: flushing handler registered as GET.
-				b.templateKinds[name] = dotKindFlusher
+				b.templateKinds[name] = analyze.DotKindFlusher
 				pattern = "GET " + routePath
 				handler = flushingTemplateHandler(b.Instance, tmpl)
 			} else {
-				b.templateKinds[name] = dotKindBuffer
+				b.templateKinds[name] = analyze.DotKindBuffer
 				pattern = method + " " + routePath
 				handler = bufferingTemplateHandler(b.Instance, tmpl)
 			}
 		} else {
-			if _, err := extractMeta(tree, false); err != nil {
+			if _, err := analyze.ExtractMeta(tree, false); err != nil {
 				return err
 			}
 			if strings.HasPrefix(name, "INIT ") {
-				b.templateKinds[name] = dotKindBuffer
+				b.templateKinds[name] = analyze.DotKindBuffer
 			} else {
-				b.templateKinds[name] = dotKindDynamic
+				b.templateKinds[name] = analyze.DotKindDynamic
 			}
 			continue
 		}
 
-		metas, err := extractMeta(tree, true)
+		metas, err := analyze.ExtractMeta(tree, true)
 		if err != nil {
 			return err
 		}
@@ -312,7 +308,7 @@ func (b *builder) addTemplateHandler(path_ string) error {
 			return err
 		}
 		b.routes = append(b.routes, Route{pattern, handler})
-		b.routeInfos = append(b.routeInfos, RouteInfo{Pattern: pattern, Path: path_, Meta: metas})
+		b.routeInfos = append(b.routeInfos, RouteInfo{Pattern: pattern, Path: path_, Meta: fromAnalyzeMetas(metas)})
 		b.stats.Routes += 1
 		b.config.Logger.Debug("added template handler", "pattern", pattern, "template_path", path_)
 	}

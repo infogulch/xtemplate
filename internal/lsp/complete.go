@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/infogulch/xtemplate"
+	"github.com/infogulch/xtemplate/internal/analyze"
 )
 
 var templateKeywords = []struct {
@@ -68,7 +68,7 @@ func actionAtCursor(content, ldelim, rdelim string, offset int) (before string, 
 // active buffer fails to parse (e.g. mid-typing `{{.DB.`), it masks the broken
 // action with same-length spaces and re-runs analysis to recover exact enclosing
 // scopes (`define`, `with`, `range`, `$var`), falling back to lastGoodFiles.
-func (s *Server) inferScopeAt(a *xtemplate.Analysis, relPath, content string, offset int) xtemplate.Scope {
+func (s *Server) inferScopeAt(a *analyze.Analysis, relPath, content string, offset int) analyze.Scope {
 	if fa := a.Files[relPath]; fa != nil && fa.ParseErr == nil && len(fa.Scopes) > 0 {
 		if sc, ok := innermostScope(fa.Scopes, offset); ok {
 			return sc
@@ -97,7 +97,7 @@ func (s *Server) inferScopeAt(a *xtemplate.Analysis, relPath, content string, of
 	if isInsideSSEDefine(content, offset) {
 		dotType = a.FlusherDotType
 	}
-	return xtemplate.Scope{
+	return analyze.Scope{
 		File:         relPath,
 		TemplateName: relPath,
 		StartOffset:  0,
@@ -132,8 +132,8 @@ func maskActionAt(content, ldelim, rdelim string, offset int) (string, bool) {
 	return string(b), true
 }
 
-func innermostScope(scopes []xtemplate.Scope, offset int) (xtemplate.Scope, bool) {
-	var best xtemplate.Scope
+func innermostScope(scopes []analyze.Scope, offset int) (analyze.Scope, bool) {
+	var best analyze.Scope
 	found := false
 	for _, sc := range scopes {
 		if offset < sc.StartOffset || offset > sc.EndOffset {
@@ -161,7 +161,7 @@ func isInsideSSEDefine(content string, offset int) bool {
 }
 
 // computeCompletions returns completion items at offset in relPath.
-func (s *Server) computeCompletions(a *xtemplate.Analysis, relPath, content string, offset int) CompletionList {
+func (s *Server) computeCompletions(a *analyze.Analysis, relPath, content string, offset int) CompletionList {
 	before, _, _, _, inAction := actionAtCursor(content, a.LDelim, a.RDelim, offset)
 	if !inAction {
 		return CompletionList{Items: []CompletionItem{}}
@@ -275,7 +275,7 @@ func trailingIdent(before string) string {
 	return before[i:]
 }
 
-func completeMetaNames(a *xtemplate.Analysis, prefix string) []CompletionItem {
+func completeMetaNames(a *analyze.Analysis, prefix string) []CompletionItem {
 	items := make([]CompletionItem, 0, len(a.MetaNames))
 	for _, name := range a.MetaNames {
 		if !strings.HasPrefix(name, prefix) {
@@ -299,7 +299,7 @@ func completeMetaNames(a *xtemplate.Analysis, prefix string) []CompletionItem {
 	return items
 }
 
-func completeTemplateNames(a *xtemplate.Analysis, currentFile, prefix string) []CompletionItem {
+func completeTemplateNames(a *analyze.Analysis, currentFile, prefix string) []CompletionItem {
 	var items []CompletionItem
 	if strings.HasPrefix(prefix, "./") || strings.HasPrefix(prefix, "../") {
 		curDir := path.Dir(currentFile)
@@ -370,7 +370,7 @@ func splitCleanPath(p string) []string {
 	return strings.Split(p, "/")
 }
 
-func completeMemberChain(a *xtemplate.Analysis, scope xtemplate.Scope, root string, chain []string, partial string) []CompletionItem {
+func completeMemberChain(a *analyze.Analysis, scope analyze.Scope, root string, chain []string, partial string) []CompletionItem {
 	var baseType reflect.Type
 	var rootField string
 	switch root {
@@ -399,7 +399,7 @@ func completeMemberChain(a *xtemplate.Analysis, scope xtemplate.Scope, root stri
 		return nil
 	}
 
-	var providerDoc xtemplate.ProviderDocs
+	var providerDoc analyze.ProviderDocs
 	hasProviderDoc := false
 	if rootField != "" {
 		providerDoc, hasProviderDoc = a.FieldDocs[rootField]
@@ -436,7 +436,7 @@ func completeMemberChain(a *xtemplate.Analysis, scope xtemplate.Scope, root stri
 	return items
 }
 
-func completeCommands(a *xtemplate.Analysis, scope xtemplate.Scope, partial string) []CompletionItem {
+func completeCommands(a *analyze.Analysis, scope analyze.Scope, partial string) []CompletionItem {
 	var items []CompletionItem
 	lowerPartial := strings.ToLower(partial)
 
@@ -503,7 +503,7 @@ func completeCommands(a *xtemplate.Analysis, scope xtemplate.Scope, partial stri
 }
 
 // computeHover returns Markdown hover documentation at offset in relPath.
-func (s *Server) computeHover(a *xtemplate.Analysis, relPath, content string, offset int) *Hover {
+func (s *Server) computeHover(a *analyze.Analysis, relPath, content string, offset int) *Hover {
 	li := newLineIndex(content)
 
 	// 1. Hover on a template reference (`{{template "..."}}` / `.X.Template "..."`)
@@ -587,7 +587,7 @@ func (s *Server) computeHover(a *xtemplate.Analysis, relPath, content string, of
 	return nil
 }
 
-func hoverChain(a *xtemplate.Analysis, scope xtemplate.Scope, tok string, cursorInTok int, r *Range) *Hover {
+func hoverChain(a *analyze.Analysis, scope analyze.Scope, tok string, cursorInTok int, r *Range) *Hover {
 	if tok == "." {
 		if scope.DotType == nil {
 			return &Hover{Contents: MarkupContent{Kind: "markdown", Value: "```go\n. any\n```"}, Range: r}

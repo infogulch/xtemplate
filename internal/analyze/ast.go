@@ -1,4 +1,4 @@
-package xtemplate
+package analyze
 
 import (
 	"errors"
@@ -7,19 +7,58 @@ import (
 	"maps"
 	"path"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"text/template/parse"
 )
 
-type templateDotKind uint8
+// DotKind classifies which dot struct type a parsed template receives.
+type DotKind uint8
 
 const (
-	dotKindDynamic templateDotKind = iota
-	dotKindBuffer
-	dotKindFlusher
+	DotKindDynamic DotKind = iota
+	DotKindBuffer
+	DotKindFlusher
 )
+
+// Meta represents a parsed {{meta "<name>" args...}} template directive.
+type Meta struct {
+	Name string
+	Args []string
+}
+
+// RouteMatcher recognizes define names that register HTTP routes.
+// SSE is a pseudo-method (flushing handler, registered as GET).
+var RouteMatcher = regexp.MustCompile("^(GET|POST|PUT|PATCH|DELETE|SSE) (.*)$")
+
+// BuiltinsSkeleton provides skeleton versions of Go's built-in template
+// functions so text/template/parse.Parse validates argument counts at parse
+// time without executing them.
+var BuiltinsSkeleton = template.FuncMap{
+	"and":      func(any, ...any) any { return nil },
+	"call":     func(any, ...any) (any, error) { return nil, nil },
+	"html":     template.HTMLEscaper,
+	"index":    func(any, ...any) (any, error) { return nil, nil },
+	"slice":    func(any, ...any) (any, error) { return nil, nil },
+	"js":       template.JSEscaper,
+	"len":      func(any) (int, error) { return 0, nil },
+	"not":      func(any) bool { return false },
+	"or":       func(any, ...any) any { return nil },
+	"print":    fmt.Sprint,
+	"printf":   fmt.Sprintf,
+	"println":  fmt.Sprintln,
+	"urlquery": template.URLQueryEscaper,
+
+	// Comparisons
+	"eq": func(any, ...any) (bool, error) { return false, nil },
+	"ge": func(any, ...any) (bool, error) { return false, nil },
+	"gt": func(any, ...any) (bool, error) { return false, nil },
+	"le": func(any, ...any) (bool, error) { return false, nil },
+	"lt": func(any, ...any) (bool, error) { return false, nil },
+	"ne": func(any, ...any) (bool, error) { return false, nil },
+}
 
 var errorType = reflect.TypeFor[error]()
 
@@ -30,10 +69,10 @@ func isRelativeTemplatePath(name string) bool {
 	return strings.HasPrefix(name, "./") || strings.HasPrefix(name, "../")
 }
 
-// resolveRelTemplatePath resolves name relative to baseFile's directory when
+// ResolveRelTemplatePath resolves name relative to baseFile's directory when
 // name starts with "./" or "../". Returns an error if "../" escapes above the
 // template root ("/"). Non-relative names are returned unchanged.
-func resolveRelTemplatePath(baseFile, name string) (string, error) {
+func ResolveRelTemplatePath(baseFile, name string) (string, error) {
 	if !isRelativeTemplatePath(name) {
 		return name, nil
 	}
@@ -48,13 +87,13 @@ func resolveRelTemplatePath(baseFile, name string) (string, error) {
 	return "/" + joined, nil
 }
 
-// rewriteRelativeTemplates rewrites AST nodes parsed from baseFile:
+// RewriteRelativeTemplates rewrites AST nodes parsed from baseFile:
 //   - Relative {{template "./..."}} and {{template "../..."}} invocations are
 //     resolved to root-relative paths against baseFile.
 //   - .X.Template, $.X.Template, and try .X "Template" / try $.X "Template"
 //     calls have baseFile prepended as the first argument so DotX.Template can
 //     resolve relative paths at runtime (including in pipelines).
-func rewriteRelativeTemplates(baseFile string, tree *parse.Tree) error {
+func RewriteRelativeTemplates(baseFile string, tree *parse.Tree) error {
 	if tree == nil || tree.Root == nil {
 		return nil
 	}
@@ -107,7 +146,7 @@ func rewriteNode(baseFile string, tree *parse.Tree, node parse.Node) error {
 		return rewriteNode(baseFile, tree, n.Node)
 	case *parse.TemplateNode:
 		if isRelativeTemplatePath(n.Name) {
-			resolved, err := resolveRelTemplatePath(baseFile, n.Name)
+			resolved, err := ResolveRelTemplatePath(baseFile, n.Name)
 			if err != nil {
 				loc, _ := tree.ErrorContext(n)
 				return fmt.Errorf("%s: %w", loc, err)
@@ -130,7 +169,7 @@ func checkLiteralRelPathEscape(baseFile string, tree *parse.Tree, arg parse.Node
 	if !ok || !isRelativeTemplatePath(lit.Text) {
 		return nil
 	}
-	if _, err := resolveRelTemplatePath(baseFile, lit.Text); err != nil {
+	if _, err := ResolveRelTemplatePath(baseFile, lit.Text); err != nil {
 		loc, _ := tree.ErrorContext(lit)
 		return fmt.Errorf("%s: %w", loc, err)
 	}
@@ -193,12 +232,12 @@ func isTryDotXTemplateCall(args []parse.Node) bool {
 	return ok && s.Text == "Template"
 }
 
-// extractMeta extracts and validates {{meta "<name>" args...}} declarations from
+// ExtractMeta extracts and validates {{meta "<name>" args...}} declarations from
 // a parsed template tree. When allowMeta is true (route templates and hidden
 // file roots), meta is permitted only as a top-level action with string literal
 // arguments (no variable assignments, pipelines, or nesting). When allowMeta is
 // false (partials and INIT templates), any meta call is rejected.
-func extractMeta(tree *parse.Tree, allowMeta bool) ([]Meta, error) {
+func ExtractMeta(tree *parse.Tree, allowMeta bool) ([]Meta, error) {
 	if tree == nil || tree.Root == nil {
 		return nil, nil
 	}
@@ -326,21 +365,21 @@ func forbidMetaBranch(tree *parse.Tree, b *parse.BranchNode, allowMeta bool) err
 	return forbidMeta(tree, b.ElseList, allowMeta)
 }
 
-// validateTemplates statically walks every parsed template tree in b to catch:
+// ValidateTemplates statically walks every parsed template tree to catch:
 //   - Undefined {{template "name"}} and literal .X.Template "name" targets.
 //   - Relative .X.Template paths that escape the template root.
 //   - Invalid field/method chains on ., $, and typed local variables against
 //     registered DotProvider Prototype() types (with graceful fallback for
 //     dynamic maps/interfaces and polymorphic reusable {{define}} templates).
-func validateTemplates(b *builder) error {
-	tmpls := b.templates.Templates()
+func ValidateTemplates(tmplSet *template.Template, funcs template.FuncMap, kinds map[string]DotKind, bufferDot, flusherDot reflect.Type) error {
+	tmpls := tmplSet.Templates()
 	slices.SortFunc(tmpls, func(a, c *template.Template) int {
 		return strings.Compare(a.Name(), c.Name())
 	})
 
 	v := &astValidator{
-		templates: b.templates,
-		funcs:     b.funcs,
+		templates: tmplSet,
+		funcs:     funcs,
 	}
 
 	for _, tmpl := range tmpls {
@@ -348,11 +387,11 @@ func validateTemplates(b *builder) error {
 			continue
 		}
 		var rootType reflect.Type
-		switch b.templateKinds[tmpl.Name()] {
-		case dotKindBuffer:
-			rootType = b.bufferDot.typ
-		case dotKindFlusher:
-			rootType = b.flusherDot.typ
+		switch kinds[tmpl.Name()] {
+		case DotKindBuffer:
+			rootType = bufferDot
+		case DotKindFlusher:
+			rootType = flusherDot
 		}
 		v.tree = tmpl.Tree
 		v.file = tmpl.Tree.ParseName
@@ -634,7 +673,7 @@ func (v *astValidator) checkLiteralTemplateRef(errNode, baseArg, nameArg parse.N
 	if !ok1 || !ok2 {
 		return
 	}
-	resolved, err := resolveRelTemplatePath(baseLit.Text, nameLit.Text)
+	resolved, err := ResolveRelTemplatePath(baseLit.Text, nameLit.Text)
 	if err != nil {
 		v.errorf(errNode, "%v", err)
 		return

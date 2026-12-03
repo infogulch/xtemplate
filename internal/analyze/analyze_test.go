@@ -1,4 +1,4 @@
-package xtemplate_test
+package analyze_test
 
 import (
 	"context"
@@ -7,7 +7,20 @@ import (
 	"testing"
 
 	"github.com/infogulch/xtemplate"
+	"github.com/infogulch/xtemplate/internal/analyze"
+	"github.com/spf13/afero"
 )
+
+func memFS(t *testing.T, files map[string]string) afero.Fs {
+	t.Helper()
+	fs := afero.NewMemMapFs()
+	for name, content := range files {
+		if err := afero.WriteFile(fs, name, []byte(content), 0644); err != nil {
+			t.Fatalf("write %q: %v", name, err)
+		}
+	}
+	return fs
+}
 
 type sampleDocVal struct{}
 
@@ -17,8 +30,8 @@ type sampleDocProvider struct {
 	initCalled bool
 }
 
-func (*sampleDocProvider) FieldName() string  { return "Sample" }
-func (*sampleDocProvider) Prototype() any     { return &sampleDocVal{} }
+func (*sampleDocProvider) FieldName() string { return "Sample" }
+func (*sampleDocProvider) Prototype() any    { return &sampleDocVal{} }
 func (p *sampleDocProvider) Init(context.Context) error {
 	p.initCalled = true
 	return nil
@@ -62,12 +75,12 @@ func TestAnalyze_DefsRefsScopesAndDocs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a, err := cfg.Analyze()
+	a, err := analyze.Config(cfg)
 	if err != nil {
-		t.Fatalf("Analyze() error = %v", err)
+		t.Fatalf("analyze.Config() error = %v", err)
 	}
 	if prov.initCalled {
-		t.Fatal("Analyze() called Initializer.Init; must remain offline")
+		t.Fatal("analyze.Config() called Initializer.Init; must remain offline")
 	}
 	if len(a.Diagnostics) != 0 {
 		t.Fatalf("unexpected diagnostics: %+v", a.Diagnostics)
@@ -108,9 +121,9 @@ func TestAnalyze_ContinuesPastParseErrorAndValidatesLocalVars(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a, err := cfg.Analyze()
+	a, err := analyze.Config(cfg)
 	if err != nil {
-		t.Fatalf("Analyze() error = %v", err)
+		t.Fatalf("analyze.Config() error = %v", err)
 	}
 	// Despite broken.html failing to parse, good.html must still be parsed and indexed.
 	if _, ok := a.Defs["helper"]; !ok {

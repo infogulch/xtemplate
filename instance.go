@@ -23,6 +23,7 @@ import (
 
 	"github.com/felixge/httpsnoop"
 	"github.com/go-sprout/sprout/sprigin"
+	"github.com/infogulch/xtemplate/internal/analyze"
 	"github.com/spf13/afero"
 
 	"github.com/google/uuid"
@@ -210,7 +211,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 	build := &builder{
 		Instance:      inst,
 		router:        http.NewServeMux(),
-		templateKinds: make(map[string]templateDotKind),
+		templateKinds: make(map[string]analyze.DotKind),
 	}
 
 	if build.config.Minify != nil && *build.config.Minify {
@@ -385,7 +386,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 		return nil, fmt.Errorf("failed to build flusher dot: %w", err)
 	}
 
-	if err := validateTemplates(build); err != nil {
+	if err := analyze.ValidateTemplates(build.templates, build.funcs, build.templateKinds, build.bufferDot.typ, build.flusherDot.typ); err != nil {
 		return nil, err
 	}
 
