@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -90,6 +91,11 @@ type DotAuthzConfig struct {
 	// TrustedProxies lists proxy IP addresses or CIDR prefixes whose identity
 	// headers are trusted (e.g. "127.0.0.1", "::1", "10.0.0.0/8").
 	// Empty means no proxy is trusted (all requests treated as anonymous).
+	//
+	// Security: every proxy in TrustedProxies MUST unconditionally strip or
+	// overwrite incoming client UserHeader and RolesHeader values on all routes
+	// (including public routes), and xtemplate should not be exposed directly on
+	// untrusted interfaces that spoofed local traffic could reach.
 	TrustedProxies []string `json:"trusted_proxies,omitempty"`
 
 	// UserRoles maps user IDs to static roles (e.g. {"alice": ["admin"]}).
@@ -103,8 +109,9 @@ type DotAuthzConfig struct {
 	// DB injects an existing *sql.DB from Go (not closed on instance retire).
 	DB *sql.DB `json:"-"`
 
-	// Check is an optional Go-only fallback hook invoked on matched rules
-	// after static roles and SQL queries (or directly on rules marked "check").
+	// Check is an optional Go-only hook invoked ONLY on rules that explicitly
+	// declare the "check" directive in {{meta "authz" ...}} (evaluated after any
+	// static allow roles or SQL query/role_query on that rule).
 	Check CheckFunc `json:"-"`
 
 	// State populated in HandleMeta (offline-safe, runs before Init).
@@ -115,7 +122,6 @@ type DotAuthzConfig struct {
 	// State populated in Init.
 	userHeader      string
 	trustedPrefixes []netip.Prefix
-	ctxKey          *identityCtxKey
 	closeOnce       func() error
 }
 
@@ -133,7 +139,6 @@ func (c *DotAuthzConfig) clearAllRuntime() {
 	c.needsDB = false
 	c.userHeader = ""
 	c.trustedPrefixes = nil
-	c.ctxKey = nil
 	c.closeOnce = nil
 }
 
@@ -143,7 +148,9 @@ func (c *DotAuthzConfig) FieldName() string { return c.Name }
 // Prototype returns the per-request dot field type.
 func (c *DotAuthzConfig) Prototype() any { return &DotAuthz{} }
 
-type identityCtxKey struct{}
+type identityCtxKey struct {
+	cfg *DotAuthzConfig
+}
 
 type identity struct {
 	user  string
@@ -168,6 +175,7 @@ type compiledRule struct {
 	public    bool
 	anyAuth   bool
 	deny      bool
+	useCheck  bool
 	allowSet  map[string]bool
 	query     string
 	roleQuery string
@@ -178,15 +186,16 @@ type compiledRule struct {
 // matchWriter acts as a dummy http.ResponseWriter when querying the internal
 // ServeMux: matched rule handlers populate rule and pathValues directly on it
 // (avoiding context.WithValue allocations), while ServeMux 404/405/redirect
-// writes are swallowed leaving rule == nil.
+// writes record status and leave rule == nil.
 type matchWriter struct {
 	rule       *compiledRule
 	pathValues map[string]string
+	status     int
 }
 
 func (*matchWriter) Header() http.Header         { return make(http.Header) }
 func (*matchWriter) Write(p []byte) (int, error) { return len(p), nil }
-func (*matchWriter) WriteHeader(int)             {}
+func (m *matchWriter) WriteHeader(code int)      { m.status = code }
 
 // HandleMeta parses all {{meta "authz" ...}} declarations from routes and hidden
 // template files, validates operational settings offline, compiles rules onto
@@ -484,6 +493,7 @@ func (c *DotAuthzConfig) compileRule(spec *ruleSpec) (*compiledRule, bool, error
 		public:    spec.public,
 		anyAuth:   spec.anyAuth,
 		deny:      spec.deny,
+		useCheck:  spec.useCheck,
 		allowSet:  make(map[string]bool, len(spec.allow)),
 		query:     spec.query,
 		roleQuery: spec.roleQuery,
@@ -663,7 +673,6 @@ func patternSegmentDepth(pattern string) int {
 // headers) and opens the SQL database if configured via Driver/ConnStr.
 // Rules and roles must already have been compiled by [HandleMeta].
 func (c *DotAuthzConfig) Init(ctx context.Context) error {
-	c.ctxKey = &identityCtxKey{}
 	c.trustedPrefixes = nil
 	c.closeOnce = nil
 
@@ -734,19 +743,14 @@ func (c *DotAuthzConfig) Wrap(next http.Handler) http.Handler {
 			}
 			return
 		}
-		ctx := context.WithValue(r.Context(), c.ctxKey, id)
+		ctx := context.WithValue(r.Context(), identityCtxKey{cfg: c}, id)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
 // Value constructs the per-request *DotAuthz value for templates.
 func (c *DotAuthzConfig) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var id identity
-	if c.ctxKey != nil {
-		if v, ok := r.Context().Value(c.ctxKey).(identity); ok {
-			id = v
-		}
-	}
+	id, _ := r.Context().Value(identityCtxKey{cfg: c}).(identity)
 	return &DotAuthz{
 		User:  id.user,
 		Roles: id.roles,
@@ -840,27 +844,73 @@ func (c *DotAuthzConfig) authorize(ctx context.Context, method, host, rawPath st
 	if method == "" {
 		return false, fmt.Errorf("dotauthz: empty HTTP method")
 	}
-	if !strings.HasPrefix(rawPath, "/") {
-		return false, fmt.Errorf("dotauthz: path %q must start with '/'", rawPath)
+	if !strings.HasPrefix(rawPath, "/") || strings.HasPrefix(rawPath, "//") {
+		return false, fmt.Errorf("dotauthz: path %q must start with a single '/'", rawPath)
 	}
 	u, err := url.ParseRequestURI(rawPath)
 	if err != nil {
 		return false, fmt.Errorf("dotauthz: invalid path %q: %w", rawPath, err)
 	}
+	if u.Host != "" || u.Scheme != "" {
+		return false, fmt.Errorf("dotauthz: path %q must not contain scheme or host", rawPath)
+	}
 	return c.authorizeURL(ctx, strings.ToUpper(method), host, u, id)
+}
+
+func isCanonicalAuthzURL(u *url.URL) bool {
+	if u == nil || !strings.HasPrefix(u.Path, "/") || strings.Contains(u.Path, `\`) {
+		return false
+	}
+	if u.RawPath != "" && hasEncodedSeparator(u.RawPath) {
+		return false
+	}
+	clean := path.Clean(u.Path)
+	if u.Path != "/" && strings.HasSuffix(u.Path, "/") {
+		clean += "/"
+	}
+	return clean == u.Path
+}
+
+func hasEncodedSeparator(raw string) bool {
+	for i := 0; i+2 < len(raw); i++ {
+		if raw[i] != '%' {
+			continue
+		}
+		if raw[i+1] == '2' && (raw[i+2] == 'f' || raw[i+2] == 'F') {
+			return true
+		}
+		if raw[i+1] == '5' && (raw[i+2] == 'c' || raw[i+2] == 'C') {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *DotAuthzConfig) authorizeURL(ctx context.Context, method, host string, u *url.URL, id identity) (bool, error) {
 	if c.mux == nil {
 		return false, fmt.Errorf("dotauthz: provider not initialized")
 	}
+	if !isCanonicalAuthzURL(u) {
+		return false, nil
+	}
+	evalPath := u.Path
+	cleanURL := &url.URL{Path: evalPath, RawQuery: u.RawQuery}
 	var mw matchWriter
 	req := http.Request{
 		Method: method,
 		Host:   host,
-		URL:    u,
+		URL:    cleanURL,
 	}
 	c.mux.ServeHTTP(&mw, &req)
+	if mw.rule == nil && mw.status >= 300 && mw.status < 400 && !strings.HasSuffix(evalPath, "/") {
+		// ServeMux redirects slashless directory requests (e.g. /sub -> /sub/ for
+		// GET /sub/{$}). Authorize against the canonical trailing-slash target so
+		// allowed callers receive the redirect while unauthorized callers get 401/403.
+		evalPath += "/"
+		mw = matchWriter{}
+		req.URL = &url.URL{Path: evalPath, RawQuery: u.RawQuery}
+		c.mux.ServeHTTP(&mw, &req)
+	}
 	if mw.rule == nil {
 		// Default deny.
 		return false, nil
@@ -885,7 +935,7 @@ func (c *DotAuthzConfig) authorizeURL(ctx context.Context, method, host string, 
 	}
 
 	if rule.query != "" {
-		args := bindParams(rule.params, id.user, method, u.Path, mw.pathValues)
+		args := bindParams(rule.params, id.user, method, evalPath, mw.pathValues)
 		ok, err := c.evalBoolQuery(ctx, rule.query, args)
 		if err != nil {
 			return false, err
@@ -896,7 +946,7 @@ func (c *DotAuthzConfig) authorizeURL(ctx context.Context, method, host string, 
 	}
 
 	if rule.roleQuery != "" {
-		args := bindParams(rule.params, id.user, method, u.Path, mw.pathValues)
+		args := bindParams(rule.params, id.user, method, evalPath, mw.pathValues)
 		ok, err := c.evalRoleQuery(ctx, rule.roleQuery, args, rule.allowSet)
 		if err != nil {
 			return false, err
@@ -906,12 +956,12 @@ func (c *DotAuthzConfig) authorizeURL(ctx context.Context, method, host string, 
 		}
 	}
 
-	if c.Check != nil {
+	if rule.useCheck && c.Check != nil {
 		req := CheckRequest{
 			User:       id.user,
 			Roles:      slices.Clone(id.roles),
 			Method:     method,
-			Path:       u.Path,
+			Path:       evalPath,
 			Pattern:    rule.pattern,
 			PathValues: mw.pathValues,
 		}

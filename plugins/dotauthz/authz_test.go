@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -480,6 +481,33 @@ func TestGoCheckHookAndJSONConfig(t *testing.T) {
 		}
 	})
 
+	t.Run("CheckFunc only runs on rules with explicit check directive", func(t *testing.T) {
+		calledForAdmin := false
+		inst := buildInst(t, map[string]string{
+			"admin.html": `{{- meta "authz" "allow admin" -}}admin-only`,
+			"doc.html":   `{{- meta "authz" "allow admin" "check" -}}doc-ok`,
+		}, dotauthz.WithAuthz(dotauthz.DotAuthzConfig{
+			Name:           "Auth",
+			TrustedProxies: []string{"127.0.0.1"},
+			Check: func(_ context.Context, req dotauthz.CheckRequest) (bool, error) {
+				if req.Path == "/admin" {
+					calledForAdmin = true
+				}
+				return true, nil
+			},
+		}))
+
+		if w := doReq(inst, http.MethodGet, "/admin", "127.0.0.1:1", map[string]string{"X-Remote-User": "bob"}); w.Code != http.StatusForbidden {
+			t.Fatalf("bob /admin status=%d, want 403 (Check must not run without check directive)", w.Code)
+		}
+		if calledForAdmin {
+			t.Fatal("CheckFunc was invoked on a rule that did not declare \"check\"")
+		}
+		if w := doReq(inst, http.MethodGet, "/doc", "127.0.0.1:1", map[string]string{"X-Remote-User": "bob"}); w.Code != http.StatusOK {
+			t.Fatalf("bob /doc status=%d, want 200 (rule declared \"check\")", w.Code)
+		}
+	})
+
 	t.Run("ops-only JSON config round-trip", func(t *testing.T) {
 		cfg := xtemplate.New()
 		raw := `{
@@ -707,4 +735,157 @@ func TestQueryIsTruthy_FailClosed(t *testing.T) {
 			t.Errorf("GET %s status = %d, want %d", tc.path, w.Code, tc.want)
 		}
 	}
+}
+
+func TestEncodedPathDesyncProtection(t *testing.T) {
+	inst := buildInst(t, map[string]string{
+		".authz.html": `{{- meta "authz"
+			"public GET /files/public/"
+			"deny GET /files/"
+			"public GET /open/"
+			"pattern GET /open/private/"
+			"allow admin"
+		-}}`,
+		"files/{path...}.html": `file:{{.Req.PathValue "path"}}`,
+		"open/{path...}.html":  `open:{{.Req.PathValue "path"}}`,
+		"can.html":             `{{- meta "authz" "public" -}}can={{.Auth.Can "GET" (.Req.URL.Query.Get "p")}}`,
+	}, dotauthz.WithAuthz(dotauthz.DotAuthzConfig{
+		Name:           "Auth",
+		TrustedProxies: []string{"127.0.0.1"},
+		UserRoles:      map[string][]string{"alice": {"admin"}, "bob": {"viewer"}},
+	}))
+
+	// Valid public paths succeed.
+	if w := doReq(inst, http.MethodGet, "/files/public/readme.txt", "127.0.0.1:1", nil); w.Code != http.StatusOK || w.Body.String() != "file:public/readme.txt" {
+		t.Fatalf("public file status=%d body=%q", w.Code, w.Body.String())
+	}
+
+	// Encoded dot-segments (%2e%2e) and encoded separators (%2F, %5C) must fail closed.
+	attacks := []string{
+		"/files/public/%2e%2e/secret.txt",
+		"/files/public/%2E%2E/secret.txt",
+		"/files/public/%2e/readme.txt",
+		"/open/private%2Fdoc.txt",
+		"/open/private%2fdoc.txt",
+		"/open/private%5cdoc.txt",
+		"//files/public/readme.txt",
+	}
+	for _, target := range attacks {
+		if w := doReq(inst, http.MethodGet, target, "127.0.0.1:1", nil); w.Code != http.StatusUnauthorized {
+			t.Errorf("anon GET %q status=%d, want 401", target, w.Code)
+		}
+		if w := doReq(inst, http.MethodGet, target, "127.0.0.1:1", map[string]string{"X-Remote-User": "bob"}); w.Code != http.StatusForbidden {
+			t.Errorf("bob GET %q status=%d, want 403", target, w.Code)
+		}
+	}
+
+	// .Auth.Can rejects protocol-relative "//..." paths and denies non-canonical paths.
+	if w := doReq(inst, http.MethodGet, "/can?p=/files/public/../secret.txt", "127.0.0.1:1", nil); w.Code != http.StatusOK || w.Body.String() != "can=false" {
+		t.Errorf(".Auth.Can non-canonical status=%d body=%q", w.Code, w.Body.String())
+	}
+	if w := doReq(inst, http.MethodGet, "/can?p=//evil.com/files/public/x", "127.0.0.1:1", nil); w.Code != http.StatusInternalServerError {
+		t.Errorf(".Auth.Can //host status=%d, want 500 error", w.Code)
+	}
+}
+
+func TestSubdirIndexRedirectAndMultiInstanceIsolation(t *testing.T) {
+	t.Run("slashless directory index redirect honors target rule", func(t *testing.T) {
+		inst := buildInst(t, map[string]string{
+			"index.html":       `{{- meta "authz" "public" -}}root`,
+			"pub/index.html":   `{{- meta "authz" "public" -}}pub-idx`,
+			"admin/index.html": `{{- meta "authz" "allow admin" -}}admin-idx`,
+		}, dotauthz.WithAuthz(dotauthz.DotAuthzConfig{
+			Name:           "Auth",
+			TrustedProxies: []string{"127.0.0.1"},
+			UserRoles:      map[string][]string{"alice": {"admin"}, "bob": {"viewer"}},
+		}))
+
+		// Public subdir index redirects /pub -> /pub/.
+		w := doReq(inst, http.MethodGet, "/pub", "127.0.0.1:1", nil)
+		if w.Code < 300 || w.Code >= 400 || w.Header().Get("Location") != "/pub/" {
+			t.Fatalf("GET /pub status=%d loc=%q, want 3xx to /pub/", w.Code, w.Header().Get("Location"))
+		}
+
+		// Restricted subdir index denies unauthorized /admin before redirecting, allows admin.
+		if w := doReq(inst, http.MethodGet, "/admin", "127.0.0.1:1", nil); w.Code != http.StatusUnauthorized {
+			t.Errorf("anon GET /admin status=%d, want 401", w.Code)
+		}
+		if w := doReq(inst, http.MethodGet, "/admin", "127.0.0.1:1", map[string]string{"X-Remote-User": "bob"}); w.Code != http.StatusForbidden {
+			t.Errorf("bob GET /admin status=%d, want 403", w.Code)
+		}
+		w = doReq(inst, http.MethodGet, "/admin", "127.0.0.1:1", map[string]string{"X-Remote-User": "alice"})
+		if w.Code < 300 || w.Code >= 400 || w.Header().Get("Location") != "/admin/" {
+			t.Errorf("alice GET /admin status=%d loc=%q, want 3xx to /admin/", w.Code, w.Header().Get("Location"))
+		}
+	})
+
+	t.Run("multiple DotAuthzConfig instances isolate context identity and Require 401", func(t *testing.T) {
+		inst := buildInst(t, map[string]string{
+			"index.html": `{{- meta "authz" "public" -}}a={{.AuthA.User}} b={{.AuthB.User}}`,
+			"req.html":   `{{- meta "authz" "public" -}}{{.AuthA.Require "POST" "/locked"}}`,
+			".r.html":    `{{define "POST /locked"}}{{- meta "authz" "authenticated" -}}ok{{end}}`,
+		},
+			dotauthz.WithAuthz(dotauthz.DotAuthzConfig{
+				Name:           "AuthA",
+				UserHeader:     "X-User-A",
+				TrustedProxies: []string{"127.0.0.1"},
+			}),
+			dotauthz.WithAuthz(dotauthz.DotAuthzConfig{
+				Name:           "AuthB",
+				UserHeader:     "X-User-B",
+				TrustedProxies: []string{"127.0.0.1"},
+			}),
+		)
+
+		w := doReq(inst, http.MethodGet, "/", "127.0.0.1:1", map[string]string{
+			"X-User-A": "alice",
+			"X-User-B": "bob",
+		})
+		if w.Code != http.StatusOK || w.Body.String() != "a=alice b=bob" {
+			t.Fatalf("multi-authz status=%d body=%q, want 'a=alice b=bob'", w.Code, w.Body.String())
+		}
+
+		if w := doReq(inst, http.MethodGet, "/req", "127.0.0.1:1", nil); w.Code != http.StatusUnauthorized {
+			t.Errorf("anon Require status=%d, want 401", w.Code)
+		}
+	})
+
+	t.Run("CheckFunc error fails closed with 500 and Reload closes owned DB", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "authz.sqlite")
+		cfg, err := xtemplate.New().Options(
+			xtemplate.WithTemplateFS(newMemFS(t, map[string]string{
+				"index.html": `{{- meta "authz" "check" -}}ok`,
+			})),
+			dotauthz.WithAuthz(dotauthz.DotAuthzConfig{
+				Name:           "Auth",
+				TrustedProxies: []string{"127.0.0.1"},
+				Driver:         "sqlite3",
+				ConnStr:        "file:" + dbPath,
+				Check: func(context.Context, dotauthz.CheckRequest) (bool, error) {
+					return false, errors.New("backend boom")
+				},
+			}),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv, err := cfg.Server()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer srv.Stop()
+
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = "127.0.0.1:1"
+		r.Header.Set("X-Remote-User", "alice")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		if w.Code != http.StatusInternalServerError {
+			t.Errorf("CheckFunc error status=%d, want 500", w.Code)
+		}
+
+		if err := srv.Reload(); err != nil {
+			t.Fatalf("Reload: %v", err)
+		}
+	})
 }
