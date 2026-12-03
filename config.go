@@ -24,11 +24,11 @@ func New() (c *Config) {
 }
 
 type Config struct {
-	// Controller is the optional ServerController (JSON key "controller").
+	// Controller is the optional Controller (JSON key "controller").
 	// Resolved from ControllerRaw by [Config.MaterializeController] (LoadConfig /
 	// Server.construct). Instance requires TemplateFS instead and rejects
 	// Controller / ControllerRaw.
-	Controller ServerController `json:"-" arg:"-"`
+	Controller Controller `json:"-" arg:"-"`
 
 	// ControllerRaw is the JSON "controller" object until MaterializeController.
 	ControllerRaw json.RawMessage `json:"controller,omitempty" arg:"-"`
@@ -174,8 +174,8 @@ func (c *Config) Options(options ...Option) (*Config, error) {
 	return c, errs
 }
 
-// WithController sets the ServerController. Rejected when building an Instance / Reload.
-func WithController(s ServerController) Option {
+// WithController sets the Controller. Rejected when building an Instance / Reload.
+func WithController(s Controller) Option {
 	return func(c *Config) error {
 		if s == nil {
 			return fmt.Errorf("nil controller")

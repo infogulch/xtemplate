@@ -19,7 +19,7 @@ const defaultGrace = 5 * time.Second
 // Server is a reloadable http.Handler that always routes to the current
 // [Instance], or responds 503 when none is loaded or the server has stopped.
 //
-// Optional [ServerController]: Init supplies sticky base options, then Start
+// Optional [Controller]: Init supplies sticky base options, then Start
 // may drive reloads. The sticky base is fixed at construction.
 //
 // [Server.Reload] rebuilds from sticky plus ephemeral options. [Server.Shutdown]

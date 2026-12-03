@@ -12,9 +12,9 @@ Domain terms for xtemplate. Behavior and APIs live in the rest of the [docs](/do
 
 **Reload**: Build a new instance from the sticky base plus per-call options and swap it in atomically. Every successful instance (including the first when sticky is set) is adopted only through Reload. In-flight requests finish on the old instance. Ephemeral `WithTemplateFS`/`WithTemplateDir` apply only to that build; empty Reload rebuilds from sticky.
 
-**Sticky base**: Base Server config after construction (including options returned from `ServerController.Init`, typically a sticky template root via `WithTemplateFS`/`Dir`). Never updated by later Reloads; ephemeral Reload options apply only to that build.
+**Sticky base**: Base Server config after construction (including options returned from `Controller.Init`, typically a sticky template root via `WithTemplateFS`/`Dir`). Never updated by later Reloads; ephemeral Reload options apply only to that build.
 
-**ServerController**: Optional component attached once per Server (`Config.Controller`, JSON `"controller"`). `Init` returns sticky options; `Start` may call `server.Reload`. Built-ins: `os`; optional: `watchfs`, `git`. When unset, Server uses **`DefaultControllerType`** (core `"os"`; CLI/standard builds often `"watchfs"`).
+**Controller**: Optional component attached once per Server (`Config.Controller`, JSON `"controller"`). `Init` returns sticky options; `Start` may call `server.Reload`. Built-ins: `os`; optional: `watchfs`, `git`. When unset, Server uses **`DefaultControllerType`** (core `"os"`; CLI/standard builds often `"watchfs"`).
 
 **Template root**: Directory (`fs.FS`) of templates and static files that defines the app.
 

@@ -455,7 +455,7 @@ type testController struct {
 	err     error
 }
 
-var _ ServerController = (*testController)(nil)
+var _ Controller = (*testController)(nil)
 
 func (s *testController) Init(_ context.Context, _ *slog.Logger) ([]Option, error) {
 	return s.options, s.err
@@ -491,7 +491,7 @@ type syncReloadController struct {
 	fs afero.Fs
 }
 
-var _ ServerController = (*syncReloadController)(nil)
+var _ Controller = (*syncReloadController)(nil)
 
 func (c *syncReloadController) Init(_ context.Context, _ *slog.Logger) ([]Option, error) {
 	return nil, nil
