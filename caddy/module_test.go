@@ -1,6 +1,7 @@
 package caddy
 
 import (
+	"context"
 	"encoding/json"
 	"html/template"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/caddyserver/caddy/v2"
@@ -154,5 +156,67 @@ func TestProvisionFuncsModules(t *testing.T) {
 	}
 	if _, ok := funcMaps[0]["testfunc"]; !ok {
 		t.Errorf("func map = %v, want it to contain 'testfunc'", funcMaps[0])
+	}
+}
+
+var testCleanerCalls atomic.Int32
+
+type testCleanerFuncsModule struct{}
+
+func (testCleanerFuncsModule) CaddyModule() caddy.ModuleInfo {
+	return caddy.ModuleInfo{
+		ID:  "xtemplate.funcs.testcleaner",
+		New: func() caddy.Module { return &testCleanerFuncsModule{} },
+	}
+}
+func (*testCleanerFuncsModule) Funcs() template.FuncMap {
+	return template.FuncMap{"cleanhello": func() string { return "CLEAN-OK" }}
+}
+func (*testCleanerFuncsModule) Cleanup() error {
+	testCleanerCalls.Add(1)
+	return nil
+}
+
+func init() {
+	caddy.RegisterModule(testCleanerFuncsModule{})
+}
+
+func TestModuleLifecycle_ProvisionServeCleanup(t *testing.T) {
+	testCleanerCalls.Store(0)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("{{cleanhello}}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]string{"type": "os", "path": dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := false
+	m := &Module{FuncsModules: []string{"testcleaner"}}
+	m.ControllerRaw = raw
+	m.Minify = &f
+
+	if err := m.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	ctx, cancel := caddy.NewContext(caddy.Context{Context: context.Background()})
+	defer cancel()
+	if err := m.Provision(ctx); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+
+	w := httptest.NewRecorder()
+	if err := m.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil), nil); err != nil {
+		t.Fatalf("ServeHTTP: %v", err)
+	}
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "CLEAN-OK" {
+		t.Fatalf("GET / = %d %q, want 200 CLEAN-OK", w.Code, w.Body.String())
+	}
+
+	if err := m.Cleanup(); err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+	if got := testCleanerCalls.Load(); got != 1 {
+		t.Errorf("FuncsProvider Cleanup calls = %d, want 1", got)
 	}
 }
