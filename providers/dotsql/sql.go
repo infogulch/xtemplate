@@ -8,6 +8,7 @@ import (
 	"iter"
 	"log/slog"
 	"net/http"
+	"sync"
 	"text/template"
 	"time"
 
@@ -40,9 +41,9 @@ type DotSqlConfig struct {
 	Connstr        string `json:"connstr"`
 	MaxOpenConns   int    `json:"max_open_conns"`
 
-	// opened is true when Init opened DB via Driver/Connstr (so Close should
-	// close it). Injected DBs from WithSql are not closed.
-	opened bool
+	// closeOnce closes DB when Init opened it via Driver/Connstr.
+	// Injected DBs leave closeOnce nil and are not closed.
+	closeOnce func() error
 }
 
 var (
@@ -68,7 +69,7 @@ func (d *DotSqlConfig) Init(ctx context.Context) error {
 		return fmt.Errorf("failed to ping database on open: %w", err)
 	}
 	d.DB = db
-	d.opened = true
+	d.closeOnce = sync.OnceValue(db.Close)
 	return nil
 }
 func (d *DotSqlConfig) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -82,13 +83,10 @@ func (dp *DotSqlConfig) Finalize(v any, err error) error {
 	return errors.Join(err, d.commit())
 }
 func (d *DotSqlConfig) Close() error {
-	if !d.opened || d.DB == nil {
-		return nil
+	if d.closeOnce != nil {
+		return d.closeOnce()
 	}
-	err := d.DB.Close()
-	d.DB = nil
-	d.opened = false
-	return err
+	return nil
 }
 
 // DotSql is used to create a dot field value that can query a SQL database. When

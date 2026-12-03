@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/infogulch/xtemplate"
 )
@@ -114,8 +115,8 @@ type DotAuthzConfig struct {
 	// State populated in Init.
 	userHeader      string
 	trustedPrefixes []netip.Prefix
-	openedDB        bool
 	ctxKey          *identityCtxKey
+	closeOnce       func() error
 }
 
 var (
@@ -132,8 +133,8 @@ func (c *DotAuthzConfig) clearAllRuntime() {
 	c.needsDB = false
 	c.userHeader = ""
 	c.trustedPrefixes = nil
-	c.openedDB = false
 	c.ctxKey = nil
+	c.closeOnce = nil
 }
 
 // FieldName returns the dot field name contributed by this provider.
@@ -661,10 +662,10 @@ func patternSegmentDepth(pattern string) int {
 // Init prepares operational runtime state (trusted proxy prefixes, identity
 // headers) and opens the SQL database if configured via Driver/Connstr.
 // Rules and roles must already have been compiled by [HandleMeta].
-func (c *DotAuthzConfig) Init(context.Context) error {
+func (c *DotAuthzConfig) Init(ctx context.Context) error {
 	c.ctxKey = &identityCtxKey{}
 	c.trustedPrefixes = nil
-	c.openedDB = false
+	c.closeOnce = nil
 
 	c.userHeader = c.UserHeader
 	if c.userHeader == "" {
@@ -687,12 +688,12 @@ func (c *DotAuthzConfig) Init(context.Context) error {
 		if err != nil {
 			return fmt.Errorf("dotauthz: failed to open database (%s): %w", c.Driver, err)
 		}
-		if err := db.Ping(); err != nil {
+		if err := db.PingContext(ctx); err != nil {
 			_ = db.Close()
 			return fmt.Errorf("dotauthz: failed to ping database: %w", err)
 		}
 		c.DB = db
-		c.openedDB = true
+		c.closeOnce = sync.OnceValue(db.Close)
 	}
 	if c.needsDB && c.DB == nil {
 		return fmt.Errorf("dotauthz: rule uses query/role_query but no SQL database (driver/connstr or DB) is configured")
@@ -703,11 +704,8 @@ func (c *DotAuthzConfig) Init(context.Context) error {
 
 // Close releases the SQL connection if it was opened by Init.
 func (c *DotAuthzConfig) Close() error {
-	if c.openedDB && c.DB != nil {
-		c.openedDB = false
-		err := c.DB.Close()
-		c.DB = nil
-		return err
+	if c.closeOnce != nil {
+		return c.closeOnce()
 	}
 	return nil
 }
