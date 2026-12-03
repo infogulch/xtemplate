@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -229,5 +230,57 @@ func TestDotSql_UnconsumedQueryRowsClosedBeforeCommit(t *testing.T) {
 	// Subsequent request on single-conn SQLite must succeed without locked/busy errors.
 	if n := countUsers(t, db); n != 2 {
 		t.Errorf("countUsers = %d, want 2", n)
+	}
+}
+
+func TestDotSQL_OwnedDBLifecycleAndManualTx(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "owned.sqlite")
+	fs := afero.NewMemMapFs()
+	files := map[string]string{
+		".init.html": `{{define "INIT setup"}}{{$_ := .DB.Exec "CREATE TABLE IF NOT EXISTS items (name TEXT)"}}{{end}}`,
+		"commit.html": `{{$_ := .DB.Exec "INSERT INTO items (name) VALUES ('kept')"}}{{$_ := .DB.Commit}}ok`,
+		"rb.html":     `{{$_ := .DB.Exec "INSERT INTO items (name) VALUES ('dropped')"}}{{$_ := .DB.Rollback}}ok`,
+		"count.html":  `{{.DB.QueryVal "SELECT count(*) FROM items"}}`,
+	}
+	for k, v := range files {
+		if err := afero.WriteFile(fs, k, []byte(v), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cfg, err := xtemplate.New().Options(
+		xtemplate.WithTemplateFS(fs),
+		dotsql.WithSQL(dotsql.DotSQLConfig{
+			Name:         "DB",
+			Driver:       "sqlite3",
+			ConnStr:      "file:" + dbPath,
+			MaxOpenConns: 1,
+		}),
+	)
+	if err != nil {
+		t.Fatalf("Options: %v", err)
+	}
+	srv, err := cfg.Server()
+	if err != nil {
+		t.Fatalf("Server: %v", err)
+	}
+	t.Cleanup(func() { srv.Stop() })
+
+	for _, p := range []string{"/commit", "/rb"} {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, p, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d %q", p, w.Code, w.Body.String())
+		}
+	}
+
+	// Reload isolates owned DBs cleanly and persists committed rows across reload.
+	if err := srv.Reload(); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/count", nil))
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "1" {
+		t.Fatalf("GET /count = %d %q, want 200 1", w.Code, w.Body.String())
 	}
 }

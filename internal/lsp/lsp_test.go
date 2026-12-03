@@ -575,3 +575,34 @@ func TestLSP_LocalVarRelativeTemplateAndFuncCompletions(t *testing.T) {
 		t.Fatalf("expected diagnostics to clear after didClose, got %+v", tc.diags[pageURI])
 	}
 }
+
+func TestLSP_PostShutdownRejectsRequests(t *testing.T) {
+	tc, tplDir := startTestServer(t, map[string]string{"index.html": "<p>hi</p>"})
+	uri := fileURI(filepath.Join(tplDir, "index.html"))
+
+	// Send shutdown request.
+	var shutRes any
+	tc.call("shutdown", nil, &shutRes)
+
+	// Any subsequent request before exit must fail with InvalidRequest (-32600).
+	id := tc.nextID
+	tc.nextID++
+	tc.send(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"method":  "textDocument/documentSymbol",
+		"params":  map[string]any{"textDocument": map[string]string{"uri": uri}},
+	})
+	var resp struct {
+		Error *struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(tc.readRaw(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if resp.Error == nil || resp.Error.Code != -32600 {
+		t.Fatalf("post-shutdown error = %+v, want code -32600", resp.Error)
+	}
+}

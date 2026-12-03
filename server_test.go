@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -277,3 +278,41 @@ var (
 	_ http.ResponseWriter = (*blockingSSERecorder)(nil)
 	_ http.Flusher        = (*blockingSSERecorder)(nil)
 )
+
+func TestServer_ConcurrentServeHTTPAndReload_Zero500s(t *testing.T) {
+	srv := buildServer(t, map[string]string{"index.html": "v0"})
+
+	stop := make(chan struct{})
+	var errs atomic.Int32
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					w := httptest.NewRecorder()
+					srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+					if w.Code != http.StatusOK {
+						errs.Add(1)
+					}
+				}
+			}
+		}()
+	}
+
+	for i := 1; i <= 10; i++ {
+		if err := srv.Reload(WithTemplateFS(newMemFS(t, map[string]string{"index.html": "ok"}))); err != nil {
+			t.Fatalf("Reload %d: %v", i, err)
+		}
+	}
+	close(stop)
+	wg.Wait()
+
+	if n := errs.Load(); n != 0 {
+		t.Fatalf("observed %d non-200 responses during concurrent Reload", n)
+	}
+}
