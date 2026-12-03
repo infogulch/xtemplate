@@ -3,6 +3,7 @@ package xtemplate
 import (
 	"context"
 	"fmt"
+	"iter"
 	"math"
 	"net/http"
 	"strings"
@@ -173,32 +174,30 @@ func (f *DotFlush) Flush() string {
 	return ""
 }
 
-// Repeat generates numbers up to max, using math.MaxInt64 if no max is provided.
-func (f *DotFlush) Repeat(max_ ...int) <-chan int {
-	max := math.MaxInt64 // sorry you can only loop for 2^63-1 iterations max
-	if len(max_) > 0 {
-		max = max_[0]
+// Repeat generates numbers from 0 through max (inclusive), using math.MaxInt
+// if no max is provided. Stops early if the request or server context is
+// cancelled, or if max < 0.
+func (f *DotFlush) Repeat(max ...int) iter.Seq[int] {
+	limit := math.MaxInt
+	if len(max) > 0 {
+		limit = max[0]
 	}
-	c := make(chan int)
-	go func() {
-		i := 0
-	loop:
-		for {
-			select {
-			case <-f.requestCtx.Done():
-				break loop
-			case <-f.serverCtx.Done():
-				break loop
-			case c <- i:
-			}
-			if i >= max {
-				break
-			}
-			i++
+	return func(yield func(int) bool) {
+		if limit < 0 {
+			return
 		}
-		close(c)
-	}()
-	return c
+		for i := 0; ; i++ {
+			if f.requestCtx.Err() != nil || f.serverCtx.Err() != nil {
+				return
+			}
+			if !yield(i) {
+				return
+			}
+			if i == limit {
+				return
+			}
+		}
+	}
 }
 
 // Sleep sleeps for ms milliseconds. Template execution is aborted if the

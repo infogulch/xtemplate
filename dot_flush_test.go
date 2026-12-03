@@ -101,23 +101,6 @@ func newDotFlush(reqCtx, srvCtx context.Context) *DotFlush {
 	}
 }
 
-// drainUntilClosed reads from c until it is closed, failing the test if that
-// does not happen promptly. Used to assert Repeat shuts its channel down.
-func drainUntilClosed(t *testing.T, c <-chan int) {
-	t.Helper()
-	done := make(chan struct{})
-	go func() {
-		for range c {
-		}
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Repeat channel did not close after cancellation")
-	}
-}
-
 func TestRepeat_YieldsBoundedSequence(t *testing.T) {
 	f := newDotFlush(context.Background(), context.Background())
 
@@ -130,31 +113,50 @@ func TestRepeat_YieldsBoundedSequence(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Repeat(3) yielded %v, want %v", got, want)
 	}
+
+	var neg []int
+	for i := range f.Repeat(-1) {
+		neg = append(neg, i)
+	}
+	if len(neg) != 0 {
+		t.Errorf("Repeat(-1) yielded %v, want empty", neg)
+	}
 }
 
 func TestRepeat_StopsOnRequestCancel(t *testing.T) {
 	reqCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	f := newDotFlush(reqCtx, context.Background())
 
-	c := f.Repeat() // unbounded
-	// Pull a couple values to be sure the generator goroutine is running.
-	<-c
-	<-c
-
-	cancel()
-	drainUntilClosed(t, c)
+	var got []int
+	for i := range f.Repeat() {
+		got = append(got, i)
+		if i == 1 {
+			cancel()
+		}
+	}
+	want := []int{0, 1}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Repeat() after request cancel yielded %v, want %v", got, want)
+	}
 }
 
 func TestRepeat_StopsOnServerCancel(t *testing.T) {
 	srvCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	f := newDotFlush(context.Background(), srvCtx)
 
-	c := f.Repeat() // unbounded
-	<-c
-	<-c
-
-	cancel()
-	drainUntilClosed(t, c)
+	var got []int
+	for i := range f.Repeat() {
+		got = append(got, i)
+		if i == 1 {
+			cancel()
+		}
+	}
+	want := []int{0, 1}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Repeat() after server cancel yielded %v, want %v", got, want)
+	}
 }
 
 func TestSleep_ReturnsAfterDuration(t *testing.T) {
