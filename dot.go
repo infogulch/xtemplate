@@ -218,7 +218,17 @@ func (d *dot) value(w http.ResponseWriter, r *http.Request) (val *reflect.Value,
 			val = nil
 			return
 		}
-		val.Field(i).Set(reflect.ValueOf(a))
+		rv := reflect.ValueOf(a)
+		fieldType := val.Field(i).Type()
+		if !rv.IsValid() || !rv.Type().AssignableTo(fieldType) {
+			err = fmt.Errorf("dot provider %s returned %T, want assignable to %s", dp.FieldName(), a, fieldType)
+			err = finalizeUpTo(d.finalizers, i, val, err)
+			val.SetZero()
+			d.pool.Put(val)
+			val = nil
+			return
+		}
+		val.Field(i).Set(rv)
 	}
 	return
 }

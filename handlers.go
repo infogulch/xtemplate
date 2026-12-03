@@ -32,7 +32,11 @@ func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.Ha
 
 		buf := bufPool.Get().(*bytes.Buffer)
 		buf.Reset()
-		defer bufPool.Put(buf)
+		defer func() {
+			if buf.Cap() <= 256<<10 {
+				bufPool.Put(buf)
+			}
+		}()
 		// Finalize calls WriteHeader before buf is written. Attach buf to the
 		// request first so that commit can see the bytes while headers are mutable.
 		r = requestWithRenderBuf(r, buf)
@@ -44,8 +48,19 @@ func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.Ha
 			return
 		}
 
+		cleaned := false
+		defer func() {
+			if !cleaned {
+				if p := recover(); p != nil {
+					_ = server.bufferDot.cleanup(dot, fmt.Errorf("panic executing template: %v", p))
+					panic(p)
+				}
+			}
+		}()
+
 		err = tmpl.Execute(buf, *dot)
 
+		cleaned = true
 		if err = server.bufferDot.cleanup(dot, err); err != nil {
 			if errors.Is(err, errResponseServed) {
 				// ServeContent or RespondWith already decided the full response;
@@ -91,8 +106,19 @@ func flushingTemplateHandler(server *Instance, tmpl *template.Template) http.Han
 			return
 		}
 
+		cleaned := false
+		defer func() {
+			if !cleaned {
+				if p := recover(); p != nil {
+					_ = server.flusherDot.cleanup(dot, fmt.Errorf("panic executing template: %v", p))
+					panic(p)
+				}
+			}
+		}()
+
 		err = tmpl.Execute(w, *dot)
 
+		cleaned = true
 		if err = server.flusherDot.cleanup(dot, err); err != nil {
 			// Stream may already have headers/body; do not call http.Error (would
 			// append a spurious 500 body). ErrorStatus cannot change SSE status

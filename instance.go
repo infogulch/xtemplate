@@ -413,7 +413,9 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 			}
 		}
 		for _, pattern := range build.config.CrossOrigin.InsecureBypassPatterns {
-			cop.AddInsecureBypassPattern(pattern)
+			if err := catch("invalid insecure bypass pattern", func() { cop.AddInsecureBypassPattern(pattern) }); err != nil {
+				return nil, fmt.Errorf("xtemplate: invalid insecure bypass pattern %q: %w", pattern, err)
+			}
 		}
 		build.handler = cop.Handler(h)
 	}
@@ -442,7 +444,6 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 				if err = cleanup(val, err); err != nil {
 					return nil, fmt.Errorf("initialization template '%s' failed: %w", tmpl.Name(), err)
 				}
-				// TODO: output buffer somewhere?
 				build.config.Logger.Debug("executed initialization template", slog.String("template_name", tmpl.Name()), slog.Int("rendered_len", buf.Len()))
 				build.stats.InitializationTemplates += 1
 			}

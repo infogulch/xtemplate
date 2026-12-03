@@ -198,6 +198,25 @@ func TestFuncTry(t *testing.T) {
 			t.Fatalf("got OK=%v Value=%v Error=%v, want OK=true Value=3", res.OK(), res.Value, res.Error)
 		}
 	})
+
+	t.Run("invalid args return error instead of panicking", func(t *testing.T) {
+		fn := func(s string) (string, error) { return s, nil }
+		if _, err := FuncTry(fn); err == nil {
+			t.Error("too few args: expected error, got nil")
+		}
+		if _, err := FuncTry(fn, "a", "b"); err == nil {
+			t.Error("too many args: expected error, got nil")
+		}
+		if _, err := FuncTry(fn, 123); err == nil {
+			t.Error("wrong type: expected error, got nil")
+		}
+		if _, err := FuncTry(fn, nil); err == nil {
+			t.Error("nil for string: expected error, got nil")
+		}
+		if _, err := FuncTry(fn, "a", nil); err == nil {
+			t.Error("excess nil arg: expected error, got nil")
+		}
+	})
 }
 
 func TestFuncIdx(t *testing.T) {

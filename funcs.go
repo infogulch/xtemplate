@@ -294,16 +294,36 @@ func FuncTry(fn any, args ...any) (*result, error) {
 	} else if !fnv.Type().Out(n - 1).AssignableTo(reflect.TypeOf((*error)(nil)).Elem()) {
 		return nil, fmt.Errorf("cannot call func whose last arg is not error")
 	}
-	reflectArgs := make([]reflect.Value, 0, len(args))
 	fnType := fnv.Type()
+	numIn := fnType.NumIn()
+	if fnType.IsVariadic() {
+		if len(args) < numIn-1 {
+			return nil, fmt.Errorf("wrong number of args: want at least %d, got %d", numIn-1, len(args))
+		}
+	} else if len(args) != numIn {
+		return nil, fmt.Errorf("wrong number of args: want %d, got %d", numIn, len(args))
+	}
+	reflectArgs := make([]reflect.Value, 0, len(args))
 	for i, a := range args {
-		var arg reflect.Value
-		if a != nil {
-			arg = reflect.ValueOf(a)
-		} else if fnType.IsVariadic() && i >= fnType.NumIn()-1 {
-			arg = reflect.New(fnType.In(fnType.NumIn() - 1).Elem()).Elem()
+		var paramType reflect.Type
+		if fnType.IsVariadic() && i >= numIn-1 {
+			paramType = fnType.In(numIn - 1).Elem()
 		} else {
-			arg = reflect.New(fnType.In(i)).Elem()
+			paramType = fnType.In(i)
+		}
+		var arg reflect.Value
+		if a == nil {
+			switch paramType.Kind() {
+			case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+				arg = reflect.Zero(paramType)
+			default:
+				return nil, fmt.Errorf("arg %d: cannot pass nil for %s", i, paramType)
+			}
+		} else {
+			arg = reflect.ValueOf(a)
+			if !arg.Type().AssignableTo(paramType) {
+				return nil, fmt.Errorf("arg %d: type %s is not assignable to %s", i, arg.Type(), paramType)
+			}
 		}
 		reflectArgs = append(reflectArgs, arg)
 	}
