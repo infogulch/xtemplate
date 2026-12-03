@@ -121,7 +121,7 @@ type Closer interface {
 // value, a {{meta}} directive, or a template function for editor tooling.
 type MemberDoc struct {
 	// Signature is the Go signature with parameter names when available,
-	// e.g. "QueryRows(query string, args ...any) ([]map[string]any, error)".
+	// e.g. "QueryRows(query string, params ...any) (iter.Seq[map[string]any], error)".
 	Signature string
 	// Doc is the plain-text or Markdown documentation comment.
 	Doc string

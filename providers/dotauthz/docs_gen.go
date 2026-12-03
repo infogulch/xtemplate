@@ -18,7 +18,7 @@ func (*DotAuthzConfig) Docs() xtemplate.ProviderDocs {
 			"User":    {Signature: "User string", Doc: "User is the authenticated user ID, or \"\" if anonymous / untrusted proxy."},
 		},
 		Meta: map[string]xtemplate.MemberDoc{
-			"authz": {Signature: "meta \"authz\" <clause>...", Doc: "Declares route or hidden-file authorization policy for dotauthz. Route clauses: \"public\", \"allow <role>...\", \"authenticated\", \"deny\", \"query <SQL>\", \"params <param>...\", \"check <name>\", \"on_deny <status|redirect>\". Hidden-file clauses: \"role <name> <inherits...>\", \"subtree <prefix> <clause>...\", \"user_roles <user> <role>...\"."},
+			"authz": {Signature: "meta \"authz\" <clause>...", Doc: "Declares route or hidden-file authorization policy for dotauthz. Route clauses: \"public\", \"authenticated\", \"deny\", \"allow <role>...\", \"query <SQL>\", \"role_query <SQL>\", \"params <param>...\", \"check\". Hidden-file clauses: \"role <name> <implied...>\", \"pattern <mux-pattern>\" (followed by route clauses), or standalone \"public|authenticated|deny|check <mux-pattern>\"."},
 		},
 	}
 }

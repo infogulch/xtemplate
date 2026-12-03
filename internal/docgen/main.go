@@ -66,7 +66,7 @@ func run() error {
 			metaDocs: map[string]memberInfo{
 				"authz": {
 					Signature: `meta "authz" <clause>...`,
-					Doc:       `Declares route or hidden-file authorization policy for dotauthz. Route clauses: "public", "allow <role>...", "authenticated", "deny", "query <SQL>", "params <param>...", "check <name>", "on_deny <status|redirect>". Hidden-file clauses: "role <name> <inherits...>", "subtree <prefix> <clause>...", "user_roles <user> <role>...".`,
+					Doc:       `Declares route or hidden-file authorization policy for dotauthz. Route clauses: "public", "authenticated", "deny", "allow <role>...", "query <SQL>", "role_query <SQL>", "params <param>...", "check". Hidden-file clauses: "role <name> <implied...>", "pattern <mux-pattern>" (followed by route clauses), or standalone "public|authenticated|deny|check <mux-pattern>".`,
 				},
 			},
 		},
