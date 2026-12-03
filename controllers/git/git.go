@@ -192,15 +192,60 @@ func confinedSubdir(cloneDir, subdir string) (string, error) {
 	return absRoot, nil
 }
 
+const gitCmdTimeout = 60 * time.Second
+
 func subFS(cloneDir, subdir string) (afero.Fs, error) {
 	root, err := confinedSubdir(cloneDir, subdir)
 	if err != nil {
 		return nil, err
 	}
-	if err := rejectSymlinks(root); err != nil {
+	if err := rejectIntermediateSymlinks(cloneDir, root); err != nil {
 		return nil, err
 	}
-	return afero.NewBasePathFs(afero.NewOsFs(), root), nil
+	evalClone, err := filepath.EvalSymlinks(cloneDir)
+	if err != nil {
+		return nil, err
+	}
+	evalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	sep := string(filepath.Separator)
+	if evalRoot != evalClone && !strings.HasPrefix(evalRoot, evalClone+sep) {
+		return nil, fmt.Errorf("xtemplate: git controller path escapes clone via symlink: %q", subdir)
+	}
+	if err := rejectSymlinks(evalRoot); err != nil {
+		return nil, err
+	}
+	return afero.NewBasePathFs(afero.NewOsFs(), evalRoot), nil
+}
+
+// rejectIntermediateSymlinks Lstats every path component between cloneDir and
+// root so a symlinked parent directory in a multi-segment Path cannot escape.
+func rejectIntermediateSymlinks(cloneDir, root string) error {
+	absClone, err := filepath.Abs(cloneDir)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(absClone, root)
+	if err != nil {
+		return err
+	}
+	if rel == "." {
+		return nil
+	}
+	cur := absClone
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("xtemplate: git controller refuses symlink %q (afero BasePathFs follows links)", part)
+		}
+	}
+	return nil
 }
 
 // rejectSymlinks walks root and errors if any symlink is present.
@@ -231,7 +276,11 @@ func clone(ctx context.Context, url, ref string) (string, error) {
 		args = append(args, "--branch", ref)
 	}
 	args = append(args, "--", url, dir)
-	if out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput(); err != nil {
+	cmdCtx, cancel := context.WithTimeout(ctx, gitCmdTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(cmdCtx, "git", args...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("git clone: %w: %s", err, redactSecrets(string(out)))
 	}
@@ -244,7 +293,11 @@ func lsRemote(ctx context.Context, url, ref string) (string, error) {
 	if ref == "" {
 		ref = "HEAD"
 	}
-	out, err := exec.CommandContext(ctx, "git", "ls-remote", "--", url, ref).Output()
+	cmdCtx, cancel := context.WithTimeout(ctx, gitCmdTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(cmdCtx, "git", "ls-remote", "--", url, ref)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	out, err := cmd.Output()
 	if err != nil {
 		// Prefer not to dump remote stderr (may include credentials in URL).
 		return "", fmt.Errorf("git ls-remote: %w", err)

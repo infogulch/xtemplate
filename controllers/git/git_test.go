@@ -153,6 +153,30 @@ func TestSubFS_RejectsSymlinks(t *testing.T) {
 	}
 }
 
+func TestSubFS_RejectsIntermediateSymlink(t *testing.T) {
+	outside := t.TempDir()
+	outsideTpl := filepath.Join(outside, "templates")
+	if err := os.MkdirAll(outsideTpl, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outsideTpl, "secret.html"), []byte("SECRET"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	clone := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(clone, "app")); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := subFS(clone, filepath.Join("app", "templates"))
+	if err == nil {
+		t.Fatal("expected intermediate symlink rejection")
+	}
+	if !strings.Contains(err.Error(), "symlink") {
+		t.Errorf("error %q should mention symlink", err)
+	}
+}
+
 // TestController_Server_503ThenContent uses a real git controller with Server.
 // Init returns nil sticky → 503 until first successful Reload with clone FS.
 func TestController_Server_503ThenContent(t *testing.T) {
@@ -165,6 +189,7 @@ func TestController_Server_503ThenContent(t *testing.T) {
 		t.Helper()
 		cmd := exec.Command("git", args...)
 		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
@@ -241,6 +266,7 @@ func TestController_FailedBuild_RetrySucceeds(t *testing.T) {
 		t.Helper()
 		cmd := exec.Command("git", args...)
 		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
