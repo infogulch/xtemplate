@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -30,8 +31,9 @@ type Server struct {
 	instance atomic.Pointer[Instance]
 	cancel   context.CancelFunc // cancels current instance ctx
 
-	mutex  sync.Mutex
-	config Config
+	mutex    sync.Mutex
+	retireWG sync.WaitGroup
+	config   Config
 
 	serverCtx    context.Context
 	serverCancel context.CancelFunc
@@ -71,7 +73,11 @@ func (config Config) Server() (*Server, error) {
 
 	if server.config.Controller != nil {
 		if err := server.config.Controller.Start(server); err != nil {
+			hadInstance := server.Instance() != nil
 			server.Stop()
+			if !hadInstance {
+				err = errors.Join(err, onCloseFunc(&server.config.onClose)())
+			}
 			return nil, err
 		}
 	}
@@ -91,16 +97,16 @@ func (server *Server) construct() error {
 		server.config.ControllerRaw = nil
 	} else {
 		if _, err := server.config.MaterializeController(""); err != nil {
-			return err
+			return errors.Join(err, onCloseFunc(&server.config.onClose)())
 		}
 		if server.config.Controller != nil {
 			log := server.config.Logger.WithGroup("controller")
 			sticky, err := server.config.Controller.Init(server.serverCtx, log)
 			if err != nil {
-				return err
+				return errors.Join(err, onCloseFunc(&server.config.onClose)())
 			}
 			if _, err = server.config.Options(sticky...); err != nil {
-				return err
+				return errors.Join(err, onCloseFunc(&server.config.onClose)())
 			}
 		}
 	}
@@ -129,7 +135,8 @@ func (server *Server) Reload(options ...Option) error {
 	}
 
 	log := server.config.Logger.WithGroup("reload")
-	if prev := server.instance.Load(); prev != nil {
+	prev := server.instance.Load()
+	if prev != nil {
 		log = log.With(slog.Int64("old_id", prev.id))
 	}
 
@@ -137,16 +144,26 @@ func (server *Server) Reload(options ...Option) error {
 	config.cloneSlices()
 	config.Controller = nil
 	config.ControllerRaw = nil
+	stickyLen := len(config.onClose)
 	if _, err := config.Options(options...); err != nil {
 		server.mutex.Unlock()
-		return err
+		ephemeral := config.onClose[stickyLen:]
+		return errors.Join(err, onCloseFunc(&ephemeral)())
 	}
 	if config.TemplateFS == nil {
 		server.mutex.Unlock()
+		ephemeral := config.onClose[stickyLen:]
 		return errors.Join(
 			errors.New("xtemplate: no template root (sticky unset and Reload options did not set WithTemplateFS/WithTemplateDir)"),
-			onCloseFunc(&config.onClose)(),
+			onCloseFunc(&ephemeral)(),
 		)
+	}
+	// When replacing a live instance, do not fire server sticky onClose on a
+	// failed reload build; prepend sticky callbacks once the build succeeds.
+	var stickyOnClose []func() error
+	if prev != nil && stickyLen > 0 {
+		stickyOnClose = slices.Clone(config.onClose[:stickyLen])
+		config.onClose = slices.Clone(config.onClose[stickyLen:])
 	}
 	var newcancel context.CancelFunc
 	config.Ctx, newcancel = context.WithCancel(server.serverCtx)
@@ -157,15 +174,22 @@ func (server *Server) Reload(options ...Option) error {
 		log.Info("failed to load", slog.Any("error", err), slog.Duration("rebuild_time", time.Since(start)))
 		return err
 	}
+	if len(stickyOnClose) > 0 {
+		new_.config.onClose = append(stickyOnClose, new_.config.onClose...)
+	}
 
 	old := server.instance.Swap(new_)
 	oldCancel := server.cancel
 	server.cancel = newcancel
+	if old != nil {
+		server.retireWG.Add(1)
+	}
 	server.mutex.Unlock()
 
 	log.Info("rebuild succeeded", slog.Int64("new_id", new_.id), slog.Duration("rebuild_time", time.Since(start)))
 
 	if old != nil {
+		defer server.retireWG.Done()
 		graceCtx, graceCancel := context.WithTimeout(context.Background(), defaultGrace)
 		server.retire(old, oldCancel, graceCtx)
 		graceCancel()
@@ -201,17 +225,26 @@ func (server *Server) Serve(listen_addr string) error {
 		IdleTimeout:       120 * time.Second,
 	}
 
+	serveDone := make(chan struct{})
+	shutdownDone := make(chan struct{})
 	go func() {
-		<-server.serverCtx.Done()
-		drainCtx, cancel := context.WithTimeout(context.Background(), defaultGrace)
-		defer cancel()
-		// Retire instance first (serverCtx already cancelled → SSE unblocks),
-		// then drain this Serve-local http.Server. Server does not own *http.Server.
-		_ = server.Shutdown(drainCtx)
-		_ = srv.Shutdown(drainCtx)
+		defer close(shutdownDone)
+		select {
+		case <-server.serverCtx.Done():
+			drainCtx, cancel := context.WithTimeout(context.Background(), defaultGrace)
+			defer cancel()
+			// Retire instance first (serverCtx already cancelled → SSE unblocks),
+			// then drain this Serve-local http.Server. Server does not own *http.Server.
+			_ = server.Shutdown(drainCtx)
+			_ = srv.Shutdown(drainCtx)
+		case <-serveDone:
+		}
 	}()
 
-	if err := srv.Serve(ln); err != http.ErrServerClosed {
+	err = srv.Serve(ln)
+	close(serveDone)
+	<-shutdownDone
+	if err != http.ErrServerClosed {
 		return err
 	}
 	return nil
@@ -220,19 +253,26 @@ func (server *Server) Serve(listen_addr string) error {
 // ServeHTTP routes the request to the current [Instance], or responds 503 if
 // no instance is loaded yet or the server has been stopped.
 func (server *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	instance := server.Instance()
-	if instance == nil {
-		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
-		return
+	for range 2 {
+		instance := server.Instance()
+		if instance == nil {
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if instance.tryServeHTTP(w, r) {
+			return
+		}
 	}
-	instance.ServeHTTP(w, r)
+	http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 }
 
 // Shutdown stops the server gracefully.
 //
-//  1. Nils the current instance (new requests get 503) and cancels serverCtx
-//     (cascades into the instance context so SSE/Flush observe stop).
-//  2. Waits for in-flight instance requests up to ctx, then Closes providers.
+//  1. Cancels serverCtx immediately (aborts any in-progress Reload build and
+//     cascades into the instance context so SSE/Flush observe stop), then nils
+//     the current instance (new requests get 503).
+//  2. Waits for in-flight instance requests up to ctx, Closes providers, and
+//     waits for any concurrent Reload retirement to finish.
 //
 // When [Server.Serve] is running, cancelling serverCtx also causes Serve to
 // drain its local [http.Server]; Shutdown itself does not own or call into it.
@@ -244,14 +284,15 @@ func (server *Server) Shutdown(ctx context.Context) error {
 		ctx = context.Background()
 	}
 
+	// Cancel before locking so a slow/hung Reload build unblocks promptly.
+	if server.serverCancel != nil {
+		server.serverCancel()
+	}
+
 	server.mutex.Lock()
 	old := server.instance.Swap(nil)
 	oldCancel := server.cancel
 	server.cancel = nil
-
-	if server.serverCancel != nil {
-		server.serverCancel()
-	}
 	server.mutex.Unlock()
 
 	// Cancel instance explicitly as well (no-op if already cancelled via serverCtx).
@@ -259,14 +300,17 @@ func (server *Server) Shutdown(ctx context.Context) error {
 		oldCancel()
 	}
 
+	var closeErr error
 	if old != nil {
 		old.waitInFlight(ctx)
 		if err := old.Close(); err != nil {
 			server.config.Logger.Warn("error closing instance providers on shutdown", slog.Any("error", err))
+			closeErr = err
 		}
 	}
 
-	return nil
+	server.retireWG.Wait()
+	return closeErr
 }
 
 // Stop is immediate teardown: no drain wait, then the same path as [Shutdown].

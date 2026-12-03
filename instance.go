@@ -509,13 +509,20 @@ func (x *Instance) Stats() InstanceStats {
 var levelDebug2 slog.Level = slog.LevelDebug + 2
 
 func (instance *Instance) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !instance.tryServeHTTP(w, r) {
+		instance.config.Logger.Error("received request after xtemplate instance cancelled", slog.String("method", r.Method), slog.String("path", r.URL.Path))
+		http.Error(w, "server stopped", http.StatusInternalServerError)
+	}
+}
+
+// tryServeHTTP serves r on instance if it has not been cancelled, returning
+// false without writing to w when the instance is already cancelled.
+func (instance *Instance) tryServeHTTP(w http.ResponseWriter, r *http.Request) bool {
 	// Add before cancel check ensures waitInFlight cannot observe inflight=0.
 	instance.inflight.Add(1)
 	if instance.config.Ctx.Err() != nil {
 		instance.inflight.Add(-1)
-		instance.config.Logger.Error("received request after xtemplate instance cancelled", slog.String("method", r.Method), slog.String("path", r.URL.Path))
-		http.Error(w, "server stopped", http.StatusInternalServerError)
-		return
+		return false
 	}
 	defer instance.inflight.Add(-1)
 
@@ -526,7 +533,7 @@ func (instance *Instance) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			instance.config.Logger.Error("failed to generate request id", slog.String("method", r.Method), slog.String("path", r.URL.Path), slog.Any("error", err))
 			http.Error(w, "failed to generate request id", http.StatusInternalServerError)
-			return
+			return true
 		}
 		rid = id.String()
 		ctx = context.WithValue(ctx, requestIdKey, rid)
@@ -552,6 +559,7 @@ func (instance *Instance) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			slog.Int64("bytes", metrics.Written),
 			slog.String("pattern", r.Pattern),
 		))
+	return true
 }
 
 // waitInFlight blocks until inflight is 0 or ctx is done. Caller must cancel

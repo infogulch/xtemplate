@@ -68,6 +68,9 @@ func (s *Controller) Start(server *xtemplate.Server) error {
 			return false
 		}
 		if err := server.Reload(); err != nil {
+			if ctx.Err() != nil {
+				return false
+			}
 			log.Error("reload failed", slog.Any("error", err))
 		}
 		return true
@@ -76,9 +79,8 @@ func (s *Controller) Start(server *xtemplate.Server) error {
 		return err
 	}
 
-	go func() {
-		<-ctx.Done()
+	context.AfterFunc(ctx, func() {
 		close(halt)
-	}()
+	})
 	return nil
 }
