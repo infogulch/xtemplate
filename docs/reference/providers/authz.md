@@ -8,7 +8,7 @@ For a task-oriented setup walkthrough, see [How to add ReBAC authorization](../.
 
 ## Capabilities
 
-`DotProvider`, `Middleware`, `MetaHandler`, `Initializer`, `Closer`.
+`DotProvider`, `Middleware`, `MetaHandler`, `Initializer`, `Closer`, `Documenter`.
 
 ## Configuration (ops-only)
 
@@ -74,7 +74,7 @@ Rules live at the top level of route templates (file-based or `{{define "METHOD 
 |---|---|---|
 | `"public"` | route or after `"pattern"` | Allow all requests including anonymous. Cannot be combined with other clauses. |
 | `"public <pattern>"` | hidden file | Shorthand public rule for a Go 1.22+ `ServeMux` pattern (e.g. `"public GET /assets/"`). |
-| `"authenticated"` | route or after `"pattern"` | Allow any authenticated (non-empty) user. |
+| `"authenticated"` | route or after `"pattern"` | Allow any authenticated (non-empty) user. Cannot be combined with other clauses. |
 | `"authenticated <pattern>"` | hidden file | Shorthand authenticated rule (e.g. `"authenticated /"` as a catch-all). |
 | `"deny"` | route or after `"pattern"` | Always deny (`401` anonymous, `403` authenticated) while satisfying route coverage. Cannot be combined with other clauses. |
 | `"deny <pattern>"` | hidden file | Shorthand explicit deny rule. |
@@ -83,7 +83,7 @@ Rules live at the top level of route templates (file-based or `{{define "METHOD 
 | `"pattern <mux-pattern>"` | hidden file only | Target `ServeMux` pattern for subsequent clauses in the same `{{meta "authz" ...}}` call. |
 | `"allow <roles...>"` | route or after `"pattern"` | Grant access if the user holds any listed role (expanded through the role hierarchy). |
 | `"query <sql>"` | route or after `"pattern"` | SQL existence/ownership check evaluated when static roles did not already allow. Access is granted if a row is returned with a truthy first column (`true`, non-zero number, non-empty string other than `"0"`/`"false"`). |
-| `"role_query <sql>"` | route or after `"pattern"` | SQL query returning resource-scoped role name(s), expanded through the role hierarchy and matched against `"allow"`. Requires `"allow"` (or `"authenticated"`). |
+| `"role_query <sql>"` | route or after `"pattern"` | SQL query returning resource-scoped role name(s), expanded through the role hierarchy and matched against `"allow"`. Requires `"allow"`. |
 | `"params <names...>"` | with `query` / `role_query` | Positional SQL argument sources: `"user"`, `"method"`, `"path"`, or any `{wildcard}` present in the route pattern. Defaults to `["user"]` followed by pattern wildcards in order. |
 
 ## Route coverage and enforcement
@@ -100,7 +100,7 @@ Rules live at the top level of route templates (file-based or `{{define "METHOD 
 | `Roles` | `[]string` | Sorted effective static roles (from `roles_header` + `user_roles`, expanded through the role hierarchy). |
 | `HasRole` | `(role string) bool` | Reports whether `role` is in `Roles`. |
 | `Can` | `(method, path string) (bool, error)` | Evaluates the exact same rule table, role hierarchy, SQL queries, and `CheckFunc` as the HTTP middleware for `(method, path)` on the current request's host. |
-| `Require` | `(method, path string) (string, error)` | Calls `Can(method, path)`; returns `""` on allow or `xtemplate.ErrorStatus` (`401` / `403`) on denial. |
+| `Require` | `(method, path string) (string, error)` | Calls `Can(method, path)`; returns `""` on allow or `xtemplate.StatusError` (`401` / `403`) on denial. |
 
 ## Transaction visibility note
 

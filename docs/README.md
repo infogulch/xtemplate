@@ -48,3 +48,4 @@ Architecturally relevant decisions with rationale and consequences. See [ADR](ht
 4. [Reload swaps a new immutable instance](adr/0004-reload-swaps-a-new-immutable-instance.md)
 5. [Buffered vs flushing handlers](adr/0005-buffered-vs-flushing-handlers.md)
 6. [Reflection-assembled dot context](adr/0006-reflection-assembled-dot-context.md)
+7. [Server controllers](adr/0007-server-controller.md)

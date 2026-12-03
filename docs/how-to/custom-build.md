@@ -65,12 +65,15 @@ Blank-import `database/sql` drivers and provider packages so `RegisterProvider` 
 ## Embed templates
 
 ```go
-//go:embed templates/*
+//go:embed all:templates
 var templates embed.FS
 
 func main() {
-	fs := afero.FromIOFS{FS: templates}
-	app.Main(xtemplate.WithTemplateFS(fs))
+	sub, err := fs.Sub(templates, "templates")
+	if err != nil {
+		panic(err)
+	}
+	app.Main(xtemplate.WithFS(sub))
 }
 ```
 

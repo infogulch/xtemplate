@@ -193,10 +193,8 @@ func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 			w.Header().Add("Content-Encoding", encoding.encoding)
 		}
 		w.Header().Add("Vary", "Accept-Encoding")
-		// w.Header().Add("Access-Control-Allow-Origin", "*") // ???
 		if queryhash != "" {
-			// cache aggressively if the request is disambiguated by a valid hash
-			// should be `public` ???
+			// Cache aggressively when disambiguated by a valid content hash.
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		}
 		// Pass the underlying *os.File to ServeContent when possible so net/http
@@ -214,7 +212,7 @@ func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 // osFile unwraps an afero.File down to its underlying *os.File, if any, so that
 // http.ServeContent can use sendfile(2): net.sendFile requires a reader that
 // implements syscall.Conn, which *os.File satisfies but afero wrappers do not.
-// Wrappers like *BasePathFile embed the controller File, so unwrap recursively.
+// Wrappers like *BasePathFile embed the source File, so unwrap recursively.
 func osFile(f afero.File) (*os.File, bool) {
 	for {
 		switch v := f.(type) {

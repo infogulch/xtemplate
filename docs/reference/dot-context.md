@@ -188,7 +188,7 @@ Reference: **[Provider: `bus`](providers/bus.md)** · Package: [`providers/dotbu
 
 ### Messaging with `nats`
 
-Reference: **[Provider: `nats`](providers/nats.md)** · Package: [`providers/dotnats`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotnats) · Type: `"nats"`. Client connection to an external NATS server (and JetStream) exposing `*nats.Conn` and `jetstream.JetStream` plus string-friendly `Publish`, `Subscribe`, and `Request` helpers. Prefer [`bus`](#in-process-broadcast-with-bus) for single-process pub/sub without an external server; Go callers embedding their own NATS server can inject the `*nats.Conn` via `dotnats.WithNatsConn`.
+Reference: **[Provider: `nats`](providers/nats.md)** · Package: [`providers/dotnats`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotnats) · Type: `"nats"`. Client connection to an external NATS server (and JetStream) exposing `Publish`, `Subscribe`, `Request`, and `JetStream` helpers. Prefer [`bus`](#in-process-broadcast-with-bus) for single-process pub/sub without an external server; Go callers embedding their own NATS server can inject the `*nats.Conn` via `dotnats.WithNATS`.
 
 ### Email with `smtp`
 

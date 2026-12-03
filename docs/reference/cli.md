@@ -20,7 +20,7 @@ go build -o xtemplate ./cmd/xtemplate
 
 ## Config loading
 
-[`app.LoadConfig`](../../app/app.go) runs a fixed pipeline: argv bootstrap (pass 0: `--controller-type`, `-f`/`--config-file`, `-c`/`--config`) → merge JSON (legacy-key ban-list) → materialize controller (CLI `--controller-type` > JSON `controller.type` > [`DefaultControllerType`](https://pkg.go.dev/github.com/infogulch/xtemplate#DefaultControllerType)) via [`Config.MaterializeController`](https://pkg.go.dev/github.com/infogulch/xtemplate#Config.MaterializeController) → parse CLI flags into app + controller dest (go-arg handles `--help` / `--version`) → finalize logger. After load, `Controller` is set and `ControllerRaw` is cleared. Pass 0 is hand-scanned because go-arg needs the concrete controller type before full parse (type-specific flags).
+[`app.LoadConfig`](../../app/app.go) runs a fixed pipeline: argv bootstrap (pass 0: `--controller-type`, `-f`/`--config-file`, `-c`/`--config`) → merge JSON → materialize controller (CLI `--controller-type` > JSON `controller.type` > [`DefaultControllerType`](https://pkg.go.dev/github.com/infogulch/xtemplate#DefaultControllerType)) via [`Config.MaterializeController`](https://pkg.go.dev/github.com/infogulch/xtemplate#Config.MaterializeController) → parse CLI flags into app + controller dest (go-arg handles `--help` / `--version`) → finalize logger. After load, `Controller` is set and `ControllerRaw` is cleared. Pass 0 is hand-scanned because go-arg needs the concrete controller type before full parse (type-specific flags).
 
 Effective type when omitted from CLI and JSON: [`xtemplate.DefaultControllerType`](https://pkg.go.dev/github.com/infogulch/xtemplate#DefaultControllerType) (core `"os"`; release CLI sets `"watchfs"`).
 
@@ -35,7 +35,7 @@ When both JSON `"controller"."type"` and `--controller-type` are set, **CLI wins
 | Flag | Default | Meaning |
 |---|---|---|
 | `-l`, `--listen` | `0.0.0.0:8080` | Listen address (Docker often `:80` via ldflag) |
-| `--loglevel` | `-2` | `slog` level (numeric; lower is more verbose) |
+| `--log-level` | `-2` | `slog` level (numeric; lower is more verbose) |
 | `-c`, `--config` | | Inline JSON (repeatable); later wins |
 | `-f`, `--config-file` | | JSON config file (repeatable); later wins |
 | `--controller-type` | `DefaultControllerType` | Active controller type; CLI wins over JSON `controller.type` when both set |
@@ -46,7 +46,7 @@ When both JSON `"controller"."type"` and `--controller-type` are set, **CLI wins
 
 | Flag | Applies when | Default | Meaning |
 |---|---|---|---|
-| `-t`, `--templates-dir`, `--template-dir` | `os`, `watchfs`, `git` (subdir) | `templates` | Path on that controller |
+| `-t`, `--template-dir` | `os`, `watchfs`, `git` (subdir) | `templates` | Path on that controller |
 | `--template-ext` | always | `.html` | Extension for path-template files |
 | `-m`, `--minify` | always | `false` | Minify HTML templates at load (`--minify` to enable) |
 | `--precompress` | always | none | Pre-compress static files (`gzip`, `zstd`, `br`; repeatable) |
@@ -102,7 +102,7 @@ Editor setup snippets: [How to set up your development environment](../how-to/de
 ./xtemplate --listen :80
 
 # Templates from a custom directory
-./xtemplate --templates-dir public
+./xtemplate --template-dir public
 
 # No auto-reload
 ./xtemplate --controller-type os

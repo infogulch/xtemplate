@@ -48,7 +48,11 @@ to invalidate - disappears here because the cache is *derived state rebuilt on
 every reload*. `config.json` watches the posts directory:
 
 ```json
-"watch_dirs": ["posts"]
+"controller": {
+  "type": "watchfs",
+  "path": "templates",
+  "watch_dirs": ["posts"]
+}
 ```
 
 Add, edit, or delete a post and xtemplate reloads the instance, which re-runs

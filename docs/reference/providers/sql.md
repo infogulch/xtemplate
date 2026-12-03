@@ -6,7 +6,7 @@ Exposes a per-request SQL handle with automatic transaction management to templa
 
 ## Capabilities
 
-`DotProvider`, `Initializer`, `Finalizer`, `Closer`.
+`DotProvider`, `Initializer`, `Finalizer`, `Closer`, `Documenter`.
 
 ## Configuration
 
@@ -42,10 +42,10 @@ provider sql DB {
 ### Go
 
 ```go
-dotsql.WithSql("DB", db, nil) // injects an existing *sql.DB (not closed on instance retire)
+dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}) // injects an existing *sql.DB (not closed on instance retire)
 ```
 
-## Template API (`*dotsql.DotSql`)
+## Template API (`*dotsql.DotSQL`)
 
 | Method | Signature | Behavior |
 |---|---|---|
@@ -62,7 +62,7 @@ dotsql.WithSql("DB", db, nil) // injects an existing *sql.DB (not closed on inst
 - When template execution finishes without error, `Finalizer` commits any open transaction automatically; on error, it rolls back automatically.
 - If a handler inserts or updates a row via `.DB` and another provider on a separate connection (such as [`authz`](authz.md) `.Authz.Can`) must read that row later in the same template, call `{{$_ := .DB.Commit}}` first.
 - Use `try .DB "QueryRow" ...` when a missing row should render a `404` via `.Resp.RespondWith` instead of aborting with `500`.
-- `Init` calls `db.Ping()` and fails instance load if the database is unreachable. `Close` closes pools opened via `driver`/`connstr` but leaves Go-injected `WithSql` handles open.
+- `Init` calls `db.PingContext(ctx)` and fails instance load if the database is unreachable. `Close` closes pools opened via `driver`/`connstr` but leaves Go-injected `DB` handles open.
 
 ## Example
 

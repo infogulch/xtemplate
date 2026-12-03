@@ -6,7 +6,7 @@ Exposes a static read-only map of string key/value pairs (feature flags, environ
 
 ## Capabilities
 
-`DotProvider`.
+`DotProvider`, `Documenter`.
 
 ## Configuration
 
@@ -40,9 +40,12 @@ provider flags Flags {
 ### Go
 
 ```go
-dotflags.WithFlags("Flags", map[string]string{
-	"env":     "production",
-	"version": "1.2.3",
+dotflags.WithFlags(dotflags.DotFlagsConfig{
+	Name: "Flags",
+	Values: map[string]string{
+		"env":     "production",
+		"version": "1.2.3",
+	},
 })
 ```
 

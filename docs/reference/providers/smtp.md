@@ -6,7 +6,7 @@ Exposes synchronous, send-only SMTP email delivery to templates. Body rendering 
 
 ## Capabilities
 
-`DotProvider`, `Initializer`.
+`DotProvider`, `Initializer`, `Documenter`.
 
 ## Configuration
 

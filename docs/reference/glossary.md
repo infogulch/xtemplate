@@ -2,7 +2,7 @@
 
 <!-- symlinked /CONTEXT.md → /docs/reference/glossary.md -->
 
-Domain terms for xtemplate. Behavior and APIs live in the rest of the [docs](../README.md) and [Design](../explanation/design.md).
+Domain terms for xtemplate. Behavior and APIs live in the rest of the [docs](/docs/README.md) and [Design](/docs/explanation/design.md).
 
 ## Lifecycle
 
@@ -62,7 +62,7 @@ Domain terms for xtemplate. Behavior and APIs live in the rest of the [docs](../
 
 **Core provider**: Package under `xtemplate/providers` (`authz`, `sql`, `fs`, `flags`, `bus`, `nats`, `smtp`).
 
-**Standard provider set**: Types included in release binaries (`cmd/*`). For Caddy, blank-import `xtemplate/caddy/standard`.
+**Standard provider set**: Types included in release binaries (`cmd/xtemplate`). For Caddy, blank-import `xtemplate/caddy/standard`.
 
 **Provider package**: Go package that self-registers a provider type in `init()`.
 
@@ -70,8 +70,8 @@ Domain terms for xtemplate. Behavior and APIs live in the rest of the [docs](../
 
 **Provider config**: Type, field name, and type-specific settings (JSON via the registry, or produced by a factory / package helper).
 
-**Caddyfile provider**: Caddy module `xtemplate.providers.*` that parses `provider <type> <field> { }` into config JSON.
+**Caddyfile provider**: Caddy module `xtemplate.providers.*` that parses `provider <type> [<field>] { }` into config JSON.
 
 ## Builds and CI
 
-Tooling and tasks are managed with [mise](https://mise.jdx.dev/) in [`.config/mise/config.toml`](../../.config/mise/config.toml). Tasks are standalone Nushell scripts under [`.config/mise/tasks/`](../../.config/mise/tasks/). Agents and developers should run `mise trust && mise install`, then `mise run test` or `mise run ci`. See [Contributing](../contributing.md) for the task list and what CI runs.
+Tooling and tasks are managed with [mise](https://mise.jdx.dev/) in [`.config/mise/config.toml`](/.config/mise/config.toml). Tasks are standalone Nushell scripts under [`.config/mise/tasks/`](/.config/mise/tasks/). Agents and developers should run `mise trust && mise install`, then `mise run test` or `mise run ci`. See [Contributing](/docs/contributing.md) for the task list and what CI runs.

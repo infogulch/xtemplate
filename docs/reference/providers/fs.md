@@ -6,7 +6,7 @@ Exposes a rooted filesystem to templates (read-only by default, with opt-in stre
 
 ## Capabilities
 
-`DotProvider`, `Initializer`, `Finalizer`.
+`DotProvider`, `Initializer`, `Finalizer`, `Closer`, `Documenter`.
 
 ## Configuration
 
@@ -14,7 +14,7 @@ Exposes a rooted filesystem to templates (read-only by default, with opt-in stre
 |---|---|---|---|---|
 | `name` | `<field>` token | `string` | *(required)* | Exported dot field name (e.g. `"FS"` → `.FS`). |
 | `path` | `path` | `string` | `""` | Root directory on disk (ignored when Go `FS` is injected). `Init` stats `.` and fails if missing. |
-| `writable` | `writable` | `bool` | `false` | When `false`, wraps the store in `ReadOnlyFs` and exposes `DotFs` (read-only). When `true`, exposes `DotFsRW` (adds `ReceiveFiles`) and probes create + delete on the provider root during `Init`. |
+| `writable` | `writable` | `bool` | `false` | When `false`, wraps the store in `ReadOnlyFs` and exposes `DotFS` (read-only). When `true`, exposes `DotFSRW` (adds `ReceiveFiles`) and probes create + delete on the provider root during `Init`. |
 
 ### JSON
 
@@ -39,13 +39,13 @@ provider fs FS {
 ### Go
 
 ```go
-dotfs.WithFs("FS", afs)         // read-only (wrapped in afero.NewReadOnlyFs)
-dotfs.WithFsWritable("FS", afs) // writable (exposes DotFsRW + Init write probe)
+dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: afs})                 // read-only (wrapped in afero.NewReadOnlyFs)
+dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: afs, Writable: true}) // writable (exposes DotFSRW + Init write probe)
 ```
 
 ## Template API
 
-### Read methods (`DotFs`, also embedded in `DotFsRW`)
+### Read methods (`DotFS`, also embedded in `DotFSRW`)
 
 | Method | Signature | Behavior |
 |---|---|---|
@@ -55,13 +55,13 @@ dotfs.WithFsWritable("FS", afs) // writable (exposes DotFsRW + Init write probe)
 | `Stat` | `(filename string) (fs.FileInfo, error)` | Returns `fs.FileInfo` for a path. |
 | `Exists` | `(filename string) bool` | Reports whether `filename` exists. |
 | `ExistsDir` | `(dirname string) bool` | Reports whether `dirname` exists and is a directory. |
-| `Chroot` | `(path string) (DotFs / DotFsRW, error)` | Returns a scoped handle rooted at `path` (errors if `path` does not exist). Shares file tracking and upload state with the parent. |
+| `Chroot` | `(dir string) (DotFS / DotFSRW, error)` | Returns a scoped handle rooted at `dir` (errors if `dir` does not exist or is not a directory). Shares file tracking and upload state with the parent. |
 
-### Upload method (`DotFsRW`, only when `writable: true`)
+### Upload method (`DotFSRW`, only when `writable: true`)
 
 | Method | Signature | Behavior |
 |---|---|---|
-| `ReceiveFiles` | `(dir string, maxFiles, maxBytes int) (UploadResult, error)` | Streams a `multipart/form-data` request body into `{dir}/{request-id}/` and returns `UploadResult{Dir string, Files []UploadedFile}`. |
+| `ReceiveFiles` | `(dir string, maxFiles int, maxBytes int64) (UploadResult, error)` | Streams a `multipart/form-data` request body into `{dir}/{request-id}/` and returns `UploadResult{Dir string, Files []UploadedFile}`. |
 
 `UploadedFile` fields: `FormName`, `OriginalName`, `StoredName`, `Size`, `ContentType`.
 

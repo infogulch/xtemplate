@@ -118,7 +118,7 @@ No JSON `"type"` is involved: the factory produces a `Provider` directly.
 
 ## 2b. Provider package: xtemplate registry (`providers.go`)
 
-To configure the provider from JSON (`"providers": [{ "type": "…" }]`) which supports both xtemplate CLI and Caddy JSON config, in a provider package, call `xtemplate.Register` with a value that implements `xtemplate.Provider` and supports go JSON [un]marshalling:
+To configure the provider from JSON (`"providers": [{ "type": "…" }]`) which supports both xtemplate CLI and Caddy JSON config, in a provider package, call `xtemplate.RegisterProvider` with a constructor that returns a value implementing `xtemplate.Provider` and supporting Go JSON unmarshalling:
 
 ```go
 package shop

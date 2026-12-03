@@ -12,7 +12,7 @@ xtemplate/caddy adapts [xtemplate][xtemplate] for use in the [Caddy][caddy] web 
 
 ## Quickstart
 
-First, [Download Caddy with `http.handlers.xtemplate` (standard: providers + sources + sqlite3)][http.handlers.xtemplate], or [build it yourself](#build).
+First, [Download Caddy with `http.handlers.xtemplate` (standard: providers + controllers + sqlite3)][http.handlers.xtemplate], or [build it yourself](#build).
 
 Write your caddy config and use the xtemplate http handler in a route block. See [Config](#config) for a listing of xtemplate configs. The simplest Caddy config is:
 
