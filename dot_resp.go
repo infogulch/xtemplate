@@ -15,8 +15,12 @@ import (
 	"time"
 )
 
-// htmlUTF8ContentType is the default media type for rendered HTML pages.
-const htmlUTF8ContentType = "text/html; charset=utf-8"
+// Default media types for rendered and RespondWith responses.
+const (
+	htmlUTF8ContentType   = "text/html; charset=utf-8"
+	plainUTF8ContentType  = "text/plain; charset=utf-8"
+	octetStreamContentType = "application/octet-stream"
+)
 
 // errResponseServed is returned from [dotRespProvider.Finalize] when the
 // response was fully decided outside the main template buffer — either by
@@ -44,7 +48,10 @@ func (dotRespProvider) Finalize(v any, err error) error {
 	d := v.(DotResp)
 	if d.served {
 		// ServeContent already wrote the full response (including WriteHeader).
-		// Do not write headers or status again.
+		// Do not write headers or status again, but log any downstream finalize error.
+		if err != nil && d.log != nil {
+			d.log.Error("finalize error after ServeContent", slog.Any("error", err))
+		}
 		return errResponseServed
 	}
 	if d.replace {
@@ -52,13 +59,17 @@ func (dotRespProvider) Finalize(v any, err error) error {
 			return err
 		}
 		maps.Copy(d.w.Header(), d.Header)
-		// Plain string and []byte replacements do not become HTML. template.HTML
-		// uses the same default as a normal page render.
-		if d.replaceHTML {
-			setDefaultHTMLContentType(d.w.Header(), d.status, len(d.replaceBody))
+		if len(d.replaceBody) > 0 && statusAllowsBody(d.status) {
+			if d.w.Header().Get("Content-Type") == "" && d.replaceType != "" {
+				d.w.Header().Set("Content-Type", d.replaceType)
+			}
+			// Prevent browser MIME-sniffing of non-HTML replacement bodies (e.g. plain error strings).
+			if !d.replaceHTML && d.w.Header().Get("X-Content-Type-Options") == "" {
+				d.w.Header().Set("X-Content-Type-Options", "nosniff")
+			}
 		}
 		d.w.WriteHeader(d.status)
-		if len(d.replaceBody) > 0 {
+		if len(d.replaceBody) > 0 && statusAllowsBody(d.status) {
 			_, _ = d.w.Write(d.replaceBody)
 		}
 		return errResponseServed
@@ -67,8 +78,12 @@ func (dotRespProvider) Finalize(v any, err error) error {
 	if errors.As(err, &errSt) {
 		// Apply intended client status; handler must not overwrite with 500.
 		// The template buffer is discarded, so do not invent a Content-Type.
+		status := int(errSt)
+		if !validHTTPStatus(status) {
+			status = http.StatusInternalServerError
+		}
 		maps.Copy(d.w.Header(), d.Header)
-		d.w.WriteHeader(int(errSt))
+		d.w.WriteHeader(status)
 	} else if err == nil {
 		// WriteHeader commits the header map before the handler writes the
 		// buffer. A Content-Type set afterwards is invisible to httptest's
@@ -79,6 +94,10 @@ func (dotRespProvider) Finalize(v any, err error) error {
 		d.w.WriteHeader(d.status)
 	}
 	return err
+}
+
+func validHTTPStatus(status int) bool {
+	return status >= 100 && status <= 999
 }
 
 // renderBufKey carries the handler's render buffer on the request DotResp
@@ -150,6 +169,7 @@ type DotResp struct {
 	replace     bool
 	replaceBody []byte
 	replaceHTML bool
+	replaceType string
 	w           http.ResponseWriter
 	r           *http.Request
 	log         *slog.Logger
@@ -190,19 +210,26 @@ func (d *DotResp) ServeContent(path_ string, modtime time.Time, content any) (st
 // defaults to text/html; charset=utf-8. Empty bodies do not force a
 // Content-Type.
 func (d *DotResp) RespondWith(status int, body any) (string, error) {
+	if !validHTTPStatus(status) {
+		return "", fmt.Errorf("RespondWith: invalid HTTP status code %d", status)
+	}
 	var b []byte
 	var isHTML bool
+	var mediaType string
 	switch c := body.(type) {
 	case nil:
 		return "", fmt.Errorf("RespondWith: body is nil")
 	case string:
 		b = []byte(c)
+		mediaType = plainUTF8ContentType
 	case template.HTML:
 		b = []byte(c)
 		isHTML = true
+		mediaType = htmlUTF8ContentType
 	case []byte:
 		// Copy so later mutation of the caller's slice cannot affect the response.
 		b = bytes.Clone(c)
+		mediaType = octetStreamContentType
 	default:
 		return "", fmt.Errorf("RespondWith: unsupported body type %T (want string, template.HTML, or []byte)", body)
 	}
@@ -210,6 +237,7 @@ func (d *DotResp) RespondWith(status int, body any) (string, error) {
 	d.replace = true
 	d.replaceBody = b
 	d.replaceHTML = isHTML
+	d.replaceType = mediaType
 	d.log.Debug("respond-with replacement response", slog.Int("status", status), slog.Int("body_len", len(b)))
 	return "", ReturnError{}
 }
@@ -237,15 +265,21 @@ func (h *DotResp) DelHeader(field string) string {
 }
 
 // SetStatus sets the HTTP response status. It returns an empty string.
-func (h *DotResp) SetStatus(status int) string {
+func (h *DotResp) SetStatus(status int) (string, error) {
+	if !validHTTPStatus(status) {
+		return "", fmt.Errorf("SetStatus: invalid HTTP status code %d", status)
+	}
 	h.status = status
-	return ""
+	return "", nil
 }
 
 // ReturnStatus sets the HTTP response status and exits template rendering
 // immediately. Unlike [DotResp.RespondWith], the template buffer is kept and
 // written as the response body.
 func (h *DotResp) ReturnStatus(status int) (string, error) {
+	if !validHTTPStatus(status) {
+		return "", fmt.Errorf("ReturnStatus: invalid HTTP status code %d", status)
+	}
 	h.status = status
 	return "", ReturnError{}
 }

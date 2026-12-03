@@ -533,3 +533,45 @@ gone{{.Resp.SetStatus 204}}
 		})
 	}
 }
+
+func TestDotResp_SecurityAndValidation(t *testing.T) {
+	t.Run("plain string RespondWith sets text/plain and nosniff", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		d := DotResp{Header: make(http.Header), status: http.StatusOK, w: w, r: r, log: GetLogger(r.Context())}
+		_, _ = d.RespondWith(400, "<script>alert(1)</script>")
+		_ = (dotRespProvider{}).Finalize(d, nil)
+		if got := w.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
+			t.Errorf("Content-Type = %q, want text/plain; charset=utf-8", got)
+		}
+		if got := w.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+		}
+	})
+
+	t.Run("204 RespondWith omits body", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		d := DotResp{Header: make(http.Header), status: http.StatusOK, w: w, r: r, log: GetLogger(r.Context())}
+		_, _ = d.RespondWith(http.StatusNoContent, "should not be written")
+		_ = (dotRespProvider{}).Finalize(d, nil)
+		if w.Body.Len() != 0 {
+			t.Errorf("204 body = %q, want empty", w.Body.String())
+		}
+	})
+
+	t.Run("out-of-range status codes rejected", func(t *testing.T) {
+		d := &DotResp{Header: make(http.Header), status: http.StatusOK}
+		for _, bad := range []int{0, 99, 1000, -1} {
+			if _, err := d.SetStatus(bad); err == nil {
+				t.Errorf("SetStatus(%d) = nil, want error", bad)
+			}
+			if _, err := d.ReturnStatus(bad); err == nil {
+				t.Errorf("ReturnStatus(%d) = nil, want error", bad)
+			}
+			if _, err := d.RespondWith(bad, "x"); err == nil {
+				t.Errorf("RespondWith(%d) = nil, want error", bad)
+			}
+		}
+	})
+}

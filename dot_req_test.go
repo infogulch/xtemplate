@@ -298,3 +298,12 @@ func TestDotReq_ReadBody_Templates(t *testing.T) {
 		t.Fatalf("POST /form = %d %q, want 200 name=ada|ada", w.Code, w.Body.String())
 	}
 }
+
+func TestDotReq_UpstreamMaxBytesMapsTo413(t *testing.T) {
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("0123456789"))
+	r.Body = http.MaxBytesReader(w, r.Body, 4)
+	d := &DotReq{Request: r}
+	_, err := d.ReadBody(100)
+	assertErrorStatus(t, err, http.StatusRequestEntityTooLarge)
+}
