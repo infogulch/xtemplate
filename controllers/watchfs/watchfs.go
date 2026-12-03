@@ -1,4 +1,4 @@
-// Package watchfs is a ServerController that serves templates from a local
+// Package watchfs is a Controller that serves templates from a local
 // directory and reloads when watched paths change. JSON type: "watchfs".
 package watchfs
 
@@ -13,7 +13,7 @@ import (
 )
 
 func init() {
-	xtemplate.RegisterController("watchfs", func() xtemplate.ServerController { return &Controller{} })
+	xtemplate.RegisterController("watchfs", func() xtemplate.Controller { return &Controller{} })
 }
 
 // Controller watches Path (and optional WatchDirs) and reloads on change.

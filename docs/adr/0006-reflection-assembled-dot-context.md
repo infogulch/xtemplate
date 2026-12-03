@@ -6,7 +6,7 @@ status: accepted
 
 The per-request dot context is not a fixed Go type. When an instance is built, `makeDot` walks the configured dot providers, calls each `Prototype` once to learn the concrete Go type of its dot field, and `reflect.StructOf` builds a struct type whose exported fields are those names and types. Per request, a pooled value of that type is filled by calling `Value(w, r)`; optional `Finalizer` runs after execution (success or failure). Instance lifetime context is not passed to `Value`; providers that need it retain it from `Init`.
 
-This is how an open-ended set of core, custom, and registered provider packages can contribute fields like `.DB` or `.Shop` without the `xtemplate` package knowing those types at compile time, and without forcing templates onto a map-based or `interface{}`-only `.`.
+This is how an open-ended set of core, custom, and registered plugin packages can contribute fields like `.DB` or `.Shop` without the `xtemplate` package knowing those types at compile time, and without forcing templates onto a map-based or `interface{}`-only `.`.
 
 ## Considered options
 
@@ -21,5 +21,5 @@ This is how an open-ended set of core, custom, and registered provider packages 
 - `Prototype` must return a stable, non-nil concrete type. The load-time call discards the value and uses only `reflect.TypeOf`; a nil interface cannot define a field type and fails instance build.
 - Field names come from `FieldName()` and must be unique on an instance; collisions fail the build.
 - Method sets visible to templates are those available on the *value* returned by `Value`, not of the provider config type itself. `Value` should return the same concrete type as `Prototype`.
-- Finalize order and partial unwind on construction failure are part of the contract: providers that open resources in `Value` should implement `Finalizer` (as the SQL core provider does for transactions).
+- Finalize order and partial unwind on construction failure are part of the contract: dot providers that open resources in `Value` should implement `Finalizer` (as the SQL core plugin does for transactions).
 - Two dots are assembled per instance (buffered vs flushing provider lists); see ADR-0005. The reflection mechanism is shared; the field lists differ by `.Resp` vs `.Flush`.

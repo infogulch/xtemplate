@@ -8,7 +8,7 @@ import (
 )
 
 func init() {
-	RegisterController("os", func() ServerController { return &OSController{} })
+	RegisterController("os", func() Controller { return &OSController{} })
 }
 
 // OSController serves templates from a local directory (JSON type "os").
@@ -17,7 +17,7 @@ type OSController struct {
 	Path string `json:"path,omitempty" arg:"-t,--template-dir" default:"templates"`
 }
 
-var _ ServerController = (*OSController)(nil)
+var _ Controller = (*OSController)(nil)
 
 // Init returns a sticky BasePathFs rooted at Path (default "templates").
 func (s *OSController) Init(_ context.Context, _ *slog.Logger) ([]Option, error) {

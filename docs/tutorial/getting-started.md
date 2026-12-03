@@ -145,7 +145,7 @@ Real functionality
 
 - [Set up your development environment](../how-to/dev-environment.md) (live reload, Tree-sitter highlighting, `xtemplate check`)
 - [Configuration](../reference/configuration.md) (CLI flags, JSON, Caddyfile)
-- [SQL and other providers](../reference/dot-context.md#core-providers-configured-dot-fields)
+- [SQL and other plugins](../reference/dot-context.md#core-plugins-configured-dot-fields)
 - Example apps under [`examples/`](../../examples/) (contacts, blog, SSE chat, …)
 
 Deploy

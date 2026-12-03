@@ -19,7 +19,7 @@ xtemplate -f config.json --log-level -4
 xtemplate check -f config.json
 ```
 
-`xtemplate check` validates template syntax, `.` / `$` field and method chains against configured provider prototypes, `{{template}}` / `.X.Template` targets, `{{meta}}` declarations, and `dotauthz` route coverage without opening databases or starting a server. See [How to test template apps](test-template-apps.md) for Hurl and Go `httptest` workflows.
+`xtemplate check` validates template syntax, `.` / `$` field and method chains against configured plugin prototypes, `{{template}}` / `.X.Template` targets, `{{meta}}` declarations, and `dotauthz` route coverage without opening databases or starting a server. See [How to test template apps](test-template-apps.md) for Hurl and Go `httptest` workflows.
 
 ## Syntax highlighting with Tree-sitter
 
@@ -111,11 +111,11 @@ Install a Go template syntax extension (for example `jinliming2.vscode-go-templa
 
 ## Built-in LSP (`xtemplate lsp`)
 
-xtemplate ships a built-in Language Server Protocol server over stdio (`xtemplate lsp`) backed by the same offline analyzer as `xtemplate check`. Because it runs from your `xtemplate` binary (or your custom `app.Main(...)` build), completions, hover documentation, and diagnostics reflect the exact providers, `FuncMap`s, and `{{meta}}` handlers active in your project — without binding a port or opening databases.
+xtemplate ships a built-in Language Server Protocol server over stdio (`xtemplate lsp`) backed by the same offline analyzer as `xtemplate check`. Because it runs from your `xtemplate` binary (or your custom `app.Main(...)` build), completions, hover documentation, and diagnostics reflect the exact plugins, `FuncMap`s, and `{{meta}}` handlers active in your project — without binding a port or opening databases.
 
 **Features:**
 - Live diagnostics (`publishDiagnostics`) on unsaved buffers for parse errors, invalid `.` / `$` / `$var` chains, undefined `{{template}}` / `.X.Template` targets, relative path escapes, invalid `{{meta}}` rules, and duplicate routes
-- Completions for `.` / `$.` / `$var.` provider fields and methods (with named-parameter Go signatures and doc comments), `{{template "..."}}` / `.X.Template "..."` targets (including `./` relative paths), `FuncMap` functions, and `{{meta "..."}}` directive names
+- Completions for `.` / `$.` / `$var.` plugin fields and methods (with named-parameter Go signatures and doc comments), `{{template "..."}}` / `.X.Template "..."` targets (including `./` relative paths), `FuncMap` functions, and `{{meta "..."}}` directive names
 - Go-to-definition (`definition`), find all callers (`references`), hover docs (`hover`), and file route/partial outline (`documentSymbol`)
 
 When started with no arguments, `xtemplate lsp` auto-discovers `config.json`, `xtemplate.json`, or `templates/` in your editor's workspace root (and reloads config when you save a `.json` file). Pass `-f path/to/config.json` or a template directory if your layout differs.
@@ -160,3 +160,22 @@ language-servers = ["xtemplate"]
 - **VS Code:** Configure a generic LSP client extension to launch `xtemplate lsp` (or `./my-custom-xtemplate lsp` for custom Go builds) on Go template buffers with the workspace root set to your project directory.
 
 For quick CLI or pre-commit checks outside an editor, `xtemplate check -f config.json` outputs `file:line` diagnostics suitable for terminal watchers and CI.
+
+## Working with coding agents
+
+xtemplate gives coding agents a fast, deterministic edit-verify loop without requiring a headless browser or live infrastructure:
+
+1. **Static check on every edit:** Run `xtemplate check -f config.json` to catch template syntax errors, typos in `.` / `$` / `$var` plugin chains, missing `{{template}}` / `.X.Template` targets, invalid `{{meta}}` directives, and uncovered `dotauthz` routes in milliseconds without opening databases.
+2. **HTTP integration checks:** Run [Hurl](https://hurl.dev/) suites against a temporary `xtemplate` process (or Go `httptest` tests against `xtemplate.Config.Instance()`) to verify rendered HTML, status codes, headers, and SQL/FS mutations end to end. See [How to test template apps](test-template-apps.md).
+3. **LSP integration (when supported):** Point agent harnesses with LSP support at `xtemplate lsp` (or your custom Go binary's `lsp` subcommand) so the agent gets live diagnostics and plugin method signatures directly.
+
+A minimal `AGENTS.md` snippet you can adapt for your own xtemplate app repository:
+
+```markdown
+## xtemplate workflow
+
+- Run `xtemplate check -f config.json` after editing templates or `config.json` to validate syntax, dot field/method chains, template references, and `{{meta}}` rules offline.
+- Run your HTTP test suite (e.g. `hurl --test tests/*.hurl` or `go test ./...`) against a local instance before finishing.
+- Keep `minify` disabled during development so error line numbers match template files.
+- Put authorization rules in `{{meta "authz" ...}}` at the top of each route template and keep operational settings (trusted proxies, roles, DB DSN) in `config.json`.
+```

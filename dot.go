@@ -9,19 +9,19 @@ import (
 	"sync"
 )
 
-// Provider is a pluggable component participating in an Instance's lifecycle
-// and request pipeline. Every configured Provider must implement at least one
+// Plugin is a pluggable component participating in an Instance's lifecycle
+// and request pipeline. Every configured Plugin must implement at least one
 // runtime capability interface: [DotProvider], [Middleware], [MetaHandler],
-// [Initializer], or [Closer]. Providers may also implement [Documenter] to
+// [Initializer], or [Closer]. Plugins may also implement [Documenter] to
 // supply hover and completion documentation for tooling such as `xtemplate lsp`.
 //
 // Capabilities are asserted dynamically at instance build time (similar to
-// Caddy modules), so a provider may contribute a dot field, wrap the HTTP
+// Caddy modules), so a plugin may contribute a dot field, wrap the HTTP
 // router as middleware, inspect routes and {{meta}} declarations, or manage
 // lifecycle resources in any combination.
 //
 // Lifecycle order:
-//   - Config decode (JSON via [RegisterProvider]) or Go factory ([WithProvider]).
+//   - Config decode (JSON via [RegisterPlugin]) or Go factory ([WithPlugin]).
 //   - Capability validation (at least one of DotProvider, Middleware, MetaHandler, Initializer, Closer).
 //   - Optional [MetaHandler.HandleMeta] runs once per instance load (and during
 //     [Config.Check]) before [Initializer.Init].
@@ -32,7 +32,7 @@ import (
 //     inside [CrossOriginConfig] protection.
 //   - Per request: Middleware → router → [DotProvider.Value] → template →
 //     optional [Finalizer.Finalize].
-type Provider any
+type Plugin any
 
 // Meta is a single build-time {{meta "<name>" args...}} declaration extracted
 // from the top level of a route template or hidden template file.
@@ -56,20 +56,20 @@ type RouteInfo struct {
 	Meta []Meta
 }
 
-// MetaHandler is an optional capability for providers that inspect registered
+// MetaHandler is an optional capability for plugins that inspect registered
 // routes and/or consume {{meta "<name>" args...}} template declarations at
 // build time. HandleMeta runs once per instance load (and during [Config.Check])
 // before [Initializer.Init], receiving every registered route plus any hidden
 // template file containing top-level meta declarations.
 //
-// Providers return the meta names they handle (e.g. []string{"authz"}). If any
+// Plugins return the meta names they handle (e.g. []string{"authz"}). If any
 // {{meta "<name>" ...}} declaration in templates is not claimed by at least one
 // MetaHandler, instance build fails closed.
 type MetaHandler interface {
 	HandleMeta([]RouteInfo) (handled []string, err error)
 }
 
-// DotProvider is an optional capability for providers that contribute one named
+// DotProvider is an optional capability for plugins that contribute one named
 // field on the per-request dot context (e.g. "Shop" → {{.Shop}}).
 type DotProvider interface {
 	// FieldName is the exported struct field on the dot (e.g. "Shop" → {{.Shop}}).
@@ -85,8 +85,8 @@ type DotProvider interface {
 	Value(w http.ResponseWriter, r *http.Request) (any, error)
 }
 
-// Middleware is an optional capability for providers that wrap the instance
-// HTTP handler. Configured Middleware providers are applied in slice order so
+// Middleware is an optional capability for plugins that wrap the instance
+// HTTP handler. Configured Middleware plugins are applied in slice order so
 // the first configured middleware is the outermost wrapper (runs first on the
 // request and last on the response), inside [CrossOriginConfig] protection.
 type Middleware interface {
@@ -95,8 +95,8 @@ type Middleware interface {
 
 // Initializer is an optional capability for instance-scoped setup (open DB,
 // connect, validate config, etc.). Init runs once per instance load with the
-// instance context (cancelled on reload/stop). Providers that need that context
-// at request time should retain it on the provider value.
+// instance context (cancelled on reload/stop). Plugins that need that context
+// at request time should retain it on the plugin value.
 type Initializer interface {
 	Init(context.Context) error
 }
@@ -112,12 +112,12 @@ type Finalizer interface {
 
 // Closer is an optional capability for releasing instance-scoped resources when
 // the instance is retired (reload or stop). Prefer Close over relying solely on
-// context cancellation when the provider owns connections or similar handles.
+// context cancellation when the plugin owns connections or similar handles.
 type Closer interface {
 	Close() error
 }
 
-// MemberDoc describes one exported field or method on a provider's template
+// MemberDoc describes one exported field or method on a plugin's template
 // value, a {{meta}} directive, or a template function for editor tooling.
 type MemberDoc struct {
 	// Signature is the Go signature with parameter names when available,
@@ -127,29 +127,29 @@ type MemberDoc struct {
 	Doc string
 }
 
-// ProviderDocs describes a provider's template-facing documentation for
+// PluginDocs describes a plugin's template-facing documentation for
 // tooling such as `xtemplate lsp`.
-type ProviderDocs struct {
-	// Doc summarizes the provider's dot field or overall role.
+type PluginDocs struct {
+	// Doc summarizes the plugin's dot field or overall role.
 	Doc string
-	// Members maps exported field/method names on the provider's Prototype
+	// Members maps exported field/method names on the plugin's Prototype
 	// value to their signatures and doc comments.
 	Members map[string]MemberDoc
-	// Meta maps {{meta "<name>" ...}} directive names handled by the provider
+	// Meta maps {{meta "<name>" ...}} directive names handled by the plugin
 	// to their documentation.
 	Meta map[string]MemberDoc
 }
 
-// Documenter is an optional capability for providers that supply hover and
+// Documenter is an optional capability for plugins that supply hover and
 // completion documentation for their template value and/or {{meta}} directives.
 type Documenter interface {
-	Docs() ProviderDocs
+	Docs() PluginDocs
 }
 
-// validateProviderFieldName checks that name is a non-empty exported Go
+// validatePluginFieldName checks that name is a non-empty exported Go
 // identifier suitable for reflect.StructOf. Invalid names panic inside
 // StructOf; callers should return a config error instead.
-func validateProviderFieldName(name string) error {
+func validatePluginFieldName(name string) error {
 	if name == "" {
 		return fmt.Errorf("provider field name is empty")
 	}
@@ -167,7 +167,7 @@ func makeDot(dps []DotProvider) (dot, error) {
 	finalizers := []finalizer{}
 	for i, dp := range dps {
 		name := dp.FieldName()
-		if err := validateProviderFieldName(name); err != nil {
+		if err := validatePluginFieldName(name); err != nil {
 			return dot{}, fmt.Errorf("dot provider %T: %w", dp, err)
 		}
 		a := dp.Prototype()

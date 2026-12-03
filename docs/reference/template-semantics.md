@@ -102,7 +102,7 @@ A path template is associated with a `GET` route derived from its file path (ext
 - Must appear as a top-level action with string literal arguments (no nesting inside `if`/`range`/`with`, no pipelines, no variable assignment, and disallowed inside partials or `INIT` defines).
 - Multiple `{{meta}}` calls of the same name are allowed and preserved in source order.
 - Evaluates to `""` (no-op) at render time and is preserved untouched even when `minify` is enabled.
-- Dispatched at build time (and during `xtemplate check`, before `Initializer.Init`) to configured [`MetaHandler`](../how-to/create-a-provider.md#metahandler-inspect-routes-and-meta) providers. Any `meta` name not claimed by a configured provider fails the build closed.
+- Dispatched at build time (and during `xtemplate check`, before `Initializer.Init`) to configured [`MetaHandler`](../how-to/create-a-plugin.md#metahandler-inspect-routes-and-meta) providers. Any `meta` name not claimed by a configured provider fails the build closed.
 
 ## Early return
 

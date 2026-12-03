@@ -1,4 +1,4 @@
-// Package git is a ServerController that serves templates from a git repository
+// Package git is a Controller that serves templates from a git repository
 // via the installed `git` binary. JSON type: "git".
 package git
 
@@ -19,7 +19,7 @@ import (
 )
 
 func init() {
-	xtemplate.RegisterController("git", func() xtemplate.ServerController { return &Controller{} })
+	xtemplate.RegisterController("git", func() xtemplate.Controller { return &Controller{} })
 }
 
 // Controller polls a remote (or local) git repo and reloads when the ref moves.

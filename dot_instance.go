@@ -7,6 +7,8 @@ import (
 	"html/template"
 	"net/http"
 	"path"
+
+	"github.com/infogulch/xtemplate/internal/analyze"
 )
 
 type dotXProvider struct {
@@ -55,7 +57,7 @@ func (d DotX) StaticFileHash(urlpath string) (string, error) {
 // try .X "Template" automatically prepend the current file path as base at
 // parse time, so templates write {{.X.Template "name" .}}.
 func (c DotX) Template(base, name string, dot any) (template.HTML, error) {
-	name, err := resolveRelTemplatePath(base, name)
+	name, err := analyze.ResolveRelTemplatePath(base, name)
 	if err != nil {
 		return "", err
 	}

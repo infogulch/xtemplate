@@ -14,9 +14,9 @@ import (
 
 	"github.com/infogulch/xtemplate"
 	"github.com/infogulch/xtemplate/internal/lsp"
-	"github.com/infogulch/xtemplate/providers/dotauthz"
-	"github.com/infogulch/xtemplate/providers/dotfs"
-	"github.com/infogulch/xtemplate/providers/dotsql"
+	"github.com/infogulch/xtemplate/plugins/dotauthz"
+	"github.com/infogulch/xtemplate/plugins/dotfs"
+	"github.com/infogulch/xtemplate/plugins/dotsql"
 	"github.com/spf13/afero"
 )
 
@@ -229,7 +229,7 @@ func TestLSP_DiagnosticsCompletionHoverDefRefsSymbols(t *testing.T) {
 			"other.html": otherHTML,
 			".part.html": partHTML,
 		},
-		xtemplate.WithProvider(func() xtemplate.Provider { return &dotsql.DotSQLConfig{Name: "DB"} }),
+		xtemplate.WithPlugin(func() xtemplate.Plugin { return &dotsql.DotSQLConfig{Name: "DB"} }),
 		dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: afero.NewMemMapFs()}),
 		dotauthz.WithAuthz(dotauthz.DotAuthzConfig{Name: "Authz"}),
 	)
@@ -481,7 +481,7 @@ func TestLSP_LocalVarRelativeTemplateAndFuncCompletions(t *testing.T) {
 			"sub/page.html": "{{$db := .DB}}\n{{$db.QueryVal \"SELECT 1\"}}\n{{.X.Template \"./.chip.html\" .}}\n{{upper \"hi\"}}\n",
 			"sub/.chip.html": "<b>chip</b>",
 		},
-		xtemplate.WithProvider(func() xtemplate.Provider { return &dotsql.DotSQLConfig{Name: "DB"} }),
+		xtemplate.WithPlugin(func() xtemplate.Plugin { return &dotsql.DotSQLConfig{Name: "DB"} }),
 	)
 	pageURI := fileURI(filepath.Join(tplDir, "sub", "page.html"))
 

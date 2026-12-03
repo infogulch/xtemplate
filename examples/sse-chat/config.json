@@ -1,5 +1,5 @@
 {
-  "providers": [
+  "plugins": [
     {
       "type": "bus",
       "name": "Bus"

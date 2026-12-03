@@ -6,16 +6,16 @@ Accepted
 
 ## Context
 
-Reload behavior was forked across adapters (`TemplatesDir` / `TemplatesFS` / `Reload`, `app/watchfs`, `app/git`, Caddy `WatchTemplatePath`). Providers already solve optional linking + JSON + Caddyfile. Controllers need the same pattern so CLI and Caddy share implementations without multiple `cmd/*` and `caddy/*` packages.
+Reload behavior was forked across adapters (`TemplatesDir` / `TemplatesFS` / `Reload`, `app/watchfs`, `app/git`, Caddy `WatchTemplatePath`). Plugins already solve optional linking + JSON + Caddyfile. Controllers need the same pattern so CLI and Caddy share implementations without multiple `cmd/*` and `caddy/*` packages.
 
 ## Decision
 
-- Optional config-selected **`ServerController`** per Server, self-registered via `RegisterController` (`type` → ctor). JSON/Caddyfile key is `"controller"`.
+- Optional config-selected **`Controller`** per Server, self-registered via `RegisterController` (`type` → ctor). JSON/Caddyfile key is `"controller"`.
 - Config: `Controller` + `ControllerRaw` + private per-build `TemplateFS`.
 - Interface:
 
   ```go
-  type ServerController interface {
+  type Controller interface {
       Init(ctx context.Context, log *slog.Logger) (sticky []Option, err error)
       Start(server *Server) error
   }
@@ -38,4 +38,5 @@ Breaking for channel-based sources and the old public dir/FS/Reload fields. Lega
 - **Single `Start(ctx, log, *Server) (sticky, err)`** that both returned sticky options and started background work. Sticky was applied only after return, under the construction mutex, so controllers could not call `Reload` before returning (deadlock). Documenting a temporal protocol was brittle; splitting Init/Start makes Reload safe in `Start` without special casing.
 - **Optional packages reassigning `DefaultControllerType` in `init`** (e.g. blank-import `watchfs` flips the process default). Registration and product default are separate concerns; only composition roots set the default.
 - **Placeholder / fake template FS for “not ready”** instead of nil instance + HTTP 503.
+- **Making `Controller` a capability on `Plugin`.** Rejected: plugins are Instance-scoped (recreated fresh from a `PluginFactory` on every `Reload` so overlapping generations share no mutable state), whereas a Controller is Server-scoped (created once per Server, outlives every Instance, and drives `server.Reload`). Merging the two lifecycles into one `Plugins` bag blurs that isolation boundary and complicates `DefaultControllerType`, CLI flag binding, and `Config.Instance()` rejecting controllers.
 - **Channel-based `Config.Reload`** and separate `app/git` / `app/watchfs` entrypoints instead of one controller interface shared by CLI and Caddy.

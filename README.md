@@ -68,7 +68,7 @@ More complete apps: [`examples/`](examples/).
 
 xtemplate is built for internal tools, admin dashboards, SQLite-backed hypermedia apps (HTMX, Datastar, or plain HTML forms + SSE), and rapid git-synced prototypes where a single binary with zero build step and live reload beats full-stack ceremony.
 
-It is not trying to replace rich client-side SPAs or large multi-team Go services with heavy domain logic—use a JS framework or compiled `net/http` + `templ` handlers for those (or move complex logic into a [custom Go provider](docs/how-to/create-a-provider.md)). See [Design → When to use xtemplate](docs/explanation/design.md#when-to-use-xtemplate) for the full tradeoffs.
+It is not trying to replace rich client-side SPAs or large multi-team Go services with heavy domain logic—use a JS framework or compiled `net/http` + `templ` handlers for those (or move complex logic into a [custom Go provider](docs/how-to/create-a-plugin.md)). See [Design → When to use xtemplate](docs/explanation/design.md#when-to-use-xtemplate) for the full tradeoffs.
 
 ## Quick start
 | If you want… | Start here |

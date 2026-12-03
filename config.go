@@ -24,11 +24,11 @@ func New() (c *Config) {
 }
 
 type Config struct {
-	// Controller is the optional ServerController (JSON key "controller").
+	// Controller is the optional Controller (JSON key "controller").
 	// Resolved from ControllerRaw by [Config.MaterializeController] (LoadConfig /
 	// Server.construct). Instance requires TemplateFS instead and rejects
 	// Controller / ControllerRaw.
-	Controller ServerController `json:"-" arg:"-"`
+	Controller Controller `json:"-" arg:"-"`
 
 	// ControllerRaw is the JSON "controller" object until MaterializeController.
 	ControllerRaw json.RawMessage `json:"controller,omitempty" arg:"-"`
@@ -47,10 +47,10 @@ type Config struct {
 
 	CrossOrigin CrossOriginConfig `json:"crossorigin" arg:"-"`
 
-	ProvidersRaw []json.RawMessage `json:"providers,omitempty" arg:"-"`
-	// Providers holds factories that produce a fresh [Provider] per Instance
-	// build / Reload (same isolation as JSON ProvidersRaw → resolveProviders).
-	Providers []ProviderFactory `json:"-" arg:"-"`
+	PluginsRaw []json.RawMessage `json:"plugins,omitempty" arg:"-"`
+	// Plugins holds factories that produce a fresh [Plugin] per Instance
+	// build / Reload (same isolation as JSON PluginsRaw → resolvePlugins).
+	Plugins []PluginFactory `json:"-" arg:"-"`
 
 	// Encodings to pre-compress static files into at load time. Supported values:
 	// "gzip", "zstd", "br". Default empty (no pre-compression).
@@ -131,18 +131,18 @@ func (config *Config) SetDefaults() *Config {
 
 // cloneSlices replaces every append-owned slice with a copy so later Options
 // or builds cannot mutate the caller's (or sticky Server's) backing arrays.
-// Maps inside FuncMaps are cloned; ProviderFactory funcs and Handler refs are
-// not deep-copied (factories are invoked per build to produce fresh Providers).
+// Maps inside FuncMaps are cloned; PluginFactory funcs and Handler refs are
+// not deep-copied (factories are invoked per build to produce fresh Plugins).
 func (c *Config) cloneSlices() {
 	c.ControllerRaw = slices.Clone(c.ControllerRaw)
-	if c.ProvidersRaw != nil {
-		out := make([]json.RawMessage, len(c.ProvidersRaw))
-		for i, raw := range c.ProvidersRaw {
+	if c.PluginsRaw != nil {
+		out := make([]json.RawMessage, len(c.PluginsRaw))
+		for i, raw := range c.PluginsRaw {
 			out[i] = slices.Clone(raw)
 		}
-		c.ProvidersRaw = out
+		c.PluginsRaw = out
 	}
-	c.Providers = slices.Clone(c.Providers)
+	c.Plugins = slices.Clone(c.Plugins)
 	c.Precompress = slices.Clone(c.Precompress)
 	if c.FuncMaps != nil {
 		out := make([]template.FuncMap, len(c.FuncMaps))
@@ -174,8 +174,8 @@ func (c *Config) Options(options ...Option) (*Config, error) {
 	return c, errs
 }
 
-// WithController sets the ServerController. Rejected when building an Instance / Reload.
-func WithController(s ServerController) Option {
+// WithController sets the Controller. Rejected when building an Instance / Reload.
+func WithController(s Controller) Option {
 	return func(c *Config) error {
 		if s == nil {
 			return fmt.Errorf("nil controller")
@@ -251,14 +251,14 @@ func WithHandler(pattern string, h http.Handler) Option {
 	}
 }
 
-// WithProvider appends a factory that produces a provider on each Instance
+// WithPlugin appends a factory that produces a provider on each Instance
 // build. The factory must not return nil. Rejects a nil factory.
-func WithProvider(f ProviderFactory) Option {
+func WithPlugin(f PluginFactory) Option {
 	return func(c *Config) error {
 		if f == nil {
 			return fmt.Errorf("nil provider factory")
 		}
-		c.Providers = append(c.Providers, f)
+		c.Plugins = append(c.Plugins, f)
 		return nil
 	}
 }

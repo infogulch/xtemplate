@@ -153,7 +153,7 @@ func TestValidateTemplates(t *testing.T) {
 {{define "SSE /events"}}{{range .Flush.Repeat 1}}{{$.Flush.SendSSE "ping" "ok"}}{{end}}{{end}}
 {{define "INIT setup"}}{{.Shop.Items}}{{end}}
 `,
-		}, WithProvider(func() Provider { return sampleShopProvider{} }))
+		}, WithPlugin(func() Plugin { return sampleShopProvider{} }))
 		if inst == nil {
 			t.Fatal("expected valid instance")
 		}
@@ -240,7 +240,7 @@ func TestValidateTemplates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := New().Options(
 				WithTemplateFS(newMemFS(t, tc.files)),
-				WithProvider(func() Provider { return sampleShopProvider{} }),
+				WithPlugin(func() Plugin { return sampleShopProvider{} }),
 			)
 			if err != nil {
 				t.Fatalf("Options: %v", err)
@@ -281,7 +281,7 @@ func TestConfigCheck_OfflineAndAccurateLineNumbers(t *testing.T) {
 				"index.html": `{{.DB.Items}}`,
 				".init.html": `{{define "INIT fail"}}{{failf "must not run in Check"}}{{end}}`,
 			})),
-			WithProvider(func() Provider { return &failIfInitProvider{inited: &inited} }),
+			WithPlugin(func() Plugin { return &failIfInitProvider{inited: &inited} }),
 			WithMinify(true),
 		)
 		if err != nil {
@@ -300,7 +300,7 @@ func TestConfigCheck_OfflineAndAccurateLineNumbers(t *testing.T) {
 			WithTemplateFS(newMemFS(t, map[string]string{
 				"index.html": "<div>\n  <p>ok</p>\n  <p>{{.DB.BadMethod}}</p>\n</div>\n",
 			})),
-			WithProvider(func() Provider { return &failIfInitProvider{inited: &inited} }),
+			WithPlugin(func() Plugin { return &failIfInitProvider{inited: &inited} }),
 			WithMinify(true),
 		)
 		if err != nil {

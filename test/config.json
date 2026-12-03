@@ -1,6 +1,6 @@
 {
   "minify": true,
-  "providers": [
+  "plugins": [
     {
       "type": "fs",
       "name": "FS",

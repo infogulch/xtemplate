@@ -422,10 +422,10 @@ func TestWithController_RejectedOnReload(t *testing.T) {
 	}
 }
 
-func TestRegisterProvider_IsPublicName(t *testing.T) {
-	// Compile-time / runtime: RegisterProvider is the public registration API.
+func TestRegisterPlugin_IsPublicName(t *testing.T) {
+	// Compile-time / runtime: RegisterPlugin is the public registration API.
 	raw := json.RawMessage(`{"type":"_test","name":"X","value":"v"}`)
-	got, err := resolveProviders([]json.RawMessage{raw})
+	got, err := resolvePlugins([]json.RawMessage{raw})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,7 +455,7 @@ type testController struct {
 	err     error
 }
 
-var _ ServerController = (*testController)(nil)
+var _ Controller = (*testController)(nil)
 
 func (s *testController) Init(_ context.Context, _ *slog.Logger) ([]Option, error) {
 	return s.options, s.err
@@ -491,7 +491,7 @@ type syncReloadController struct {
 	fs afero.Fs
 }
 
-var _ ServerController = (*syncReloadController)(nil)
+var _ Controller = (*syncReloadController)(nil)
 
 func (c *syncReloadController) Init(_ context.Context, _ *slog.Logger) ([]Option, error) {
 	return nil, nil

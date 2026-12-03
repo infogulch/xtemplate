@@ -6,12 +6,15 @@
 
 | Package | Description |
 |---|---|
-| `github.com/infogulch/xtemplate` | Core library: Server, Instance, controllers, providers |
+| `github.com/infogulch/xtemplate` | Core library: Server, Instance, controllers, plugins |
 | `./app/` | `app.Main`; configures and starts xtemplate from CLI args and JSON config |
-| `./cmd/xtemplate/` | Standalone binary; blank-imports providers + controllers; calls `app.Main` |
+| `./cmd/xtemplate/` | Standalone binary; blank-imports plugins + controllers; calls `app.Main` |
 | `./controllers/*/` | Optional template controllers (watchfs, git) |
 | `./caddy/` | Caddy module; xtemplate as HTTP middleware |
-| `./providers/*/` | Core provider packages (self-register provider types) |
+| `./plugins/*/` | Core plugin packages (self-register plugin types) |
+| `./internal/analyze/` | Offline template AST validator, symbol/scope analyzer, and diagnostics engine |
+| `./internal/lsp/` | Built-in Language Server Protocol server (`xtemplate lsp`) |
+| `./internal/docgen/` | Code generator for `docs_gen.go` (`go generate ./...`) |
 | `./test/` | Main integration test suite |
 | `./examples/*/` | Running example apps and integration tests |
 
@@ -21,7 +24,7 @@ Reference the [glossary](/docs/reference/glossary.md) for xtemplate terminology.
 
 ### Application startup
 
-- [`cmd/xtemplate/main.go`](/cmd/xtemplate/main.go) - Package main; blank-imports providers/controllers; calls `app.Main`
+- [`cmd/xtemplate/main.go`](/cmd/xtemplate/main.go) - Package main; blank-imports plugins/controllers; calls `app.Main`
 - [`app/app.go`](/app/app.go) - Parses cli & json configs and runs `Server.Serve`
 - [`config.go`](/config.go) - xtemplate's configuration struct
 - [`server.go`](/server.go) - Builds and manages instances
@@ -34,21 +37,21 @@ Reference the [glossary](/docs/reference/glossary.md) for xtemplate terminology.
 - [`instance.go:Instance.ServeHTTP`](/instance.go) - Instance request handler
 - [`handlers.go`](/handlers.go) - Individual handlers for buffered template rendering, static files & content negotiation, and flushing template handlers.
 
-### Builtin providers (dot context)
+### Builtin dot providers (dot context)
 
-- [`dot.go`](/dot.go) - `Provider` and extension interfaces
+- [`dot.go`](/dot.go) - `Plugin` and capability interfaces (`DotProvider`, `Middleware`, `MetaHandler`, `Initializer`, `Finalizer`, `Closer`, `Documenter`)
 - [`dot_instance.go`](/dot_instance.go) - `.X` (instance)
 - [`dot_req.go`](/dot_req.go) - `.Req`
 - [`dot_vars.go`](/dot_vars.go) - `.Vars` (request scratch map)
 - [`dot_resp.go`](/dot_resp.go) - `.Resp` (buffered handlers)
 - [`dot_flush.go`](/dot_flush.go) - `.Flush` (flushing handlers)
 
-### Provider authoring
+### Plugin authoring
 
-- [`dot.go`](/dot.go) - provider interfaces (see Builtin providers above)
-- [`providers.go`](/providers.go) - Provider type registry (`RegisterProvider`, `resolveProviders`)
-- [`providers/dotsql/sql.go`](/providers/dotsql/sql.go) - Core SQL provider package
-- [`examples/dotprovider/`](/examples/dotprovider/) - Custom provider example
+- [`dot.go`](/dot.go) - plugin and capability interfaces (see Builtin dot providers above)
+- [`plugins.go`](/plugins.go) - Plugin type registry (`RegisterPlugin`, `resolvePlugins`)
+- [`plugins/dotsql/sql.go`](/plugins/dotsql/sql.go) - Core SQL plugin package
+- [`examples/dotprovider/`](/examples/dotprovider/) - Custom dot provider plugin example
 
 ## Docs style
 

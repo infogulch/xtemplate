@@ -23,7 +23,7 @@ import (
 	"github.com/infogulch/xtemplate"
 	"github.com/infogulch/xtemplate/app"
 
-	_ "github.com/infogulch/xtemplate/providers/dotsql"
+	_ "github.com/infogulch/xtemplate/plugins/dotsql"
 	_ "github.com/infogulch/xtemplate/controllers/watchfs"
 	_ "github.com/jackc/pgx/v5/stdlib" // driver name "pgx"
 )
@@ -31,7 +31,7 @@ import (
 func main() {
 	xtemplate.DefaultControllerType = "watchfs"
 	app.Main(
-		// xtemplate.WithProvider(func() xtemplate.Provider { return myProvider{} }),
+		// xtemplate.WithPlugin(func() xtemplate.Plugin { return myProvider{} }),
 		// xtemplate.WithFuncMaps(...),
 	)
 }

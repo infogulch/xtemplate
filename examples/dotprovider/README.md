@@ -16,7 +16,7 @@ Then open http://localhost:9006/.
 
 Implement `xtemplate.DotProvider` (`FieldName() string`, `Prototype() any`,
 `Value(http.ResponseWriter, *http.Request) (any, error)`), then register a
-factory via `xtemplate.WithProvider(func() xtemplate.Provider { return p })`
+factory via `xtemplate.WithPlugin(func() xtemplate.Plugin { return p })`
 passed to `app.Main`. Each Instance / Reload invokes the factory for a fresh
 provider value. `FieldName` is the dot field name (`Shop` here); `Prototype` is
 a typed zero for reflection; `Value` returns the value assigned to `{{.Shop}}`

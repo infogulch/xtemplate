@@ -15,7 +15,7 @@ ARG LDFLAGS
 COPY app ./app/
 COPY cmd ./cmd/
 COPY internal ./internal/
-COPY providers ./providers/
+COPY plugins ./plugins/
 COPY controllers ./controllers/
 COPY *.go ./
 RUN --mount=type=cache,target=/root/.cache/go-build \

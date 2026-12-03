@@ -359,7 +359,7 @@ func funcTry(fn any, args ...any) (*result, error) {
 
 // meta is a build-time metadata declaration directive ({{meta "<name>" args...}}).
 // Declarations are extracted from the template AST during instance build and
-// dispatched to [MetaHandler] providers; at render time meta is a no-op.
+// dispatched to [MetaHandler] plugins; at render time meta is a no-op.
 func funcMeta(name string, args ...string) string {
 	return ""
 }
@@ -373,30 +373,3 @@ func (r *result) OK() bool {
 	return r.Error == nil
 }
 
-// Skeleton versions of the built-in functions in templates. This is needed to
-// make text/template/parse.Parse parse correctly because the number of
-// arguments is checked at parse time, but they are never called and the
-// argument types are not checked, just their number.
-var builtinsSkeleton template.FuncMap = template.FuncMap{
-	"and":      func(any, ...any) any { return nil },
-	"call":     func(any, ...any) (any, error) { return nil, nil },
-	"html":     template.HTMLEscaper,
-	"index":    func(any, ...any) (any, error) { return nil, nil },
-	"slice":    func(any, ...any) (any, error) { return nil, nil },
-	"js":       template.JSEscaper,
-	"len":      func(any) (int, error) { return 0, nil },
-	"not":      func(any) bool { return false },
-	"or":       func(any, ...any) any { return nil },
-	"print":    fmt.Sprint,
-	"printf":   fmt.Sprintf,
-	"println":  fmt.Sprintln,
-	"urlquery": template.URLQueryEscaper,
-
-	// Comparisons
-	"eq": func(any, ...any) (bool, error) { return false, nil }, // ==
-	"ge": func(any, ...any) (bool, error) { return false, nil }, // >=
-	"gt": func(any, ...any) (bool, error) { return false, nil }, // >
-	"le": func(any, ...any) (bool, error) { return false, nil }, // <=
-	"lt": func(any, ...any) (bool, error) { return false, nil }, // <
-	"ne": func(any, ...any) (bool, error) { return false, nil }, // !=
-}

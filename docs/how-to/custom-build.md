@@ -35,7 +35,7 @@ import (
 	"github.com/infogulch/xtemplate"
 	"github.com/infogulch/xtemplate/app"
 
-	_ "github.com/infogulch/xtemplate/providers/dotsql"
+	_ "github.com/infogulch/xtemplate/plugins/dotsql"
 	// … other providers …
 	_ "github.com/infogulch/xtemplate/controllers/git"
 	_ "github.com/infogulch/xtemplate/controllers/watchfs"
@@ -54,13 +54,13 @@ Pass overrides:
 ```go
 app.Main(
 	xtemplate.WithFuncMaps(myFuncs),
-	xtemplate.WithProvider(func() xtemplate.Provider { return myProvider{} }),
+	xtemplate.WithPlugin(func() xtemplate.Plugin { return myProvider{} }),
 )
 ```
 
 ## Drivers and providers
 
-Blank-import `database/sql` drivers and provider packages so `RegisterProvider` runs in `init`. See [Create a provider](create-a-provider.md).
+Blank-import `database/sql` drivers and provider packages so `RegisterPlugin` runs in `init`. See [Create a provider](create-a-plugin.md).
 
 ## Embed templates
 
@@ -84,4 +84,4 @@ xcaddy build \
   --with github.com/infogulch/xtemplate/caddy/standard
 ```
 
-Or pick individual `providers/*/caddyfile` and `controllers/*/caddyfile` modules.
+Or pick individual `plugins/*/caddyfile` and `controllers/*/caddyfile` modules.

@@ -24,12 +24,12 @@ func TestValidateProviderFieldName(t *testing.T) {
 		{"bus", true},
 	}
 	for _, tc := range cases {
-		err := validateProviderFieldName(tc.name)
+		err := validatePluginFieldName(tc.name)
 		if tc.wantErr && err == nil {
-			t.Errorf("validateProviderFieldName(%q) = nil, want error", tc.name)
+			t.Errorf("validatePluginFieldName(%q) = nil, want error", tc.name)
 		}
 		if !tc.wantErr && err != nil {
-			t.Errorf("validateProviderFieldName(%q) = %v, want nil", tc.name, err)
+			t.Errorf("validatePluginFieldName(%q) = %v, want nil", tc.name, err)
 		}
 	}
 }
@@ -46,7 +46,7 @@ func TestMakeDot_RejectsInvalidFieldNames(t *testing.T) {
 func TestInstance_RejectsInvalidProviderFieldName(t *testing.T) {
 	cfg, err := New().Options(
 		WithTemplateFS(newMemFS(t, map[string]string{"index.html": "ok"})),
-		WithProvider(func() Provider { return &testProvider{Name: "db", Val: "x"} }),
+		WithPlugin(func() Plugin { return &testProvider{Name: "db", Val: "x"} }),
 	)
 	if err != nil {
 		t.Fatalf("Options: %v", err)
@@ -61,7 +61,7 @@ func TestInstance_RejectsInvalidProviderFieldName(t *testing.T) {
 }
 
 func TestMakeDotHappyPath(t *testing.T) {
-	// Reuse testProvider from providers_test.go (same package).
+	// Reuse testProvider from plugins_test.go (same package).
 	provider := &testProvider{Name: "Test", Val: "hi"}
 	d, err := makeDot([]DotProvider{provider})
 	if err != nil {

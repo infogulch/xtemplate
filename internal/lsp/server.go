@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/infogulch/xtemplate"
+	"github.com/infogulch/xtemplate/internal/analyze"
 	"github.com/spf13/afero"
 )
 
@@ -33,8 +34,8 @@ type Server struct {
 	cfgLoaded     bool
 
 	openDocs      map[string]string                  // URI -> dirty buffer content
-	lastAnalysis  *xtemplate.Analysis                // most recent workspace analysis
-	lastGoodFiles map[string]*xtemplate.FileAnalysis // relPath -> last clean FileAnalysis
+	lastAnalysis  *analyze.Analysis                // most recent workspace analysis
+	lastGoodFiles map[string]*analyze.FileAnalysis // relPath -> last clean FileAnalysis
 	publishedURIs map[string]bool                    // URIs with active diagnostics
 	shutdown      bool
 }
@@ -51,7 +52,7 @@ func NewServer(r io.Reader, w io.Writer, version string, logger *slog.Logger, lo
 		version:       version,
 		logger:        logger,
 		openDocs:      make(map[string]string),
-		lastGoodFiles: make(map[string]*xtemplate.FileAnalysis),
+		lastGoodFiles: make(map[string]*analyze.FileAnalysis),
 		publishedURIs: make(map[string]bool),
 	}
 }
@@ -271,7 +272,7 @@ func (s *Server) analyzeAndPublish() {
 	cfg.ControllerRaw = nil
 	cfg.Logger = slog.New(slog.DiscardHandler)
 
-	analysis, err := cfg.Analyze()
+	analysis, err := analyze.Config(cfg)
 	if err != nil {
 		s.logger.Warn("analyze failed", slog.Any("error", err))
 		return
@@ -330,7 +331,7 @@ func (s *Server) analyzeAndPublish() {
 	s.publishedURIs = nextPublished
 }
 
-func (s *Server) analyzeSingleOverride(relPath, content string) *xtemplate.Analysis {
+func (s *Server) analyzeSingleOverride(relPath, content string) *analyze.Analysis {
 	if !s.cfgLoaded {
 		return nil
 	}
@@ -353,7 +354,7 @@ func (s *Server) analyzeSingleOverride(relPath, content string) *xtemplate.Analy
 	cfg.Controller = nil
 	cfg.ControllerRaw = nil
 	cfg.Logger = slog.New(slog.DiscardHandler)
-	a, err := cfg.Analyze()
+	a, err := analyze.Config(cfg)
 	if err != nil {
 		return nil
 	}

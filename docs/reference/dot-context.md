@@ -139,15 +139,15 @@ Available on flushing handlers - routes defined with the `SSE` method prefix. Us
 <script>new EventSource("/reload").onmessage = () => location.reload()</script>
 ```
 
-## Core providers (configured dot fields)
+## Core plugins (configured dot fields)
 
-Core providers are provider packages under `github.com/infogulch/xtemplate/providers/…`. Default CLI binaries and the Caddy standard provider set blank-import them. Each can contribute a dot field when configured by the user (`name` in JSON / field token in Caddyfile); examples use conventional names (`.DB`, `.FS`, …), not fixed globals.
+Core plugins are plugin packages under `github.com/infogulch/xtemplate/plugins/…`. Default CLI binaries and the Caddy standard plugin set blank-import them. Each can contribute a dot field when configured by the user (`name` in JSON / field token in Caddyfile); examples use conventional names (`.DB`, `.FS`, …), not fixed globals.
 
-Configure via [JSON](configuration.md#json) provider config, Caddyfile, or Go (`WithProvider` / package helpers).
+Configure via [JSON](configuration.md#json) plugin config, Caddyfile, or Go (`WithPlugin` / package helpers).
 
 ### Queries and exec with `sql`
 
-Reference: **[Provider: `sql`](providers/sql.md)** · Package: [`providers/dotsql`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotsql) · Type: `"sql"`.
+Reference: **[Plugin: `sql`](plugins/sql.md)** · Package: [`plugins/dotsql`](https://pkg.go.dev/github.com/infogulch/xtemplate/plugins/dotsql) · Type: `"sql"`.
 
 ```html
 <ul>
@@ -161,7 +161,7 @@ Methods include `QueryRows`, `QueryRow`, `QueryVal`, `Exec`, `Commit`, and `Roll
 
 ### Filesystem access with `fs`
 
-Reference: **[Provider: `fs`](providers/fs.md)** · Package: [`providers/dotfs`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotfs) · Type: `"fs"`.
+Reference: **[Plugin: `fs`](plugins/fs.md)** · Package: [`plugins/dotfs`](https://pkg.go.dev/github.com/infogulch/xtemplate/plugins/dotfs) · Type: `"fs"`.
 
 ```html
 <ol>
@@ -175,11 +175,11 @@ Read-only by default (`Read`, `ReadDir`, `Open`, `Stat`, `Exists`, `ExistsDir`, 
 
 ### Static key/value config with `flags`
 
-Reference: **[Provider: `flags`](providers/flags.md)** · Package: [`providers/dotflags`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotflags) · Type: `"flags"`. Exposes a fixed map of strings via `.Flags.Value key` (feature flags, env labels, versions).
+Reference: **[Plugin: `flags`](plugins/flags.md)** · Package: [`plugins/dotflags`](https://pkg.go.dev/github.com/infogulch/xtemplate/plugins/dotflags) · Type: `"flags"`. Exposes a fixed map of strings via `.Flags.Value key` (feature flags, env labels, versions).
 
 ### In-process broadcast with `bus`
 
-Reference: **[Provider: `bus`](providers/bus.md)** · Package: [`providers/dotbus`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotbus) · Type: `"bus"`. Process-local multi-producer multi-consumer topic fan-out (`Publish`, `Subscribe`) for SSE and live UI — no external broker. Prefer [`nats`](providers/nats.md) for multi-process delivery, request/reply, or durable streams. Demos: [`examples/sse-chat`](../../examples/sse-chat/), [`examples/datastar`](../../examples/datastar/).
+Reference: **[Plugin: `bus`](plugins/bus.md)** · Package: [`plugins/dotbus`](https://pkg.go.dev/github.com/infogulch/xtemplate/plugins/dotbus) · Type: `"bus"`. Process-local multi-producer multi-consumer topic fan-out (`Publish`, `Subscribe`) for SSE and live UI — no external broker. Prefer [`nats`](plugins/nats.md) for multi-process delivery, request/reply, or durable streams. Demos: [`examples/sse-chat`](../../examples/sse-chat/), [`examples/datastar`](../../examples/datastar/).
 
 ```html
 {{define "SSE /events"}}{{range .Bus.Subscribe "messages"}}{{$.Flush.SendSSE "" .}}{{end}}{{end}}
@@ -188,11 +188,11 @@ Reference: **[Provider: `bus`](providers/bus.md)** · Package: [`providers/dotbu
 
 ### Messaging with `nats`
 
-Reference: **[Provider: `nats`](providers/nats.md)** · Package: [`providers/dotnats`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotnats) · Type: `"nats"`. Client connection to an external NATS server (and JetStream) exposing `Publish`, `Subscribe`, `Request`, and `JetStream` helpers. Prefer [`bus`](#in-process-broadcast-with-bus) for single-process pub/sub without an external server; Go callers embedding their own NATS server can inject the `*nats.Conn` via `dotnats.WithNATS`.
+Reference: **[Plugin: `nats`](plugins/nats.md)** · Package: [`plugins/dotnats`](https://pkg.go.dev/github.com/infogulch/xtemplate/plugins/dotnats) · Type: `"nats"`. Client connection to an external NATS server (and JetStream) exposing `Publish`, `Subscribe`, `Request`, and `JetStream` helpers. Prefer [`bus`](#in-process-broadcast-with-bus) for single-process pub/sub without an external server; Go callers embedding their own NATS server can inject the `*nats.Conn` via `dotnats.WithNATS`.
 
 ### Email with `smtp`
 
-Reference: **[Provider: `smtp`](providers/smtp.md)** · Package: [`providers/dotsmtp`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotsmtp) · Type: `"smtp"`. Synchronous, send-only SMTP delivery via `.Email.Send to subject body [extraMap]` (returns the Message-ID). Body rendering stays with [`.X.Template`](#instance-data-in-x).
+Reference: **[Plugin: `smtp`](plugins/smtp.md)** · Package: [`plugins/dotsmtp`](https://pkg.go.dev/github.com/infogulch/xtemplate/plugins/dotsmtp) · Type: `"smtp"`. Synchronous, send-only SMTP delivery via `.Email.Send to subject body [extraMap]` (returns the Message-ID). Body rendering stays with [`.X.Template`](#instance-data-in-x).
 
 ```html
 {{$body := .X.Template "email/welcome.html" .}}
@@ -201,7 +201,7 @@ Reference: **[Provider: `smtp`](providers/smtp.md)** · Package: [`providers/dot
 
 ### Native ReBAC authorization with `authz`
 
-Reference: **[Provider: `authz`](providers/authz.md)** · How-to: **[Add ReBAC authorization](../how-to/authorization.md)** · Package: [`providers/dotauthz`](https://pkg.go.dev/github.com/infogulch/xtemplate/providers/dotauthz) · Type: `"authz"`. Combines `MetaHandler`, `Middleware`, and `DotProvider` for fail-closed route and row-level authorization configured via ops-only settings + template-colocated `{{meta "authz" ...}}` rules and `.Authz` template helpers (`.Authz.User`, `.Authz.Roles`, `.Authz.HasRole`, `.Authz.Can`, `.Authz.Require`).
+Reference: **[Plugin: `authz`](plugins/authz.md)** · How-to: **[Add ReBAC authorization](../how-to/authorization.md)** · Package: [`plugins/dotauthz`](https://pkg.go.dev/github.com/infogulch/xtemplate/plugins/dotauthz) · Type: `"authz"`. Combines `MetaHandler`, `Middleware`, and `DotProvider` for fail-closed route and row-level authorization configured via ops-only settings + template-colocated `{{meta "authz" ...}}` rules and `.Authz` template helpers (`.Authz.User`, `.Authz.Roles`, `.Authz.HasRole`, `.Authz.Can`, `.Authz.Require`).
 
 ```html
 {{define "DELETE /notes/{id}"}}
@@ -222,4 +222,4 @@ Demo: [`examples/authz`](../../examples/authz/).
 
 ## Custom providers
 
-Implement one or more capability interfaces (`DotProvider`, `Middleware`, `MetaHandler`, `Initializer`, `Finalizer`, `Closer`) and attach with a `WithProvider` factory (or register a provider type for JSON/Caddyfile). See [How to create a custom provider](../how-to/create-a-provider.md) and [`examples/dotprovider`](../../examples/dotprovider/).
+Implement one or more capability interfaces (`DotProvider`, `Middleware`, `MetaHandler`, `Initializer`, `Finalizer`, `Closer`) and attach with a `WithPlugin` factory (or register a provider type for JSON/Caddyfile). See [How to create a custom provider](../how-to/create-a-plugin.md) and [`examples/dotprovider`](../../examples/dotprovider/).

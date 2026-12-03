@@ -9,13 +9,13 @@ import (
 	"slices"
 )
 
-// ServerController is attached once per Server by [Config.Server]:
+// Controller is attached once per Server by [Config.Server]:
 //
 //   - Init returns sticky [Option]s for the base config (no Server methods).
 //   - Start may drive reloads via server.Reload (safe to call synchronously).
 //
 // Built-in: os. Optional: controllers/watchfs, controllers/git.
-type ServerController interface {
+type Controller interface {
 	Init(ctx context.Context, log *slog.Logger) (sticky []Option, err error)
 	Start(server *Server) error
 }
@@ -26,11 +26,11 @@ var DefaultControllerType = "os"
 
 // controllerRegistry maps type-string → constructor.
 // Written only in init(), read-only afterward.
-var controllerRegistry = map[string]func() ServerController{}
+var controllerRegistry = map[string]func() Controller{}
 
-// RegisterController makes a controller type available to ResolveController.
+// RegisterController makes a controller type available to [Config.MaterializeController].
 // Call from init(). Panics on duplicate registration.
-func RegisterController(name string, ctor func() ServerController) {
+func RegisterController(name string, ctor func() Controller) {
 	if _, exists := controllerRegistry[name]; exists {
 		panic(fmt.Sprintf("xtemplate: controller type %q already registered", name))
 	}
@@ -54,8 +54,8 @@ func unknownControllerType(name string) error {
 	}
 }
 
-// newController returns a new zero-value ServerController for a registered type name.
-func newController(name string) (ServerController, error) {
+// newController returns a new zero-value Controller for a registered type name.
+func newController(name string) (Controller, error) {
 	ctor, ok := controllerRegistry[name]
 	if !ok {
 		return nil, unknownControllerType(name)
@@ -80,7 +80,7 @@ func controllerTypeFromRaw(raw json.RawMessage) (string, error) {
 
 // resolveController decodes raw JSON by peeking its "type" field, looking up the
 // constructor, and re-decoding into the concrete type.
-func resolveController(raw json.RawMessage) (ServerController, error) {
+func resolveController(raw json.RawMessage) (Controller, error) {
 	typ, err := controllerTypeFromRaw(raw)
 	if err != nil {
 		return nil, err

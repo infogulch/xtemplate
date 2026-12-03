@@ -56,8 +56,8 @@ xtemplate {
         insecure_bypass_patterns <pattern...> # Request path patterns exempt from cross-origin protection.
     }
 
-    provider <type> [<field>] {
-        # provider-specific options (see Provider blocks below)
+    plugin <type> [<field>] {
+        # plugin-specific options (see Plugin blocks below)
     }
 }
 ```
@@ -85,16 +85,16 @@ controller git {
 
 Built-in `os` is registered by this package. `watchfs` / `git` require linking their `controllers/*/caddyfile` modules (`caddy/standard` includes them).
 
-### Provider blocks
+### Plugin blocks
 
-Providers are configured with `provider <type> [<field>] { }` blocks. The `<type>` selects the provider kind and `<field>` sets the dot field name templates use to access it (e.g. `.DB`, `.FS`); omit `<field>` for middleware-only providers. Middleware providers wrap the router in config order (first = outermost, inside `crossorigin`).
+Plugins are configured with `plugin <type> [<field>] { }` blocks. The `<type>` selects the plugin kind and `<field>` sets the dot field name templates use to access it (e.g. `.DB`, `.FS`); omit `<field>` for middleware-only plugins. Middleware plugins wrap the router in config order (first = outermost, inside `crossorigin`).
 
-Caddyfile syntax covers a curated subset of each provider's options. For advanced configuration use Caddy's JSON format ([caddy.json](../test/caddy.json) has examples); all JSON fields remain available as a full-fidelity escape hatch.
+Caddyfile syntax covers a curated subset of each plugin's options. For advanced configuration use Caddy's JSON format ([caddy.json](../test/caddy.json) has examples); all JSON fields remain available as a full-fidelity escape hatch.
 
 **sql**: connect to a SQL database (`caddy/standard` links pure-Go `sqlite3`; other drivers need a blank import in a custom build):
 
 ```Caddy
-provider sql DB {
+plugin sql DB {
     driver   <driver>   # e.g. sqlite3, pgx, mysql
     connstr  <connstr>  # driver-specific connection string
     max_open_conns <n>  # optional connection pool limit
@@ -104,13 +104,13 @@ provider sql DB {
 **fs**: expose a directory as a read/write filesystem:
 
 ```Caddy
-provider fs FS {
+plugin fs FS {
     path <dir>
     # writable true   # enables ReceiveFiles
 }
 ```
 
-Full Caddyfile reference for every core provider: [`sql`](../docs/reference/providers/sql.md), [`fs`](../docs/reference/providers/fs.md), [`flags`](../docs/reference/providers/flags.md), [`bus`](../docs/reference/providers/bus.md), [`nats`](../docs/reference/providers/nats.md), [`smtp`](../docs/reference/providers/smtp.md), [`authz`](../docs/reference/providers/authz.md).
+Full Caddyfile reference for every core plugin: [`sql`](../docs/reference/plugins/sql.md), [`fs`](../docs/reference/plugins/fs.md), [`flags`](../docs/reference/plugins/flags.md), [`bus`](../docs/reference/plugins/bus.md), [`nats`](../docs/reference/plugins/nats.md), [`smtp`](../docs/reference/plugins/smtp.md), [`authz`](../docs/reference/plugins/authz.md).
 
 ## Build
 

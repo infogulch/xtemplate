@@ -10,17 +10,17 @@
 			}
 			minify true
 
-			provider sql DB {
+			plugin sql DB {
 				driver  sqlite3
 				connstr file:./test.sqlite
 			}
-			provider fs FS {
+			plugin fs FS {
 				path data
 			}
-			provider fs FSW {
+			plugin fs FSW {
 				path .
 			}
-			provider flags Flags {
+			plugin flags Flags {
 				a     1
 				b     2
 				hello world

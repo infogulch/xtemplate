@@ -291,7 +291,7 @@ func mergeJSON(config *Config, configFiles, configs []string) error {
 // parseCLI binds argv into app config and the already-materialized controller.
 // typeFlag absorbs --controller-type so go-arg does not reject it.
 // --help / --version print and exit like arg.MustParse; other errors are returned.
-func parseCLI(config *Config, controller xtemplate.ServerController, args []string) error {
+func parseCLI(config *Config, controller xtemplate.Controller, args []string) error {
 	var typeFlag controllerTypeFlag
 	parser, err := arg.NewParser(arg.Config{}, config, controller, &typeFlag)
 	if err != nil {

@@ -78,7 +78,7 @@ func TestMetaExtractionAndDispatch(t *testing.T) {
 		xtemplate.WithHandler("GET /custom", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte("ok"))
 		})),
-		xtemplate.WithProvider(func() xtemplate.Provider { return spy }),
+		xtemplate.WithPlugin(func() xtemplate.Plugin { return spy }),
 	)
 	if err != nil {
 		t.Fatalf("NewConfig: %v", err)
@@ -167,7 +167,7 @@ func TestMetaLifecycleOrderAndCheck(t *testing.T) {
 	}}
 	cfg, err := (&xtemplate.Config{}).Options(
 		xtemplate.WithTemplateFS(fs),
-		xtemplate.WithProvider(func() xtemplate.Provider { return p }),
+		xtemplate.WithPlugin(func() xtemplate.Plugin { return p }),
 	)
 	if err != nil {
 		t.Fatalf("NewConfig: %v", err)
@@ -200,7 +200,7 @@ func TestMetaCalledWithZeroMetaEntries(t *testing.T) {
 	spy := &spyMetaHandler{claim: []string{"authz"}}
 	cfg, err := (&xtemplate.Config{}).Options(
 		xtemplate.WithTemplateFS(fs),
-		xtemplate.WithProvider(func() xtemplate.Provider { return spy }),
+		xtemplate.WithPlugin(func() xtemplate.Plugin { return spy }),
 	)
 	if err != nil {
 		t.Fatalf("NewConfig: %v", err)
@@ -221,8 +221,8 @@ func TestMetaMultipleConsumersAndCloneIsolation(t *testing.T) {
 	p2 := &spyMetaHandler{claim: []string{"authz"}}
 	cfg, err := (&xtemplate.Config{}).Options(
 		xtemplate.WithTemplateFS(fs),
-		xtemplate.WithProvider(func() xtemplate.Provider { return p1 }),
-		xtemplate.WithProvider(func() xtemplate.Provider { return p2 }),
+		xtemplate.WithPlugin(func() xtemplate.Plugin { return p1 }),
+		xtemplate.WithPlugin(func() xtemplate.Plugin { return p2 }),
 	)
 	if err != nil {
 		t.Fatalf("NewConfig: %v", err)
@@ -239,7 +239,7 @@ func TestMetaFailClosedUnclaimed(t *testing.T) {
 	cases := []struct {
 		name      string
 		files     map[string]string
-		providers []xtemplate.Provider
+		providers []xtemplate.Plugin
 		wantErr   string
 	}{
 		{
@@ -250,7 +250,7 @@ func TestMetaFailClosedUnclaimed(t *testing.T) {
 		{
 			name:  "typo in meta name",
 			files: map[string]string{"index.html": `{{meta "atuh" "public"}}hi`},
-			providers: []xtemplate.Provider{
+			providers: []xtemplate.Plugin{
 				&spyMetaHandler{claim: []string{"authz"}},
 			},
 			wantErr: `unhandled meta "atuh"`,
@@ -267,7 +267,7 @@ func TestMetaFailClosedUnclaimed(t *testing.T) {
 			opts := []xtemplate.Option{xtemplate.WithTemplateFS(memFS(t, tc.files))}
 			for _, p := range tc.providers {
 				p := p
-				opts = append(opts, xtemplate.WithProvider(func() xtemplate.Provider { return p }))
+				opts = append(opts, xtemplate.WithPlugin(func() xtemplate.Plugin { return p }))
 			}
 			cfg, err := (&xtemplate.Config{}).Options(opts...)
 			if err != nil {
@@ -353,7 +353,7 @@ func TestMetaPlacementAndSyntaxErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := (&xtemplate.Config{}).Options(
 				xtemplate.WithTemplateFS(memFS(t, map[string]string{"index.html": tc.tmpl})),
-				xtemplate.WithProvider(func() xtemplate.Provider { return &spyMetaHandler{claim: []string{"authz"}} }),
+				xtemplate.WithPlugin(func() xtemplate.Plugin { return &spyMetaHandler{claim: []string{"authz"}} }),
 			)
 			if err != nil {
 				t.Fatalf("NewConfig: %v", err)

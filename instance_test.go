@@ -9,6 +9,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/infogulch/xtemplate/internal/analyze"
 	"github.com/spf13/afero"
 )
 
@@ -449,14 +450,14 @@ func TestFromIOFS_NestedWalk(t *testing.T) {
 		}
 	}
 
-	an, err := cfg.Analyze()
+	an, err := analyze.Config(cfg)
 	if err != nil {
-		t.Fatalf("Analyze() on FromIOFS failed: %v", err)
+		t.Fatalf("analyze.Config() on FromIOFS failed: %v", err)
 	}
 	if len(an.Diagnostics) != 0 {
-		t.Errorf("Analyze() diagnostics = %v, want none", an.Diagnostics)
+		t.Errorf("analyze.Config() diagnostics = %v, want none", an.Diagnostics)
 	}
 	if _, ok := an.Files["/sub/page.html"]; !ok {
-		t.Errorf("Analyze() missing /sub/page.html, got keys: %v", an.Files)
+		t.Errorf("analyze.Config() missing /sub/page.html, got keys: %v", an.Files)
 	}
 }

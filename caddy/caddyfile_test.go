@@ -154,7 +154,7 @@ type fakeProvider struct{}
 
 func (fakeProvider) CaddyModule() caddy.ModuleInfo {
 	return caddy.ModuleInfo{
-		ID:  "xtemplate.providers.fake",
+		ID:  "xtemplate.plugins.fake",
 		New: func() caddy.Module { return new(fakeProvider) },
 	}
 }
@@ -181,18 +181,18 @@ func init() {
 }
 
 func TestParseCaddyfile_ProviderBlock(t *testing.T) {
-	m := parse(t, "xtemplate {\n\tprovider fake DB {\n\t\tdsn postgres://localhost/mydb\n\t}\n}")
+	m := parse(t, "xtemplate {\n\tplugin fake DB {\n\t\tdsn postgres://localhost/mydb\n\t}\n}")
 
-	if len(m.ProvidersRaw) != 1 {
-		t.Fatalf("ProvidersRaw len = %d, want 1", len(m.ProvidersRaw))
+	if len(m.PluginsRaw) != 1 {
+		t.Fatalf("PluginsRaw len = %d, want 1", len(m.PluginsRaw))
 	}
 	var got struct {
 		Type string `json:"type"`
 		Name string `json:"name"`
 		DSN  string `json:"dsn"`
 	}
-	if err := json.Unmarshal(m.ProvidersRaw[0], &got); err != nil {
-		t.Fatalf("unmarshal ProvidersRaw[0]: %v", err)
+	if err := json.Unmarshal(m.PluginsRaw[0], &got); err != nil {
+		t.Fatalf("unmarshal PluginsRaw[0]: %v", err)
 	}
 	if got.Type != "fake" {
 		t.Errorf("type = %q, want %q", got.Type, "fake")
@@ -207,12 +207,12 @@ func TestParseCaddyfile_ProviderBlock(t *testing.T) {
 
 func TestParseCaddyfile_ProviderBlockWithoutFieldName(t *testing.T) {
 	t.Run("with block", func(t *testing.T) {
-		m := parse(t, "xtemplate {\n\tprovider fake {\n\t\tdsn mem://mw\n\t}\n}")
-		if len(m.ProvidersRaw) != 1 {
-			t.Fatalf("ProvidersRaw len = %d, want 1", len(m.ProvidersRaw))
+		m := parse(t, "xtemplate {\n\tplugin fake {\n\t\tdsn mem://mw\n\t}\n}")
+		if len(m.PluginsRaw) != 1 {
+			t.Fatalf("PluginsRaw len = %d, want 1", len(m.PluginsRaw))
 		}
 		var got map[string]any
-		if err := json.Unmarshal(m.ProvidersRaw[0], &got); err != nil {
+		if err := json.Unmarshal(m.PluginsRaw[0], &got); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
 		if got["type"] != "fake" || got["dsn"] != "mem://mw" {
@@ -224,12 +224,12 @@ func TestParseCaddyfile_ProviderBlockWithoutFieldName(t *testing.T) {
 	})
 
 	t.Run("without block", func(t *testing.T) {
-		m := parse(t, "xtemplate {\n\tprovider fake\n}")
-		if len(m.ProvidersRaw) != 1 {
-			t.Fatalf("ProvidersRaw len = %d, want 1", len(m.ProvidersRaw))
+		m := parse(t, "xtemplate {\n\tplugin fake\n}")
+		if len(m.PluginsRaw) != 1 {
+			t.Fatalf("PluginsRaw len = %d, want 1", len(m.PluginsRaw))
 		}
 		var got map[string]any
-		if err := json.Unmarshal(m.ProvidersRaw[0], &got); err != nil {
+		if err := json.Unmarshal(m.PluginsRaw[0], &got); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
 		if got["type"] != "fake" {
@@ -243,10 +243,10 @@ func TestParseCaddyfile_ProviderBlockWithoutFieldName(t *testing.T) {
 
 func TestParseCaddyfile_ProviderErrors(t *testing.T) {
 	cases := map[string]string{
-		"missing type":          "xtemplate {\n\tprovider\n}",
-		"too many header args":  "xtemplate {\n\tprovider fake Field Extra {\n\t}\n}",
-		"unknown provider type": "xtemplate {\n\tprovider nope Field {\n\t}\n}",
-		"unknown block key":     "xtemplate {\n\tprovider fake Field {\n\t\tbogus val\n\t}\n}",
+		"missing type":          "xtemplate {\n\tplugin\n}",
+		"too many header args":  "xtemplate {\n\tplugin fake Field Extra {\n\t}\n}",
+		"unknown plugin type":   "xtemplate {\n\tplugin nope Field {\n\t}\n}",
+		"unknown block key":     "xtemplate {\n\tplugin fake Field {\n\t\tbogus val\n\t}\n}",
 	}
 	for name, input := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -316,10 +316,10 @@ func (cfValueParser) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, er
 }
 
 func init() {
-	xtemplate.RegisterProvider("_cf_mw", func() xtemplate.Provider { return &cfHeaderMW{} })
-	xtemplate.RegisterProvider("_cf_dual", func() xtemplate.Provider { return &cfDualProvider{} })
-	caddy.RegisterModule(cfValueParser{id: "xtemplate.providers._cf_mw"})
-	caddy.RegisterModule(cfValueParser{id: "xtemplate.providers._cf_dual"})
+	xtemplate.RegisterPlugin("_cf_mw", func() xtemplate.Plugin { return &cfHeaderMW{} })
+	xtemplate.RegisterPlugin("_cf_dual", func() xtemplate.Plugin { return &cfDualProvider{} })
+	caddy.RegisterModule(cfValueParser{id: "xtemplate.plugins._cf_mw"})
+	caddy.RegisterModule(cfValueParser{id: "xtemplate.plugins._cf_dual"})
 }
 
 func TestCaddyfile_MiddlewareOnlyAndDualProviders(t *testing.T) {
@@ -331,10 +331,10 @@ func TestCaddyfile_MiddlewareOnlyAndDualProviders(t *testing.T) {
 		controller os {
 			path ` + dir + `
 		}
-		provider _cf_mw {
+		plugin _cf_mw {
 			value mw-ok
 		}
-		provider _cf_dual Tag {
+		plugin _cf_dual Tag {
 			value dual-ok
 		}
 	}`
