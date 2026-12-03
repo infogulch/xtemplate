@@ -718,7 +718,7 @@ func (c *DotAuthzConfig) Wrap(next http.Handler) http.Handler {
 		id := c.extractIdentity(r)
 		allowed, err := c.authorizeURL(r.Context(), r.Method, r.Host, r.URL, id)
 		if err != nil {
-			xtemplate.GetLogger(r.Context()).Error("dotauthz: authorization check failed",
+			xtemplate.Logger(r.Context()).Error("dotauthz: authorization check failed",
 				slog.String("method", r.Method),
 				slog.String("path", r.URL.Path),
 				slog.Any("error", err),
@@ -1063,7 +1063,7 @@ func (a *DotAuthz) Can(method, path string) (bool, error) {
 }
 
 // Require verifies that the current user is authorized for method on path.
-// Returns "" on success, or an [xtemplate.ErrorStatus] (401 for anonymous, 403
+// Returns "" on success, or an [xtemplate.StatusError] (401 for anonymous, 403
 // for authenticated) on denial so buffered template handlers emit the right
 // HTTP status code.
 func (a *DotAuthz) Require(method, path string) (string, error) {
@@ -1073,9 +1073,9 @@ func (a *DotAuthz) Require(method, path string) (string, error) {
 	}
 	if !ok {
 		if a == nil || a.User == "" {
-			return "", fmt.Errorf("unauthorized: %w", xtemplate.ErrorStatus(http.StatusUnauthorized))
+			return "", fmt.Errorf("unauthorized: %w", xtemplate.StatusError(http.StatusUnauthorized))
 		}
-		return "", fmt.Errorf("forbidden: %w", xtemplate.ErrorStatus(http.StatusForbidden))
+		return "", fmt.Errorf("forbidden: %w", xtemplate.StatusError(http.StatusForbidden))
 	}
 	return "", nil
 }

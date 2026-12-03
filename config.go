@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -71,7 +72,7 @@ type Config struct {
 	//
 	// Each entry is a sibling route on the mux (net/http.ServeMux pattern).
 	// Re-registered when a new instance is built, so they survive reloads.
-	Handlers []HandlerRoute `json:"-" arg:"-"`
+	Handlers []Route `json:"-" arg:"-"`
 
 	// The instance context that is threaded through dot providers and can
 	// cancel the server. Defaults to `context.Background()`.
@@ -85,8 +86,8 @@ type Config struct {
 	onClose []func() error
 }
 
-// HandlerRoute pairs a ServeMux pattern with an http.Handler.
-type HandlerRoute struct {
+// Route pairs a ServeMux pattern with an http.Handler.
+type Route struct {
 	// Pattern uses net/http.ServeMux syntax (e.g. "POST /foo/{bar}").
 	Pattern string
 	Handler http.Handler
@@ -159,10 +160,13 @@ func (c *Config) cloneSlices() {
 type Option func(*Config) error
 
 // Options applies the given options to the Config, returning the updated Config
-// or the first error.
+// and all joined errors. Nil options are ignored.
 func (c *Config) Options(options ...Option) (*Config, error) {
 	var errs error
 	for _, o := range options {
+		if o == nil {
+			continue
+		}
 		if err := o(c); err != nil {
 			errs = errors.Join(errs, fmt.Errorf("failed to apply xtemplate config option: %w", err))
 		}
@@ -182,12 +186,24 @@ func WithController(s ServerController) Option {
 }
 
 // WithTemplateFS sets the private build-root FS for the next Instance.
-func WithTemplateFS(fs afero.Fs) Option {
+func WithTemplateFS(afs afero.Fs) Option {
 	return func(c *Config) error {
-		if fs == nil {
+		if afs == nil {
 			return fmt.Errorf("nil fs")
 		}
-		c.TemplateFS = fs
+		c.TemplateFS = afs
+		return nil
+	}
+}
+
+// WithFS sets the private build-root FS from a standard library [io/fs.FS]
+// (such as an [embed.FS] sub-tree) without requiring callers to import afero.
+func WithFS(fsys fs.FS) Option {
+	return func(c *Config) error {
+		if fsys == nil {
+			return fmt.Errorf("nil fs")
+		}
+		c.TemplateFS = afero.FromIOFS{FS: fsys}
 		return nil
 	}
 }
@@ -230,7 +246,7 @@ func WithHandler(pattern string, h http.Handler) Option {
 		if h == nil {
 			return fmt.Errorf("nil handler for pattern %q", pattern)
 		}
-		c.Handlers = append(c.Handlers, HandlerRoute{pattern, h})
+		c.Handlers = append(c.Handlers, Route{pattern, h})
 		return nil
 	}
 }
@@ -266,6 +282,9 @@ func WithOnClose(fn func() error) Option {
 
 func WithContext(ctx context.Context) Option {
 	return func(c *Config) error {
+		if ctx == nil {
+			return fmt.Errorf("nil context")
+		}
 		c.Ctx = ctx
 		return nil
 	}

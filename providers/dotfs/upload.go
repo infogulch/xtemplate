@@ -86,7 +86,7 @@ func (d DotFsRW) ReceiveFiles(dir string, maxFiles, maxBytes int) (UploadResult,
 			slog.Int64("total_bytes", totalBytes),
 			slog.Any("error", err),
 		}
-		var es xtemplate.ErrorStatus
+		var es xtemplate.StatusError
 		if errors.As(err, &es) {
 			attrs = append(attrs, slog.Int("status", int(es)))
 		}
@@ -122,7 +122,7 @@ func (d DotFsRW) ReceiveFiles(dir string, maxFiles, maxBytes int) (UploadResult,
 		return fail(err)
 	}
 
-	rid := xtemplate.GetRequestId(r.Context())
+	rid := xtemplate.RequestID(r.Context())
 	if !isSafeRequestID(rid) {
 		return fail(fmt.Errorf("ReceiveFiles: invalid or missing request id %q", rid))
 	}
@@ -384,7 +384,7 @@ func writeUploadJSON(afs afero.Fs, reqDir string, manifest uploadManifest) error
 }
 
 func clientErr(err error) error {
-	return fmt.Errorf("%w: %w", xtemplate.ErrorStatus(http.StatusBadRequest), err)
+	return fmt.Errorf("%w: %w", xtemplate.StatusError(http.StatusBadRequest), err)
 }
 
 func mapBodyErr(err error) error {

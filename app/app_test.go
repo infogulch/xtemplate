@@ -108,8 +108,8 @@ func TestLoadConfig_FileController(t *testing.T) {
 	if config.Listen != ":1234" {
 		t.Errorf("Listen = %q, want %q (from config file)", config.Listen, ":1234")
 	}
-	if _, ok := config.Controller.(*xtemplate.OsFsController); !ok {
-		t.Errorf("Controller = %T, want *OsFsController", config.Controller)
+	if _, ok := config.Controller.(*xtemplate.OSController); !ok {
+		t.Errorf("Controller = %T, want *OSController", config.Controller)
 	}
 	if config.ControllerRaw != nil {
 		t.Error("ControllerRaw should be cleared after materialize")
@@ -198,8 +198,8 @@ func TestLoadConfig_CoreDefaultIsOS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	if _, ok := config.Controller.(*xtemplate.OsFsController); !ok {
-		t.Errorf("Controller = %T, want *OsFsController", config.Controller)
+	if _, ok := config.Controller.(*xtemplate.OSController); !ok {
+		t.Errorf("Controller = %T, want *OSController", config.Controller)
 	}
 }
 

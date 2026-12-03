@@ -73,7 +73,7 @@ func (d *DotSqlConfig) Init(ctx context.Context) error {
 	return nil
 }
 func (d *DotSqlConfig) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return &DotSql{db: d.DB, log: xtemplate.GetLogger(r.Context()), ctx: r.Context(), opt: d.TxOptions}, nil
+	return &DotSql{db: d.DB, log: xtemplate.Logger(r.Context()), ctx: r.Context(), opt: d.TxOptions}, nil
 }
 func (dp *DotSqlConfig) Finalize(v any, err error) error {
 	d := v.(*DotSql)

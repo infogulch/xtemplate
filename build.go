@@ -43,11 +43,6 @@ type InstanceStats struct {
 	StaticFilesAlternateEncodings int
 }
 
-type InstanceRoute struct {
-	Pattern string
-	Handler http.Handler
-}
-
 type fileInfo struct {
 	identityPath, hash, contentType string
 	encodings                       []encodingInfo
@@ -167,7 +162,7 @@ func (b *builder) addStaticFileHandler(path_ string) error {
 		b.stats.StaticFiles += 1
 		b.stats.Routes += 1
 		b.files[identityPath] = file
-		b.routes = append(b.routes, InstanceRoute{pattern, handler})
+		b.routes = append(b.routes, Route{pattern, handler})
 		b.routeInfos = append(b.routeInfos, RouteInfo{Pattern: pattern, Path: identityPath})
 
 		b.config.Logger.Debug("added static file handler", slog.String("path", identityPath), slog.String("filepath", path_), slog.String("contenttype", file.contentType), slog.Int64("size", size), slog.Time("modtime", stat.ModTime()), slog.String("hash", sri))
@@ -316,7 +311,7 @@ func (b *builder) addTemplateHandler(path_ string) error {
 		if err = catch(fmt.Sprintf("add handler to servemux '%s'", pattern), func() { b.router.HandleFunc(pattern, handler) }); err != nil {
 			return err
 		}
-		b.routes = append(b.routes, InstanceRoute{pattern, handler})
+		b.routes = append(b.routes, Route{pattern, handler})
 		b.routeInfos = append(b.routeInfos, RouteInfo{Pattern: pattern, Path: path_, Meta: metas})
 		b.stats.Routes += 1
 		b.config.Logger.Debug("added template handler", "pattern", pattern, "template_path", path_)

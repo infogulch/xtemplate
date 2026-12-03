@@ -33,19 +33,19 @@ type dotRespProvider struct{}
 
 func (dotRespProvider) FieldName() string { return "Resp" }
 func (dotRespProvider) Prototype() any {
-	return DotResp{Header: make(http.Header)}
+	return &DotResp{Header: make(http.Header)}
 }
 func (dotRespProvider) Value(w http.ResponseWriter, r *http.Request) (any, error) {
-	return DotResp{
+	return &DotResp{
 		Header: make(http.Header),
 		status: http.StatusOK,
 		w:      w, r: r,
-		log: GetLogger(r.Context()),
+		log: Logger(r.Context()),
 	}, nil
 }
 
 func (dotRespProvider) Finalize(v any, err error) error {
-	d := v.(DotResp)
+	d := v.(*DotResp)
 	if d.served {
 		// ServeContent already wrote the full response (including WriteHeader).
 		// Do not write headers or status again, but log any downstream finalize error.
@@ -74,7 +74,7 @@ func (dotRespProvider) Finalize(v any, err error) error {
 		}
 		return errResponseServed
 	}
-	var errSt ErrorStatus
+	var errSt StatusError
 	if errors.As(err, &errSt) {
 		// Apply intended client status; handler must not overwrite with 500.
 		// The template buffer is discarded, so do not invent a Content-Type.
@@ -178,7 +178,7 @@ type DotResp struct {
 // ServeContent aborts execution of the template and instead responds to the
 // request with content with any headers set by AddHeader and SetHeader so far
 // but ignoring SetStatus. content must be a string, []byte, or io.ReadSeeker.
-func (d *DotResp) ServeContent(path_ string, modtime time.Time, content any) (string, error) {
+func (d *DotResp) ServeContent(filePath string, modtime time.Time, content any) (string, error) {
 	var reader io.ReadSeeker
 	switch c := content.(type) {
 	case nil:
@@ -192,10 +192,10 @@ func (d *DotResp) ServeContent(path_ string, modtime time.Time, content any) (st
 	default:
 		return "", fmt.Errorf("ServeContent: unsupported content type %T (want string, []byte, or io.ReadSeeker)", content)
 	}
-	path_ = path.Clean(path_)
-	d.log.Debug("serving content response", slog.String("path", path_))
+	filePath = path.Clean(filePath)
+	d.log.Debug("serving content response", slog.String("path", filePath))
 	maps.Copy(d.w.Header(), d.Header)
-	http.ServeContent(d.w, d.r, path_, modtime, reader)
+	http.ServeContent(d.w, d.r, filePath, modtime, reader)
 	d.served = true
 	return "", ReturnError{}
 }
@@ -284,8 +284,11 @@ func (h *DotResp) ReturnStatus(status int) (string, error) {
 	return "", ReturnError{}
 }
 
-type ErrorStatus int
+// StatusError carries an HTTP status code when wrapped in an error returned
+// from a template method or provider, telling buffered handlers to respond
+// with that status instead of 500.
+type StatusError int
 
-func (e ErrorStatus) Error() string {
+func (e StatusError) Error() string {
 	return http.StatusText(int(e))
 }

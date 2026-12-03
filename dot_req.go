@@ -12,12 +12,12 @@ import (
 type dotReqProvider struct{}
 
 func (dotReqProvider) FieldName() string { return "Req" }
-func (dotReqProvider) Prototype() any    { return DotReq{} }
+func (dotReqProvider) Prototype() any    { return &DotReq{} }
 func (dotReqProvider) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return DotReq{r}, nil
+	return &DotReq{r}, nil
 }
 func (dotReqProvider) Finalize(v any, err error) error {
-	if r, ok := v.(DotReq); ok && r.Request != nil && r.MultipartForm != nil {
+	if r, ok := v.(*DotReq); ok && r != nil && r.Request != nil && r.MultipartForm != nil {
 		_ = r.MultipartForm.RemoveAll()
 	}
 	return err
@@ -58,7 +58,7 @@ type DotReq struct {
 // Pass an integer literal from a template, for example {{.Req.ReadBody 4096}}.
 //
 // The body is read up to one byte past the limit. If it is larger than the
-// limit, ReadBody returns an error wrapping [ErrorStatus] with
+// limit, ReadBody returns an error wrapping [StatusError] with
 // [http.StatusRequestEntityTooLarge] so the buffered handler responds with
 // HTTP 413 Request Entity Too Large instead of 500. A nil [DotReq], a nil
 // [http.Request], or a nil body returns "" and a nil error.
@@ -88,7 +88,7 @@ func (r *DotReq) ReadBody(maxBytes ...int64) (string, error) {
 		r.Body = readCloser{Reader: io.MultiReader(bytes.NewReader(buf), orig), Closer: orig}
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {
-			return "", fmt.Errorf("ReadBody: %w: %w", err, ErrorStatus(http.StatusRequestEntityTooLarge))
+			return "", fmt.Errorf("ReadBody: %w: %w", err, StatusError(http.StatusRequestEntityTooLarge))
 		}
 		return "", fmt.Errorf("ReadBody: reading request body: %w", err)
 	}
@@ -96,7 +96,7 @@ func (r *DotReq) ReadBody(maxBytes ...int64) (string, error) {
 		// orig still holds the unread tail. Stitch it back so a later call with
 		// a large enough limit can read the full payload.
 		r.Body = readCloser{Reader: io.MultiReader(bytes.NewReader(buf), orig), Closer: orig}
-		return "", fmt.Errorf("ReadBody: request body exceeds limit of %d bytes: %w", limit, ErrorStatus(http.StatusRequestEntityTooLarge))
+		return "", fmt.Errorf("ReadBody: request body exceeds limit of %d bytes: %w", limit, StatusError(http.StatusRequestEntityTooLarge))
 	}
 	_ = orig.Close()
 	r.Body = io.NopCloser(bytes.NewReader(buf))

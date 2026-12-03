@@ -28,7 +28,7 @@ var bufPool = sync.Pool{
 
 func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		log := GetLogger(r.Context())
+		log := Logger(r.Context())
 
 		buf := bufPool.Get().(*bytes.Buffer)
 		buf.Reset()
@@ -67,7 +67,7 @@ func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.Ha
 				// do not append the main template buffer.
 				return
 			}
-			var es ErrorStatus
+			var es StatusError
 			if errors.As(err, &es) {
 				// Finalize already applied the intended status; do not overwrite with 500.
 				log.Warn("template returned error status", slog.Int("status", int(es)), slog.Any("error", err))
@@ -84,7 +84,7 @@ func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.Ha
 
 func flushingTemplateHandler(server *Instance, tmpl *template.Template) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		log := GetLogger(r.Context())
+		log := Logger(r.Context())
 
 		// SSE routes only serve text/event-stream. Negotiate Accept (RFC 7231):
 		// require an explicit text/event-stream entry with q > 0. Do not treat
@@ -121,9 +121,9 @@ func flushingTemplateHandler(server *Instance, tmpl *template.Template) http.Han
 		cleaned = true
 		if err = server.flusherDot.cleanup(dot, err); err != nil {
 			// Stream may already have headers/body; do not call http.Error (would
-			// append a spurious 500 body). ErrorStatus cannot change SSE status
+			// append a spurious 500 body). StatusError cannot change SSE status
 			// after Content-Type is set; log only.
-			var es ErrorStatus
+			var es StatusError
 			if errors.As(err, &es) {
 				log.Info("SSE template returned error status after stream start", slog.Int("status", int(es)), slog.Any("error", err))
 			} else {
@@ -136,7 +136,7 @@ func flushingTemplateHandler(server *Instance, tmpl *template.Template) http.Han
 
 func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		log := GetLogger(r.Context())
+		log := Logger(r.Context())
 
 		urlpath := path.Clean(r.URL.Path)
 		if urlpath != fileinfo.identityPath {

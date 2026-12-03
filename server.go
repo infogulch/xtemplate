@@ -203,18 +203,18 @@ func (server *Server) Instance() *Instance {
 	return server.instance.Load()
 }
 
-// Serve opens a net listener on `listen_addr` and serves requests from it.
+// Serve opens a net listener on addr and serves requests from it.
 // It returns when the listener fails or when the server context is cancelled
 // (parent [Config.Ctx] or [Server.Shutdown]/[Server.Stop]), in which case the
 // local [http.Server] is drained (default grace [defaultGrace]), the instance
 // is retired, and Serve returns nil.
-func (server *Server) Serve(listen_addr string) error {
-	ln, err := net.Listen("tcp", listen_addr)
+func (server *Server) Serve(addr string) error {
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
-	// Log the actual bound address (resolved from listen_addr) so the port is
-	// visible in the logs, including when listen_addr requests an ephemeral
+	// Log the actual bound address (resolved from addr) so the port is
+	// visible in the logs, including when addr requests an ephemeral
 	// port like ":0".
 	server.config.Logger.Info("starting server", slog.String("address", ln.Addr().String()))
 

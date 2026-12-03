@@ -227,7 +227,7 @@ func probeWritable(afs afero.Fs, pathHint string) error {
 func (p *DotFsConfig) Value(w http.ResponseWriter, r *http.Request) (any, error) {
 	base := DotFs{
 		fs:     p.FS,
-		log:    xtemplate.GetLogger(r.Context()),
+		log:    xtemplate.Logger(r.Context()),
 		opened: make(map[afero.File]struct{}),
 	}
 	if p.Writable {
