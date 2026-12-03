@@ -23,6 +23,7 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/infogulch/xtemplate"
@@ -455,12 +456,16 @@ func applyParams(spec *ruleSpec, rest string) error {
 }
 
 func (c *DotAuthzConfig) compileRule(spec *ruleSpec) (*compiledRule, bool, error) {
-	hasAllow := spec.anyAuth || len(spec.allow) > 0 || spec.query != "" || spec.roleQuery != "" || spec.useCheck
+	hasPolicy := len(spec.allow) > 0 || spec.query != "" || spec.roleQuery != "" || spec.useCheck
+	hasAllow := spec.anyAuth || hasPolicy
 	if spec.deny && (spec.public || hasAllow) {
 		return nil, false, fmt.Errorf("dotauthz: rule %q cannot combine \"deny\" with other directives", spec.pattern)
 	}
 	if spec.public && hasAllow {
 		return nil, false, fmt.Errorf("dotauthz: rule %q cannot combine \"public\" with other directives", spec.pattern)
+	}
+	if spec.anyAuth && hasPolicy {
+		return nil, false, fmt.Errorf("dotauthz: rule %q cannot combine \"authenticated\" with other directives", spec.pattern)
 	}
 	if !spec.deny && !spec.public && !hasAllow {
 		return nil, false, fmt.Errorf("dotauthz: rule %q must specify public, authenticated, deny, allow, query, role_query, or check", spec.pattern)
@@ -468,7 +473,7 @@ func (c *DotAuthzConfig) compileRule(spec *ruleSpec) (*compiledRule, bool, error
 	if spec.useCheck && c.Check == nil {
 		return nil, false, fmt.Errorf("dotauthz: rule %q uses \"check\" but DotAuthzConfig.Check is nil", spec.pattern)
 	}
-	if spec.roleQuery != "" && len(spec.allow) == 0 && !spec.anyAuth {
+	if spec.roleQuery != "" && len(spec.allow) == 0 {
 		return nil, false, fmt.Errorf("dotauthz: rule %q sets role_query without allow roles", spec.pattern)
 	}
 
@@ -582,9 +587,9 @@ func (cc coverageChecker) covers(pattern string) bool {
 
 func (cc coverageChecker) probesFor(pattern string) (method, host string, paths []string) {
 	rest := strings.TrimSpace(pattern)
-	if before, after, ok := strings.Cut(rest, " "); ok {
-		method = before
-		rest = strings.TrimSpace(after)
+	if idx := strings.IndexAny(rest, " \t"); idx >= 0 {
+		method = rest[:idx]
+		rest = strings.TrimSpace(rest[idx+1:])
 	} else {
 		method = cc.freshMethod
 	}
@@ -769,8 +774,13 @@ func (c *DotAuthzConfig) extractIdentity(r *http.Request) identity {
 
 	var rawRoles []string
 	if c.RolesHeader != "" {
-		for _, hdr := range r.Header.Values(c.RolesHeader) {
-			for _, part := range strings.Split(hdr, ",") {
+		roleVals := r.Header.Values(c.RolesHeader)
+		if len(roleVals) > 1 {
+			// Reject ambiguous multi-line roles headers (fail closed, matching UserHeader).
+			return identity{}
+		}
+		if len(roleVals) == 1 {
+			for _, part := range strings.Split(roleVals[0], ",") {
 				if role := strings.TrimSpace(part); role != "" {
 					rawRoles = append(rawRoles, role)
 				}
@@ -983,22 +993,43 @@ func isTruthy(v any) bool {
 		return false
 	case bool:
 		return x
+	case int:
+		return x != 0
+	case int8:
+		return x != 0
+	case int16:
+		return x != 0
+	case int32:
+		return x != 0
 	case int64:
 		return x != 0
-	case int:
+	case uint:
+		return x != 0
+	case uint8:
+		return x != 0
+	case uint16:
+		return x != 0
+	case uint32:
+		return x != 0
+	case uint64:
+		return x != 0
+	case float32:
 		return x != 0
 	case float64:
 		return x != 0
 	case string:
 		s := strings.TrimSpace(x)
-		if s == "" || s == "0" || strings.EqualFold(s, "false") {
+		if s == "" || strings.EqualFold(s, "false") || strings.EqualFold(s, "f") || strings.EqualFold(s, "no") || strings.EqualFold(s, "off") {
 			return false
+		}
+		if f, err := strconv.ParseFloat(s, 64); err == nil {
+			return f != 0
 		}
 		return true
 	case []byte:
 		return isTruthy(string(x))
 	default:
-		return true
+		return false
 	}
 }
 
@@ -1059,6 +1090,9 @@ func parseProxyPrefix(s string) (netip.Prefix, error) {
 			return netip.Prefix{}, err
 		}
 		if p.Addr().Is4In6() {
+			if p.Bits() < 96 {
+				return netip.Prefix{}, fmt.Errorf("IPv4-mapped IPv6 prefix %q must have prefix length >= 96", s)
+			}
 			return netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96), nil
 		}
 		return p, nil

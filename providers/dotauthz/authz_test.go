@@ -615,6 +615,18 @@ func TestValidationErrorsOffline(t *testing.T) {
 			cfg:   dotauthz.DotAuthzConfig{Name: "Auth"},
 			files: map[string]string{"index.html": `{{meta "authz" "bogus"}}ok`},
 		},
+		"authenticated combined with allow": {
+			cfg:   dotauthz.DotAuthzConfig{Name: "Auth"},
+			files: map[string]string{"index.html": `{{meta "authz" "authenticated" "allow admin"}}ok`},
+		},
+		"authenticated combined with query": {
+			cfg:   dotauthz.DotAuthzConfig{Name: "Auth", Driver: "sqlite3", Connstr: "file::memory:"},
+			files: map[string]string{"index.html": `{{meta "authz" "authenticated" "query SELECT 1"}}ok`},
+		},
+		"invalid ipv4-mapped ipv6 cidr": {
+			cfg:   dotauthz.DotAuthzConfig{Name: "Auth", TrustedProxies: []string{"::ffff:10.0.0.0/64"}},
+			files: map[string]string{"index.html": `{{meta "authz" "public"}}ok`},
+		},
 	}
 
 	for name, c := range cases {
@@ -630,5 +642,69 @@ func TestValidationErrorsOffline(t *testing.T) {
 				t.Fatalf("case %q: expected Check error, got nil", name)
 			}
 		})
+	}
+}
+
+func TestMultiLineRolesHeaderFailsClosed(t *testing.T) {
+	inst := buildInst(t,
+		map[string]string{
+			"index.html": `{{meta "authz" "allow admin"}}secret`,
+		},
+		dotauthz.WithAuthz(dotauthz.DotAuthzConfig{
+			Name:           "Auth",
+			TrustedProxies: []string{"127.0.0.1"},
+			RolesHeader:    "X-Remote-Roles",
+		}),
+	)
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("X-Remote-User", "alice")
+	req.Header.Add("X-Remote-Roles", "viewer")
+	req.Header.Add("X-Remote-Roles", "admin")
+	w := httptest.NewRecorder()
+	inst.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("multi-line RolesHeader status = %d, want 401", w.Code)
+	}
+}
+
+func TestQueryIsTruthy_FailClosed(t *testing.T) {
+	db, err := sql.Open("sqlite3", "file::memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	inst := buildInst(t,
+		map[string]string{
+			".r.html": `
+{{define "GET /f"}}{{meta "authz" "query SELECT 'f' WHERE ? != ''"}}ok{{end}}
+{{define "GET /dec"}}{{meta "authz" "query SELECT '0.00' WHERE ? != ''"}}ok{{end}}
+{{define "GET /one"}}{{meta "authz" "query SELECT '1' WHERE ? != ''"}}ok{{end}}
+`,
+		},
+		dotauthz.WithAuthz(dotauthz.DotAuthzConfig{
+			Name:           "Auth",
+			TrustedProxies: []string{"127.0.0.1"},
+			DB:             db,
+		}),
+	)
+
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{"/f", http.StatusForbidden},
+		{"/dec", http.StatusForbidden},
+		{"/one", http.StatusOK},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.Header.Set("X-Remote-User", "alice")
+		w := httptest.NewRecorder()
+		inst.ServeHTTP(w, req)
+		if w.Code != tc.want {
+			t.Errorf("GET %s status = %d, want %d", tc.path, w.Code, tc.want)
+		}
 	}
 }
