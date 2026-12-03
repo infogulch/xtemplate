@@ -19,7 +19,7 @@ type gitCaddyfile struct{}
 
 func (gitCaddyfile) CaddyModule() caddy.ModuleInfo {
 	return caddy.ModuleInfo{
-		ID:  "xtemplate.controller.git",
+		ID:  "xtemplate.controllers.git",
 		New: func() caddy.Module { return new(gitCaddyfile) },
 	}
 }

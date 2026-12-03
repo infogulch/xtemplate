@@ -1,4 +1,4 @@
-package xtemplate_caddy
+package caddy
 
 import (
 	"context"
@@ -14,18 +14,18 @@ import (
 )
 
 func init() {
-	caddy.RegisterModule(XTemplateModule{})
+	caddy.RegisterModule(Module{})
 }
 
 // CaddyModule returns the Caddy module information.
-func (XTemplateModule) CaddyModule() caddy.ModuleInfo {
+func (Module) CaddyModule() caddy.ModuleInfo {
 	return caddy.ModuleInfo{
 		ID:  "http.handlers.xtemplate",
-		New: func() caddy.Module { return new(XTemplateModule) },
+		New: func() caddy.Module { return new(Module) },
 	}
 }
 
-type XTemplateModule struct {
+type Module struct {
 	xtemplate.Config
 
 	FuncsModules []string `json:"funcs_modules,omitempty"`
@@ -36,13 +36,13 @@ type XTemplateModule struct {
 }
 
 // Validate ensures t has a valid configuration. Implements caddy.Validator.
-func (m *XTemplateModule) Validate() error {
+func (m *Module) Validate() error {
 	_, err := resolveFuncsModules(m.FuncsModules)
 	return err
 }
 
 // Provision implements caddy.Provisioner.
-func (m *XTemplateModule) Provision(ctx caddy.Context) error {
+func (m *Module) Provision(ctx caddy.Context) error {
 	log := slog.New(zapslog.NewHandler(ctx.Logger().Core())).WithGroup("xtemplate-caddy")
 
 	m.Logger = log
@@ -81,7 +81,7 @@ func (m *XTemplateModule) Provision(ctx caddy.Context) error {
 	return nil
 }
 
-func (m *XTemplateModule) ServeHTTP(w http.ResponseWriter, r *http.Request, _ caddyhttp.Handler) error {
+func (m *Module) ServeHTTP(w http.ResponseWriter, r *http.Request, _ caddyhttp.Handler) error {
 	m.handler.ServeHTTP(w, r)
 	return nil
 }
@@ -89,7 +89,7 @@ func (m *XTemplateModule) ServeHTTP(w http.ResponseWriter, r *http.Request, _ ca
 // Cleanup discards resources held by t. Implements caddy.CleanerUpper.
 // Drains and shuts down the xtemplate Server so in-flight requests and
 // instance providers tear down cleanly even though Caddy never calls Serve.
-func (m *XTemplateModule) Cleanup() error {
+func (m *Module) Cleanup() error {
 	var err error
 	if m.handler != nil {
 		drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -108,8 +108,8 @@ func (m *XTemplateModule) Cleanup() error {
 
 // Interface guards
 var (
-	_ caddy.Validator             = (*XTemplateModule)(nil)
-	_ caddy.Provisioner           = (*XTemplateModule)(nil)
-	_ caddyhttp.MiddlewareHandler = (*XTemplateModule)(nil)
-	_ caddy.CleanerUpper          = (*XTemplateModule)(nil)
+	_ caddy.Validator             = (*Module)(nil)
+	_ caddy.Provisioner           = (*Module)(nil)
+	_ caddyhttp.MiddlewareHandler = (*Module)(nil)
+	_ caddy.CleanerUpper          = (*Module)(nil)
 )

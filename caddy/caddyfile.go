@@ -1,4 +1,4 @@
-package xtemplate_caddy
+package caddy
 
 import (
 	"strconv"
@@ -15,7 +15,7 @@ func init() {
 // parseCaddyfile sets up the handler from Caddyfile tokens.
 // Omitted controller uses DefaultControllerType.
 func parseCaddyfile(h httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, error) {
-	t := &XTemplateModule{
+	t := &Module{
 		Config: *xtemplate.New(),
 	}
 

@@ -1,4 +1,4 @@
-package xtemplate_caddy
+package caddy
 
 import (
 	"context"
@@ -17,16 +17,16 @@ import (
 
 // parse runs the Caddyfile handler directive parser over the given input and
 // returns the resulting module, failing the test on parse error.
-func parse(t *testing.T, input string) *XTemplateModule {
+func parse(t *testing.T, input string) *Module {
 	t.Helper()
 	h := httpcaddyfile.Helper{}.WithDispenser(caddyfile.NewTestDispenser(input))
 	mh, err := parseCaddyfile(h)
 	if err != nil {
 		t.Fatalf("parseCaddyfile(%q) error: %v", input, err)
 	}
-	m, ok := mh.(*XTemplateModule)
+	m, ok := mh.(*Module)
 	if !ok {
-		t.Fatalf("parseCaddyfile returned %T, want *XTemplateModule", mh)
+		t.Fatalf("parseCaddyfile returned %T, want *Module", mh)
 	}
 	return m
 }

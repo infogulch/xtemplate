@@ -1,4 +1,4 @@
-package xtemplate_caddy
+package caddy
 
 import (
 	"encoding/json"
@@ -24,8 +24,8 @@ func TestModuleRegistered(t *testing.T) {
 	if err != nil {
 		t.Fatalf("module http.handlers.xtemplate not registered: %v", err)
 	}
-	if _, ok := mi.New().(*XTemplateModule); !ok {
-		t.Fatalf("module New() returned %T, want *XTemplateModule", mi.New())
+	if _, ok := mi.New().(*Module); !ok {
+		t.Fatalf("module New() returned %T, want *Module", mi.New())
 	}
 }
 
@@ -48,7 +48,7 @@ func TestModuleUnmarshalJSON(t *testing.T) {
 		]
 	}`
 
-	var m XTemplateModule
+	var m Module
 	if err := json.Unmarshal([]byte(cfg), &m); err != nil {
 		t.Fatalf("failed to unmarshal module config: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestServer_ControllerRaw_ViaModuleConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := false
-	m := &XTemplateModule{}
+	m := &Module{}
 	m.ControllerRaw = raw
 	m.Minify = &f
 	m.SetDefaults()

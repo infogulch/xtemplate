@@ -1,4 +1,4 @@
-package xtemplate_caddy
+package caddy
 
 import (
 	"encoding/json"
@@ -16,7 +16,7 @@ type osCaddyfile struct{}
 
 func (osCaddyfile) CaddyModule() caddy.ModuleInfo {
 	return caddy.ModuleInfo{
-		ID:  "xtemplate.controller.os",
+		ID:  "xtemplate.controllers.os",
 		New: func() caddy.Module { return new(osCaddyfile) },
 	}
 }

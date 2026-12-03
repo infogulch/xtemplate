@@ -19,7 +19,7 @@ type watchfsCaddyfile struct{}
 
 func (watchfsCaddyfile) CaddyModule() caddy.ModuleInfo {
 	return caddy.ModuleInfo{
-		ID:  "xtemplate.controller.watchfs",
+		ID:  "xtemplate.controllers.watchfs",
 		New: func() caddy.Module { return new(watchfsCaddyfile) },
 	}
 }

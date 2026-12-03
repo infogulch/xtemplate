@@ -1,4 +1,4 @@
-package xtemplate_caddy
+package caddy
 
 import (
 	"encoding/json"
@@ -9,7 +9,7 @@ import (
 )
 
 // CaddyfileBlockParser is implemented by Caddy modules in the
-// "xtemplate.providers.*" and "xtemplate.controller.*" namespaces that want to
+// "xtemplate.providers.*" and "xtemplate.controllers.*" namespaces that want to
 // expose Caddyfile block syntax. ParseCaddyfile must return a JSON object
 // containing only the type-specific fields. Reserved keys are injected by the
 // dispatch (providers: "type", plus "name" when a field name argument is given;
@@ -44,7 +44,7 @@ func injectReserved(raw json.RawMessage, inject map[string]any) (json.RawMessage
 // parseCaddyfile. It looks up the named Caddy module, asserts CaddyfileBlockParser,
 // calls ParseCaddyfile, injects "type" (and "name" when <field> is given), and
 // appends to ProvidersRaw.
-func parseProviderBlock(h httpcaddyfile.Helper, t *XTemplateModule) error {
+func parseProviderBlock(h httpcaddyfile.Helper, t *Module) error {
 	if !h.NextArg() {
 		return h.Errf("provider requires a type")
 	}
@@ -87,9 +87,9 @@ func parseProviderBlock(h httpcaddyfile.Helper, t *XTemplateModule) error {
 }
 
 // parseControllerBlock handles a `controller <type> { }` block inside parseCaddyfile.
-// It looks up xtemplate.controller.<type>, asserts CaddyfileBlockParser, injects
+// It looks up xtemplate.controllers.<type>, asserts CaddyfileBlockParser, injects
 // "type", and sets ControllerRaw (one controller per module).
-func parseControllerBlock(h httpcaddyfile.Helper, t *XTemplateModule) error {
+func parseControllerBlock(h httpcaddyfile.Helper, t *Module) error {
 	if !h.NextArg() {
 		return h.Errf("controller requires a type")
 	}
@@ -99,7 +99,7 @@ func parseControllerBlock(h httpcaddyfile.Helper, t *XTemplateModule) error {
 		return h.Errf("only one controller block is allowed")
 	}
 
-	mi, err := caddy.GetModule("xtemplate.controller." + typeName)
+	mi, err := caddy.GetModule("xtemplate.controllers." + typeName)
 	if err != nil {
 		return h.Errf("controller type %q is not available in this build; "+
 			"add it with --with github.com/infogulch/xtemplate/controllers/%s/caddyfile "+
@@ -108,7 +108,7 @@ func parseControllerBlock(h httpcaddyfile.Helper, t *XTemplateModule) error {
 	}
 	parser, ok := mi.New().(CaddyfileBlockParser)
 	if !ok {
-		return h.Errf("module xtemplate.controller.%s does not implement CaddyfileBlockParser", typeName)
+		return h.Errf("module xtemplate.controllers.%s does not implement CaddyfileBlockParser", typeName)
 	}
 
 	raw, err := parser.ParseCaddyfile(h)
