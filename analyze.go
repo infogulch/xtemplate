@@ -107,8 +107,10 @@ func (config Config) Analyze() (_ *Analysis, err error) {
 	config.Minify = &noMinify
 	config.Precompress = nil
 
+	origOnCloseLen := len(config.onClose)
 	defer func() {
-		err = errors.Join(err, onCloseFunc(&config.onClose)())
+		added := config.onClose[origOnCloseLen:]
+		err = errors.Join(err, onCloseFunc(&added)())
 	}()
 
 	if config.TemplateFS == nil {
@@ -276,11 +278,15 @@ func (config Config) Analyze() (_ *Analysis, err error) {
 			return nil
 		}
 
+		cleanPath := path.Clean("/" + path_)
 		contentBytes, err := afero.ReadFile(config.TemplateFS, path_)
 		if err != nil {
+			res.Diagnostics = append(res.Diagnostics, Diagnostic{
+				File:    cleanPath,
+				Message: fmt.Sprintf("could not read template file: %v", err),
+			})
 			return nil
 		}
-		cleanPath := path.Clean("/" + path_)
 		content := string(contentBytes)
 		fa := &FileAnalysis{
 			Path:    cleanPath,

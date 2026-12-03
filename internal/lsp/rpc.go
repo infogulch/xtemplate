@@ -11,7 +11,11 @@ import (
 	"sync"
 )
 
-const maxRPCMessageBytes = 32 << 20 // 32 MiB sanity cap
+const (
+	maxRPCMessageBytes = 32 << 20 // 32 MiB sanity cap
+	maxRPCHeaders      = 64
+	maxRPCHeaderLine   = 8 << 10 // 8 KiB per header line
+)
 
 type rpcRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -61,8 +65,11 @@ func newRPCConn(r io.Reader, w io.Writer) *rpcConn {
 
 func (c *rpcConn) readMessage() ([]byte, error) {
 	contentLength := -1
-	for {
-		line, err := c.r.ReadString('\n')
+	for headers := 0; ; headers++ {
+		if headers > maxRPCHeaders {
+			return nil, fmt.Errorf("too many RPC headers")
+		}
+		line, err := readBoundedLine(c.r, maxRPCHeaderLine)
 		if err != nil {
 			return nil, err
 		}
@@ -90,6 +97,23 @@ func (c *rpcConn) readMessage() ([]byte, error) {
 		return nil, err
 	}
 	return body, nil
+}
+
+func readBoundedLine(r *bufio.Reader, maxLen int) (string, error) {
+	var buf []byte
+	for {
+		chunk, isPrefix, err := r.ReadLine()
+		if err != nil {
+			return "", err
+		}
+		if len(buf)+len(chunk) > maxLen {
+			return "", fmt.Errorf("RPC header line exceeds %d bytes", maxLen)
+		}
+		buf = append(buf, chunk...)
+		if !isPrefix {
+			return string(buf), nil
+		}
+	}
 }
 
 func (c *rpcConn) writeMessage(msg any) error {
