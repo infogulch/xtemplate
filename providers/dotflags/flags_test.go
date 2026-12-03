@@ -43,7 +43,7 @@ func TestFlagsProvider(t *testing.T) {
 		map[string]string{
 			"greet.html": `{{.Flags.Value "greeting"}}`,
 		},
-		dotflags.WithFlags("Flags", map[string]string{"greeting": "hi"}),
+		dotflags.WithFlags(dotflags.DotFlagsConfig{Name: "Flags", Values: map[string]string{"greeting": "hi"}}),
 	)
 
 	w := doRequest(inst, http.MethodGet, "/greet")

@@ -80,7 +80,7 @@ func TestDotSql_Query(t *testing.T) {
 		map[string]string{
 			"count.html": `{{.DB.QueryVal "SELECT count(*) FROM users"}}`,
 		},
-		dotsql.WithSql("DB", db, nil),
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
 	)
 
 	w := doRequest(inst, http.MethodGet, "/count")
@@ -99,7 +99,7 @@ func TestDotSql_QueryRowsStream(t *testing.T) {
 		map[string]string{
 			"names.html": `{{range .DB.QueryRows "SELECT name FROM users ORDER BY name"}}{{.name}},{{end}}`,
 		},
-		dotsql.WithSql("DB", db, nil),
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
 	)
 
 	w := doRequest(inst, http.MethodGet, "/names")
@@ -119,7 +119,7 @@ func TestDotSql_QueryRowsIterationError(t *testing.T) {
 		map[string]string{
 			"boom.html": `{{range .DB.QueryRows "SELECT 1 AS n UNION ALL SELECT abs(-9223372036854775808)"}}{{.n}}{{end}}`,
 		},
-		dotsql.WithSql("DB", db, nil),
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
 	)
 
 	w := doRequest(inst, http.MethodGet, "/boom")
@@ -144,7 +144,7 @@ func TestDotSql_QueryRowWrongCount(t *testing.T) {
 				map[string]string{
 					"row.html": `{{$r := .DB.QueryRow "` + tc.query + `"}}{{$r.name}}`,
 				},
-				dotsql.WithSql("DB", db, nil),
+				dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
 			)
 
 			w := doRequest(inst, http.MethodGet, "/row")
@@ -163,7 +163,7 @@ func TestDotSql_AutoCommit(t *testing.T) {
 		map[string]string{
 			"insert.html": `{{$_ := .DB.Exec "INSERT INTO users (name) VALUES ('carol')"}}ok`,
 		},
-		dotsql.WithSql("DB", db, nil),
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
 	)
 
 	w := doRequest(inst, http.MethodGet, "/insert")
@@ -183,7 +183,7 @@ func TestDotSql_RollbackOnError(t *testing.T) {
 		map[string]string{
 			"fail.html": `{{$_ := .DB.Exec "INSERT INTO users (name) VALUES ('dave')"}}{{failf "boom"}}`,
 		},
-		dotsql.WithSql("DB", db, nil),
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
 	)
 
 	w := doRequest(inst, http.MethodGet, "/fail")
@@ -201,7 +201,7 @@ func TestDotSql_TryQueryRowCatchesStepError(t *testing.T) {
 		map[string]string{
 			"try.html": `{{$r := try .DB "QueryRow" "SELECT abs(-9223372036854775808)"}}{{if $r.OK}}unexpected-ok{{else}}caught-error{{end}}`,
 		},
-		dotsql.WithSql("DB", db, nil),
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
 	)
 
 	w := doRequest(inst, http.MethodGet, "/try")
@@ -219,7 +219,7 @@ func TestDotSql_UnconsumedQueryRowsClosedBeforeCommit(t *testing.T) {
 		map[string]string{
 			"skip.html": `{{$_ := .DB.QueryRows "SELECT name FROM users"}}ok`,
 		},
-		dotsql.WithSql("DB", db, nil),
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
 	)
 
 	w := doRequest(inst, http.MethodGet, "/skip")

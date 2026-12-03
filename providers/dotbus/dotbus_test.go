@@ -79,7 +79,7 @@ func TestDotBus_PublishSubscribeTemplate(t *testing.T) {
 			"index.html": `{{define "SSE /events"}}` +
 				`{{range .Bus.Subscribe "messages"}}{{$.Flush.SendSSE "" .}}{{end}}{{end}}`,
 		},
-		dotbus.WithBus("Bus", 8),
+		dotbus.WithBus(dotbus.DotBusConfig{Name: "Bus", Buffer: 8}),
 	)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -186,7 +186,7 @@ func TestDotBus_WithBusOption(t *testing.T) {
 		map[string]string{
 			"index.html": `{{.Bus.Publish "x" "y"}}ok`,
 		},
-		dotbus.WithBus("Bus", 0),
+		dotbus.WithBus(dotbus.DotBusConfig{Name: "Bus"}),
 	)
 	w := httptest.NewRecorder()
 	inst.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
@@ -205,7 +205,7 @@ func TestDotBus_ReloadIsolatesInstances(t *testing.T) {
 	}
 	cfg, err := xtemplate.New().Options(
 		xtemplate.WithTemplateFS(fs),
-		dotbus.WithBus("Bus", 8),
+		dotbus.WithBus(dotbus.DotBusConfig{Name: "Bus", Buffer: 8}),
 	)
 	if err != nil {
 		t.Fatalf("Options: %v", err)

@@ -32,14 +32,11 @@ func (natsCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, er
 		// nats.Options.Url has no json tag, so the key is the field name "Url".
 		Url string `json:"Url,omitempty"`
 	}
-	type natsConfig struct {
+	type result struct {
 		ConnOptions *connOptions `json:"conn_options,omitempty"`
 	}
-	type result struct {
-		NatsConfig *natsConfig `json:"nats_config,omitempty"`
-	}
 
-	cfg := &natsConfig{}
+	cfg := &result{}
 	for h.NextBlock(1) {
 		switch h.Val() {
 		case "conn_options":
@@ -58,5 +55,5 @@ func (natsCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, er
 			return nil, h.Errf("unknown nats provider option '%s'", h.Val())
 		}
 	}
-	return json.Marshal(result{cfg})
+	return json.Marshal(cfg)
 }

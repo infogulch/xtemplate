@@ -7,21 +7,21 @@
 //   - name (required): dot field name, e.g. "FS" → {{.FS}}
 //   - path: root directory on disk when FS is not injected in Go
 //   - writable (bool, default false): when true, the per-request value is
-//     [DotFsRW] (read methods plus [DotFsRW.ReceiveFiles]); when false, [DotFs]
+//     [DotFSRW] (read methods plus [DotFSRW.ReceiveFiles]); when false, [DotFS]
 //     only and the store is wrapped with [afero.NewReadOnlyFs]
 //
-// Go: [WithFs] (read-only) or [WithFsWritable]. Caddyfile: writable true inside
+// Go: [WithFS]. Caddyfile: writable true inside
 // provider fs … { }.
 //
-// When writable is true, [DotFsConfig.Init] probes that the provider root can
+// When writable is true, [DotFSConfig.Init] probes that the provider root can
 // create and delete a file; instance load fails otherwise. The root itself must
 // be writable (not only a subdirectory). Put auth in front of open upload routes.
 //
-// # Read API ([DotFs] / embedded in [DotFsRW])
+// # Read API ([DotFS] / embedded in [DotFSRW])
 //
 // Read, ReadDir, Open, Stat, Exists, ExistsDir, Chroot.
 //
-// # Upload API ([DotFsRW.ReceiveFiles])
+// # Upload API ([DotFSRW.ReceiveFiles])
 //
 // Template signature: ReceiveFiles dir maxFiles maxBytes → [UploadResult]
 //
@@ -83,45 +83,30 @@ const (
 var bufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 
 func init() {
-	xtemplate.RegisterProvider("fs", func() xtemplate.Provider { return &DotFsConfig{} })
+	xtemplate.RegisterProvider("fs", func() xtemplate.Provider { return &DotFSConfig{} })
 }
 
-// WithFs creates an [xtemplate.Option] that can be used with
-// [xtemplate.Config.Server], [xtemplate.Config.Instance], or [xtemplate.Main]
-// to add a read-only fs dot provider to the config.
-//
-// The given FS is wrapped with [afero.NewReadOnlyFs] during Init. To enable
-// uploads, use [WithFsWritable] or set [DotFsConfig.Writable].
-func WithFs(name string, afs afero.Fs) xtemplate.Option {
-	return withFs(name, afs, false)
+// WithFS creates an [xtemplate.Option] that adds a filesystem dot provider to
+// the config. cfg is copied by value when WithFS is called; each Instance /
+// Reload build gets a fresh [DotFSConfig]. Set either cfg.FS or cfg.Path (or
+// leave both empty to root at "."). Set cfg.Writable to enable [DotFSRW] and
+// [DotFSRW.ReceiveFiles].
+func WithFS(cfg DotFSConfig) xtemplate.Option {
+	return xtemplate.WithProvider(func() xtemplate.Provider {
+		cp := cfg
+		return &cp
+	})
 }
 
-// WithFsWritable is like [WithFs] but enables write/upload methods ([DotFsRW])
-// and runs an Init-time writability probe on the given FS.
-func WithFsWritable(name string, afs afero.Fs) xtemplate.Option {
-	return withFs(name, afs, true)
-}
-
-func withFs(name string, afs afero.Fs, writable bool) xtemplate.Option {
-	return func(c *xtemplate.Config) error {
-		if afs == nil {
-			return fmt.Errorf("cannot create DotFSProvider with null FS with name %s", name)
-		}
-		return xtemplate.WithProvider(func() xtemplate.Provider {
-			return &DotFsConfig{Name: name, FS: afs, Writable: writable}
-		})(c)
-	}
-}
-
-// DotFsConfig configures an xtemplate dot field to provide file system access
+// DotFSConfig configures an xtemplate dot field to provide file system access
 // to templates.
 //
-// When Writable is false (default), the template field is a [DotFs] with
+// When Writable is false (default), the template field is a [DotFS] with
 // read-only methods and the backing FS is wrapped with [afero.NewReadOnlyFs].
-// When Writable is true, the field is a [DotFsRW] that includes [DotFsRW.ReceiveFiles],
+// When Writable is true, the field is a [DotFSRW] that includes [DotFSRW.ReceiveFiles],
 // and Init probes that the root can create and delete files. The provider root
 // must be writable when Writable is true (not only a subdirectory).
-type DotFsConfig struct {
+type DotFSConfig struct {
 	Name     string   `json:"name"`
 	Path     string   `json:"path"`
 	Writable bool     `json:"writable"`
@@ -132,22 +117,22 @@ type DotFsConfig struct {
 }
 
 var (
-	_ xtemplate.DotProvider = &DotFsConfig{}
-	_ xtemplate.Initializer = &DotFsConfig{}
-	_ xtemplate.Finalizer   = &DotFsConfig{}
-	_ xtemplate.Closer      = &DotFsConfig{}
+	_ xtemplate.DotProvider = &DotFSConfig{}
+	_ xtemplate.Initializer = &DotFSConfig{}
+	_ xtemplate.Finalizer   = &DotFSConfig{}
+	_ xtemplate.Closer      = &DotFSConfig{}
 )
 
-func (c *DotFsConfig) FieldName() string { return c.Name }
+func (c *DotFSConfig) FieldName() string { return c.Name }
 
-func (p *DotFsConfig) Prototype() any {
+func (p *DotFSConfig) Prototype() any {
 	if p.Writable {
-		return DotFsRW{}
+		return DotFSRW{}
 	}
-	return DotFs{}
+	return DotFS{}
 }
 
-func (p *DotFsConfig) Init(ctx context.Context) error {
+func (p *DotFSConfig) Init(ctx context.Context) error {
 	if p.FS == nil {
 		dir := p.Path
 		if dir == "" {
@@ -177,14 +162,14 @@ func (p *DotFsConfig) Init(ctx context.Context) error {
 }
 
 // Close releases the underlying [os.Root] handle if one was opened by [Init].
-func (p *DotFsConfig) Close() error {
+func (p *DotFSConfig) Close() error {
 	if p.closeOnce != nil {
 		return p.closeOnce()
 	}
 	return nil
 }
 
-func (p *DotFsConfig) rootHint() string {
+func (p *DotFSConfig) rootHint() string {
 	if p.Path != "" {
 		return p.Path
 	}
@@ -224,16 +209,16 @@ func probeWritable(afs afero.Fs, pathHint string) error {
 	return nil
 }
 
-func (p *DotFsConfig) Value(w http.ResponseWriter, r *http.Request) (any, error) {
-	base := DotFs{
+func (p *DotFSConfig) Value(w http.ResponseWriter, r *http.Request) (any, error) {
+	base := DotFS{
 		fs:     p.FS,
 		log:    xtemplate.Logger(r.Context()),
 		opened: make(map[afero.File]struct{}),
 	}
 	if p.Writable {
 		received := false
-		return DotFsRW{
-			DotFs:    base,
+		return DotFSRW{
+			DotFS:    base,
 			w:        w,
 			r:        r,
 			received: &received,
@@ -242,13 +227,13 @@ func (p *DotFsConfig) Value(w http.ResponseWriter, r *http.Request) (any, error)
 	return base, nil
 }
 
-func (p *DotFsConfig) Finalize(a any, err error) error {
-	var d DotFs
+func (p *DotFSConfig) Finalize(a any, err error) error {
+	var d DotFS
 	switch v := a.(type) {
-	case DotFs:
+	case DotFS:
 		d = v
-	case DotFsRW:
-		d = v.DotFs
+	case DotFSRW:
+		d = v.DotFS
 	default:
 		return err
 	}
@@ -265,10 +250,10 @@ func (p *DotFsConfig) Finalize(a any, err error) error {
 	return err
 }
 
-// DotFs provides read-only template access to a filesystem rooted at a
-// configured path. Write/upload methods are not present; use [DotFsRW] via
+// DotFS provides read-only template access to a filesystem rooted at a
+// configured path. Write/upload methods are not present; use [DotFSRW] via
 // writable: true.
-type DotFs struct {
+type DotFS struct {
 	fs  afero.Fs
 	log *slog.Logger
 	// opened is written without synchronization. This is safe only because
@@ -277,11 +262,11 @@ type DotFs struct {
 	opened map[afero.File]struct{}
 }
 
-// DotFsRW embeds [DotFs] for the shared read method set and adds request-scoped
-// state for [DotFsRW.ReceiveFiles]. Returned when the fs provider is configured
+// DotFSRW embeds [DotFS] for the shared read method set and adds request-scoped
+// state for [DotFSRW.ReceiveFiles]. Returned when the fs provider is configured
 // with writable: true.
-type DotFsRW struct {
-	DotFs
+type DotFSRW struct {
+	DotFS
 	w http.ResponseWriter
 	r *http.Request
 	// received is a pointer so Chroot copies share the one-call-per-request flag.
@@ -289,19 +274,19 @@ type DotFsRW struct {
 }
 
 // Chroot returns a copy of the filesystem with root changed to path.
-func (d DotFs) Chroot(dir string) (DotFs, error) {
+func (d DotFS) Chroot(dir string) (DotFS, error) {
 	clean, err := cleanRelPath(dir)
 	if err != nil {
-		return DotFs{}, fmt.Errorf("failed to chroot to %#v: %w", dir, err)
+		return DotFS{}, fmt.Errorf("failed to chroot to %#v: %w", dir, err)
 	}
 	fi, err := d.fs.Stat(clean)
 	if err != nil {
-		return DotFs{}, fmt.Errorf("failed to chroot to %#v: %w", dir, err)
+		return DotFS{}, fmt.Errorf("failed to chroot to %#v: %w", dir, err)
 	}
 	if !fi.IsDir() {
-		return DotFs{}, fmt.Errorf("failed to chroot to %#v: not a directory", dir)
+		return DotFS{}, fmt.Errorf("failed to chroot to %#v: not a directory", dir)
 	}
-	return DotFs{
+	return DotFS{
 		fs:     &subFS{base: d.fs, prefix: clean},
 		log:    d.log,
 		opened: d.opened,
@@ -311,13 +296,13 @@ func (d DotFs) Chroot(dir string) (DotFs, error) {
 // Chroot returns a copy of the filesystem with root changed to path. The
 // result remains writable under the chroot and shares upload request state
 // with the parent.
-func (d DotFsRW) Chroot(dir string) (DotFsRW, error) {
-	base, err := d.DotFs.Chroot(dir)
+func (d DotFSRW) Chroot(dir string) (DotFSRW, error) {
+	base, err := d.DotFS.Chroot(dir)
 	if err != nil {
-		return DotFsRW{}, err
+		return DotFSRW{}, err
 	}
-	return DotFsRW{
-		DotFs:    base,
+	return DotFSRW{
+		DotFS:    base,
 		w:        d.w,
 		r:        d.r,
 		received: d.received,
@@ -326,7 +311,7 @@ func (d DotFsRW) Chroot(dir string) (DotFsRW, error) {
 
 // ReadDir reads the directory named by dirname and returns a list of directory
 // entries sorted by filename.
-func (d DotFs) ReadDir(dir string) ([]fs.FileInfo, error) {
+func (d DotFS) ReadDir(dir string) ([]fs.FileInfo, error) {
 	clean, err := cleanRelPath(dir)
 	if err != nil {
 		return nil, err
@@ -335,7 +320,7 @@ func (d DotFs) ReadDir(dir string) ([]fs.FileInfo, error) {
 }
 
 // Exists returns true if filename can be opened successfully.
-func (d DotFs) Exists(filename string) bool {
+func (d DotFS) Exists(filename string) bool {
 	clean, err := cleanRelPath(filename)
 	if err != nil {
 		return false
@@ -345,7 +330,7 @@ func (d DotFs) Exists(filename string) bool {
 }
 
 // ExistsDir returns true if dirname exists and is a directory.
-func (d DotFs) ExistsDir(dirname string) bool {
+func (d DotFS) ExistsDir(dirname string) bool {
 	clean, err := cleanRelPath(dirname)
 	if err != nil {
 		return false
@@ -358,7 +343,7 @@ func (d DotFs) ExistsDir(dirname string) bool {
 //
 // Note: if you intend to read the file afterwards, calling .Open instead may
 // be more efficient.
-func (d DotFs) Stat(filename string) (fs.FileInfo, error) {
+func (d DotFS) Stat(filename string) (fs.FileInfo, error) {
 	clean, err := cleanRelPath(filename)
 	if err != nil {
 		return nil, err
@@ -367,7 +352,7 @@ func (d DotFs) Stat(filename string) (fs.FileInfo, error) {
 }
 
 // Read returns the contents of a filename relative to the FS root as a string.
-func (d DotFs) Read(name string) (string, error) {
+func (d DotFS) Read(name string) (string, error) {
 	clean, err := cleanRelPath(name)
 	if err != nil {
 		return "", err
@@ -408,7 +393,7 @@ func (d DotFs) Read(name string) (string, error) {
 }
 
 // Open opens the named file and tracks it for cleanup at end-of-request.
-func (d DotFs) Open(filename string) (afero.File, error) {
+func (d DotFS) Open(filename string) (afero.File, error) {
 	clean, err := cleanRelPath(filename)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file at path %#v: %w", filename, err)

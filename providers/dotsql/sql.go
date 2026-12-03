@@ -16,50 +16,53 @@ import (
 )
 
 func init() {
-	xtemplate.RegisterProvider("sql", func() xtemplate.Provider { return &DotSqlConfig{} })
+	xtemplate.RegisterProvider("sql", func() xtemplate.Provider { return &DotSQLConfig{} })
 }
 
-// WithSql adds a SQL provider that uses the injected *sql.DB (not closed by
-// the provider). Each Instance / Reload build gets a fresh [DotSqlConfig];
-// the DB handle is shared intentionally.
-func WithSql(name string, db *sql.DB, opt *sql.TxOptions) xtemplate.Option {
+// WithSQL creates an [xtemplate.Option] that adds a SQL dot provider to the
+// config. cfg is copied by value when WithSQL is called; each Instance / Reload
+// build gets a fresh [DotSQLConfig]. When cfg.DB is set, the injected handle is
+// shared intentionally and not closed on instance retire; otherwise Driver and
+// ConnStr are opened on Init and closed on Close.
+func WithSQL(cfg DotSQLConfig) xtemplate.Option {
 	return func(c *xtemplate.Config) error {
-		if db == nil {
-			return fmt.Errorf("cannot create database provider with nil sql.DB. name: %s", name)
+		if cfg.DB == nil && (cfg.Driver == "" || cfg.ConnStr == "") {
+			return fmt.Errorf("dotsql: provider %q requires either DB or both Driver and ConnStr", cfg.Name)
 		}
 		return xtemplate.WithProvider(func() xtemplate.Provider {
-			return &DotSqlConfig{Name: name, DB: db, TxOptions: opt}
+			cp := cfg
+			return &cp
 		})(c)
 	}
 }
 
-type DotSqlConfig struct {
-	*sql.DB        `json:"-"`
-	*sql.TxOptions `json:"-"`
-	Name           string `json:"name"`
-	Driver         string `json:"driver"`
-	Connstr        string `json:"connstr"`
-	MaxOpenConns   int    `json:"max_open_conns"`
+type DotSQLConfig struct {
+	DB           *sql.DB        `json:"-"`
+	TxOptions    *sql.TxOptions `json:"-"`
+	Name         string         `json:"name"`
+	Driver       string         `json:"driver"`
+	ConnStr      string         `json:"connstr"`
+	MaxOpenConns int            `json:"max_open_conns"`
 
-	// closeOnce closes DB when Init opened it via Driver/Connstr.
+	// closeOnce closes DB when Init opened it via Driver/ConnStr.
 	// Injected DBs leave closeOnce nil and are not closed.
 	closeOnce func() error
 }
 
 var (
-	_ xtemplate.DotProvider = &DotSqlConfig{}
-	_ xtemplate.Initializer = &DotSqlConfig{}
-	_ xtemplate.Finalizer   = &DotSqlConfig{}
-	_ xtemplate.Closer      = &DotSqlConfig{}
+	_ xtemplate.DotProvider = &DotSQLConfig{}
+	_ xtemplate.Initializer = &DotSQLConfig{}
+	_ xtemplate.Finalizer   = &DotSQLConfig{}
+	_ xtemplate.Closer      = &DotSQLConfig{}
 )
 
-func (d *DotSqlConfig) FieldName() string { return d.Name }
-func (d *DotSqlConfig) Prototype() any    { return &DotSql{} }
-func (d *DotSqlConfig) Init(ctx context.Context) error {
+func (d *DotSQLConfig) FieldName() string { return d.Name }
+func (d *DotSQLConfig) Prototype() any    { return &DotSQL{} }
+func (d *DotSQLConfig) Init(ctx context.Context) error {
 	if d.DB != nil {
 		return nil
 	}
-	db, err := sql.Open(d.Driver, d.Connstr)
+	db, err := sql.Open(d.Driver, d.ConnStr)
 	if err != nil {
 		return fmt.Errorf("failed to open database with driver name '%s': %w", d.Driver, err)
 	}
@@ -72,30 +75,30 @@ func (d *DotSqlConfig) Init(ctx context.Context) error {
 	d.closeOnce = sync.OnceValue(db.Close)
 	return nil
 }
-func (d *DotSqlConfig) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return &DotSql{db: d.DB, log: xtemplate.Logger(r.Context()), ctx: r.Context(), opt: d.TxOptions}, nil
+func (d *DotSQLConfig) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return &DotSQL{db: d.DB, log: xtemplate.Logger(r.Context()), ctx: r.Context(), opt: d.TxOptions}, nil
 }
-func (dp *DotSqlConfig) Finalize(v any, err error) error {
-	d := v.(*DotSql)
+func (dp *DotSQLConfig) Finalize(v any, err error) error {
+	d := v.(*DotSQL)
 	if err != nil {
 		return errors.Join(err, d.rollback())
 	}
 	return errors.Join(err, d.commit())
 }
-func (d *DotSqlConfig) Close() error {
+func (d *DotSQLConfig) Close() error {
 	if d.closeOnce != nil {
 		return d.closeOnce()
 	}
 	return nil
 }
 
-// DotSql is used to create a dot field value that can query a SQL database. When
+// DotSQL is used to create a dot field value that can query a SQL database. When
 // any of its statement executing methods are called, it creates a new
 // transaction. When template execution finishes, if there were no errors it
 // automatically commits any uncommitted transactions remaining after template
 // execution completes, but if there were errors then it calls rollback on the
 // transaction.
-type DotSql struct {
+type DotSQL struct {
 	db       *sql.DB
 	log      *slog.Logger
 	ctx      context.Context
@@ -104,14 +107,14 @@ type DotSql struct {
 	openRows map[*sql.Rows]struct{}
 }
 
-func (c *DotSql) closeOpenRows() {
+func (c *DotSQL) closeOpenRows() {
 	for r := range c.openRows {
 		_ = r.Close()
 		delete(c.openRows, r)
 	}
 }
 
-func (d *DotSql) makeTx() (err error) {
+func (d *DotSQL) makeTx() (err error) {
 	if d.tx == nil {
 		d.tx, err = d.db.BeginTx(d.ctx, d.opt)
 	}
@@ -121,7 +124,7 @@ func (d *DotSql) makeTx() (err error) {
 // Exec executes a statement with parameters and returns the raw [sql.Result].
 // Note: this can be a bit difficult to use inside a template, consider using
 // other methods that provide easier to use return values.
-func (c *DotSql) Exec(query string, params ...any) (result sql.Result, err error) {
+func (c *DotSQL) Exec(query string, params ...any) (result sql.Result, err error) {
 	if err = c.makeTx(); err != nil {
 		return
 	}
@@ -144,7 +147,7 @@ func (c *DotSql) Exec(query string, params ...any) (result sql.Result, err error
 // via panic(template.ExecError{...}); the template engine recovers these and
 // returns them from template execution, aborting it just like a normal error
 // return would.
-func (c *DotSql) QueryRows(query string, params ...any) (iter.Seq[map[string]any], error) {
+func (c *DotSQL) QueryRows(query string, params ...any) (iter.Seq[map[string]any], error) {
 	if err := c.makeTx(); err != nil {
 		return nil, err
 	}
@@ -206,7 +209,7 @@ func (c *DotSql) QueryRows(query string, params ...any) (iter.Seq[map[string]any
 
 // QueryRow executes a query, which must return one row, and returns it as a
 // map[string]any.
-func (c *DotSql) QueryRow(query string, params ...any) (row map[string]any, err error) {
+func (c *DotSQL) QueryRow(query string, params ...any) (row map[string]any, err error) {
 	if err = c.makeTx(); err != nil {
 		return nil, err
 	}
@@ -256,7 +259,7 @@ func (c *DotSql) QueryRow(query string, params ...any) (row map[string]any, err 
 
 // QueryVal executes a query, which must return one row with one column, and
 // returns the value of the column.
-func (c *DotSql) QueryVal(query string, params ...any) (any, error) {
+func (c *DotSQL) QueryVal(query string, params ...any) (any, error) {
 	row, err := c.QueryRow(query, params...)
 	if err != nil {
 		return nil, err
@@ -270,14 +273,14 @@ func (c *DotSql) QueryVal(query string, params ...any) (any, error) {
 	panic("impossible condition")
 }
 
-// Commit manually commits any implicit transactions opened by this DotSql. This
+// Commit manually commits any implicit transactions opened by this DotSQL. This
 // is called automatically if there were no errors at the end of template
 // execution.
-func (c *DotSql) Commit() (string, error) {
+func (c *DotSQL) Commit() (string, error) {
 	return "", c.commit()
 }
 
-func (c *DotSql) commit() error {
+func (c *DotSQL) commit() error {
 	c.closeOpenRows()
 	if c.tx != nil {
 		err := c.tx.Commit()
@@ -291,11 +294,11 @@ func (c *DotSql) commit() error {
 // Rollback manually rolls back any implicit transactions opened by this DotSql.
 // This is called automatically if there were any errors that occurred during
 // template execution.
-func (c *DotSql) Rollback() (string, error) {
+func (c *DotSQL) Rollback() (string, error) {
 	return "", c.rollback()
 }
 
-func (c *DotSql) rollback() error {
+func (c *DotSQL) rollback() error {
 	c.closeOpenRows()
 	if c.tx != nil {
 		err := c.tx.Rollback()

@@ -13,7 +13,7 @@ func (*DotAuthzConfig) Docs() xtemplate.ProviderDocs {
 		Members: map[string]xtemplate.MemberDoc{
 			"Can":     {Signature: "Can(method, path string) (bool, error)", Doc: "Can reports whether the current user is authorized to perform method on path,\nusing the exact same rules, role hierarchy, and SQL/hook checks enforced by\nthe HTTP middleware."},
 			"HasRole": {Signature: "HasRole(role string) bool", Doc: "HasRole reports whether the current user holds role (directly or via role\nhierarchy)."},
-			"Require": {Signature: "Require(method, path string) (string, error)", Doc: "Require verifies that the current user is authorized for method on path.\nReturns \"\" on success, or an [xtemplate.ErrorStatus] (401 for anonymous, 403\nfor authenticated) on denial so buffered template handlers emit the right\nHTTP status code."},
+			"Require": {Signature: "Require(method, path string) (string, error)", Doc: "Require verifies that the current user is authorized for method on path.\nReturns \"\" on success, or an [xtemplate.StatusError] (401 for anonymous, 403\nfor authenticated) on denial so buffered template handlers emit the right\nHTTP status code."},
 			"Roles":   {Signature: "Roles []string", Doc: "Roles are the user's effective static roles (expanded through the role hierarchy)."},
 			"User":    {Signature: "User string", Doc: "User is the authenticated user ID, or \"\" if anonymous / untrusted proxy."},
 		},

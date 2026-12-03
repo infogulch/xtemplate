@@ -19,11 +19,12 @@ func init() {
 }
 
 // WithBus creates an [xtemplate.Option] that adds a bus dot provider.
-// buffer is the per-subscriber channel capacity; 0 means [DefaultBuffer].
-// Each Instance / Reload build gets a fresh [DotBusConfig] and bus.
-func WithBus(name string, buffer int) xtemplate.Option {
+// cfg is copied by value when WithBus is called; each Instance / Reload build
+// gets a fresh [DotBusConfig] and bus. Buffer 0 means [DefaultBuffer].
+func WithBus(cfg DotBusConfig) xtemplate.Option {
 	return xtemplate.WithProvider(func() xtemplate.Provider {
-		return &DotBusConfig{Name: name, Buffer: buffer}
+		cp := cfg
+		return &cp
 	})
 }
 

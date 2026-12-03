@@ -415,7 +415,7 @@ edited:{{.Req.PathValue "id"}}
 		Name:           "Auth",
 		TrustedProxies: []string{"127.0.0.1"},
 		Driver:         "sqlite3",
-		Connstr:        "file:" + dbPath,
+		ConnStr:        "file:" + dbPath,
 		UserRoles: map[string][]string{
 			"admin1": {"admin"},
 		},
@@ -590,11 +590,11 @@ func TestValidationErrorsOffline(t *testing.T) {
 			},
 		},
 		"role_query without allow": {
-			cfg:   dotauthz.DotAuthzConfig{Name: "Auth", Driver: "sqlite3", Connstr: "file::memory:"},
+			cfg:   dotauthz.DotAuthzConfig{Name: "Auth", Driver: "sqlite3", ConnStr: "file::memory:"},
 			files: map[string]string{"index.html": `{{meta "authz" "role_query SELECT 'admin'"}}ok`},
 		},
 		"unknown param name": {
-			cfg: dotauthz.DotAuthzConfig{Name: "Auth", Driver: "sqlite3", Connstr: "file::memory:"},
+			cfg: dotauthz.DotAuthzConfig{Name: "Auth", Driver: "sqlite3", ConnStr: "file::memory:"},
 			files: map[string]string{
 				".r.html": `{{define "GET /items/{id}"}}{{meta "authz" "query SELECT 1" "params wrong"}}ok{{end}}`,
 			},
@@ -620,7 +620,7 @@ func TestValidationErrorsOffline(t *testing.T) {
 			files: map[string]string{"index.html": `{{meta "authz" "authenticated" "allow admin"}}ok`},
 		},
 		"authenticated combined with query": {
-			cfg:   dotauthz.DotAuthzConfig{Name: "Auth", Driver: "sqlite3", Connstr: "file::memory:"},
+			cfg:   dotauthz.DotAuthzConfig{Name: "Auth", Driver: "sqlite3", ConnStr: "file::memory:"},
 			files: map[string]string{"index.html": `{{meta "authz" "authenticated" "query SELECT 1"}}ok`},
 		},
 		"invalid ipv4-mapped ipv6 cidr": {

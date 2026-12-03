@@ -20,7 +20,7 @@ import (
 	"github.com/spf13/afero"
 )
 
-// UploadResult is returned by [DotFsRW.ReceiveFiles] for template use
+// UploadResult is returned by [DotFSRW.ReceiveFiles] for template use
 // (redirect, DB insert) without reading upload.json.
 type UploadResult struct {
 	Dir   string
@@ -68,7 +68,7 @@ type uploadManifestFile struct {
 //
 // See the package doc for limits, layout, extension rules, call order, and
 // security notes. Template signature: ReceiveFiles dir maxFiles maxBytes → UploadResult.
-func (d DotFsRW) ReceiveFiles(dir string, maxFiles, maxBytes int) (UploadResult, error) {
+func (d DotFSRW) ReceiveFiles(dir string, maxFiles int, maxBytes int64) (UploadResult, error) {
 	var (
 		nFiles     int
 		totalBytes int64
@@ -138,7 +138,7 @@ func (d DotFsRW) ReceiveFiles(dir string, maxFiles, maxBytes int) (UploadResult,
 	// the first attempt errors after this point. Pointer so Chroot shares it.
 	*d.received = true
 
-	r.Body = http.MaxBytesReader(w, r.Body, int64(maxBytes))
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	mr, err := r.MultipartReader()
 	if err != nil {
 		return fail(clientErr(fmt.Errorf("ReceiveFiles: not a multipart request: %w", err)))
@@ -190,7 +190,7 @@ func (d DotFsRW) ReceiveFiles(dir string, maxFiles, maxBytes int) (UploadResult,
 
 		// Empty client filename: treat as non-file field (do not store).
 		if filename == "" {
-			val, err := readPartString(part, int64(maxBytes))
+			val, err := readPartString(part, maxBytes)
 			_ = part.Close()
 			if err != nil {
 				return fail(mapBodyErr(fmt.Errorf("ReceiveFiles: read field %q: %w", formName, err)))
@@ -252,7 +252,7 @@ func (d DotFsRW) ReceiveFiles(dir string, maxFiles, maxBytes int) (UploadResult,
 		Dir:        reqDir,
 		Limits: uploadManifestLimits{
 			MaxFiles: maxFiles,
-			MaxBytes: int64(maxBytes),
+			MaxBytes: maxBytes,
 		},
 		TotalBytes: totalBytes,
 		Files:      manifestFiles,

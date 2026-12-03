@@ -229,8 +229,8 @@ func TestLSP_DiagnosticsCompletionHoverDefRefsSymbols(t *testing.T) {
 			"other.html": otherHTML,
 			".part.html": partHTML,
 		},
-		xtemplate.WithProvider(func() xtemplate.Provider { return &dotsql.DotSqlConfig{Name: "DB"} }),
-		dotfs.WithFs("FS", afero.NewMemMapFs()),
+		xtemplate.WithProvider(func() xtemplate.Provider { return &dotsql.DotSQLConfig{Name: "DB"} }),
+		dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: afero.NewMemMapFs()}),
 		dotauthz.WithAuthz(dotauthz.DotAuthzConfig{Name: "Authz"}),
 	)
 
@@ -430,7 +430,7 @@ func TestLSP_WhitespaceMaskingWithScopeAndWritableFS(t *testing.T) {
 		map[string]string{
 			"index.html": "{{with .Req}}\n  {{.Read\n{{end}}\n",
 		},
-		dotfs.WithFsWritable("FS", afero.NewMemMapFs()),
+		dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: afero.NewMemMapFs(), Writable: true}),
 	)
 	indexURI := fileURI(filepath.Join(tplDir, "index.html"))
 
@@ -481,18 +481,18 @@ func TestLSP_LocalVarRelativeTemplateAndFuncCompletions(t *testing.T) {
 			"sub/page.html": "{{$db := .DB}}\n{{$db.QueryVal \"SELECT 1\"}}\n{{.X.Template \"./.chip.html\" .}}\n{{upper \"hi\"}}\n",
 			"sub/.chip.html": "<b>chip</b>",
 		},
-		xtemplate.WithProvider(func() xtemplate.Provider { return &dotsql.DotSqlConfig{Name: "DB"} }),
+		xtemplate.WithProvider(func() xtemplate.Provider { return &dotsql.DotSQLConfig{Name: "DB"} }),
 	)
 	pageURI := fileURI(filepath.Join(tplDir, "sub", "page.html"))
 
-	// Hover on `$db` local variable shows `*dotsql.DotSql`.
+	// Hover on `$db` local variable shows `*dotsql.DotSQL`.
 	var hov *lsp.Hover
 	tc.call("textDocument/hover", lsp.TextDocumentPositionParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: pageURI},
 		Position:     lsp.Position{Line: 1, Character: 3},
 	}, &hov)
-	if hov == nil || !strings.Contains(hov.Contents.Value, "DotSql") {
-		t.Fatalf("hover on $db = %+v, want DotSql", hov)
+	if hov == nil || !strings.Contains(hov.Contents.Value, "DotSQL") {
+		t.Fatalf("hover on $db = %+v, want DotSQL", hov)
 	}
 
 	// Hover on Sprout func `upper` shows its reflect signature.

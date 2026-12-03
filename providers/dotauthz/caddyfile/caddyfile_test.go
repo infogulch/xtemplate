@@ -51,8 +51,8 @@ func TestAuthzCaddyfile_HappyPath(t *testing.T) {
 	if !slices.Equal(got.TrustedProxies, []string{"127.0.0.1", "::1", "10.0.0.0/8"}) {
 		t.Errorf("trusted_proxies = %v", got.TrustedProxies)
 	}
-	if got.Driver != "sqlite3" || got.Connstr != "file:./app.sqlite" {
-		t.Errorf("db = %q / %q", got.Driver, got.Connstr)
+	if got.Driver != "sqlite3" || got.ConnStr != "file:./app.sqlite" {
+		t.Errorf("db = %q / %q", got.Driver, got.ConnStr)
 	}
 	if !slices.Equal(got.UserRoles["alice"], []string{"admin"}) {
 		t.Errorf("user_roles = %v", got.UserRoles)

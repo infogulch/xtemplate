@@ -60,7 +60,7 @@ func TestDirProvider(t *testing.T) {
 		map[string]string{
 			"read.html": `{{.Files.Read "message.txt"}}`,
 		},
-		dotfs.WithFs("Files", dataFS),
+		dotfs.WithFS(dotfs.DotFSConfig{Name: "Files", FS: dataFS}),
 	)
 
 	w := doRequest(inst, http.MethodGet, "/read")
@@ -74,7 +74,7 @@ func TestDirProvider(t *testing.T) {
 
 func TestInit_WritableProbeSucceedsAndNoLeftover(t *testing.T) {
 	mem := afero.NewMemMapFs()
-	cfg := &dotfs.DotFsConfig{Name: "FS", FS: mem, Writable: true}
+	cfg := &dotfs.DotFSConfig{Name: "FS", FS: mem, Writable: true}
 	if err := cfg.Init(context.Background()); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestInit_WritableProbeSucceedsAndNoLeftover(t *testing.T) {
 func TestInit_WritableWithReadOnlyFsFails(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	ro := afero.NewReadOnlyFs(mem)
-	cfg := &dotfs.DotFsConfig{Name: "FS", FS: ro, Writable: true}
+	cfg := &dotfs.DotFSConfig{Name: "FS", FS: ro, Writable: true}
 	err := cfg.Init(context.Background())
 	if err == nil {
 		t.Fatal("Init: expected error for ReadOnlyFs with writable:true")
@@ -105,7 +105,7 @@ func TestInit_WritableWithReadOnlyFsFails(t *testing.T) {
 func TestInit_NonWritableWrapsReadOnly(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	_ = afero.WriteFile(mem, "a.txt", []byte("x"), 0644)
-	cfg := &dotfs.DotFsConfig{Name: "FS", FS: mem, Writable: false}
+	cfg := &dotfs.DotFSConfig{Name: "FS", FS: mem, Writable: false}
 	if err := cfg.Init(context.Background()); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestWritableFalse_ReceiveFilesUnknownField(t *testing.T) {
 	})
 	cfg, err := xtemplate.New().Options(
 		xtemplate.WithTemplateFS(tplFS),
-		dotfs.WithFs("FS", dataFS),
+		dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: dataFS}),
 	)
 	if err != nil {
 		t.Fatalf("Options: %v", err)
@@ -151,7 +151,7 @@ stored={{(index $u.Files 0).StoredName}}
 orig={{(index $u.Files 0).OriginalName}}
 {{end}}`,
 		},
-		dotfs.WithFsWritable("FS", dataFS),
+		dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: dataFS, Writable: true}),
 	)
 
 	body, ctype := multipartBody(t,
@@ -258,7 +258,7 @@ func TestReceiveFiles_ExtensionPolicy(t *testing.T) {
 				map[string]string{
 					"routes.html": `{{define "POST /upload"}}{{$u := .FS.ReceiveFiles "up" 5 10000}}{{(index $u.Files 0).StoredName}}{{end}}`,
 				},
-				dotfs.WithFsWritable("FS", dataFS),
+				dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: dataFS, Writable: true}),
 			)
 			body, ctype := multipartBody(t, nil, []filePart{{field: "f", name: tc.orig, data: []byte("d")}})
 			w := postUpload(inst, body, ctype)
@@ -279,7 +279,7 @@ func TestReceiveFiles_TooManyFiles(t *testing.T) {
 		map[string]string{
 			"routes.html": `{{define "POST /upload"}}{{.FS.ReceiveFiles "up" 1 10000}}{{end}}`,
 		},
-		dotfs.WithFsWritable("FS", dataFS),
+		dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: dataFS, Writable: true}),
 	)
 	body, ctype := multipartBody(t, nil, []filePart{
 		{field: "a", name: "a.txt", data: []byte("1")},
@@ -300,7 +300,7 @@ func TestReceiveFiles_OversizeBody(t *testing.T) {
 		map[string]string{
 			"routes.html": `{{define "POST /upload"}}{{.FS.ReceiveFiles "up" 10 32}}{{end}}`,
 		},
-		dotfs.WithFsWritable("FS", dataFS),
+		dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: dataFS, Writable: true}),
 	)
 	big := bytes.Repeat([]byte("x"), 1000)
 	body, ctype := multipartBody(t, nil, []filePart{{field: "f", name: "big.bin", data: big}})
@@ -319,7 +319,7 @@ func TestReceiveFiles_DoubleCall(t *testing.T) {
 {{.FS.ReceiveFiles "up" 10 10000}}
 {{end}}`,
 		},
-		dotfs.WithFsWritable("FS", dataFS),
+		dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: dataFS, Writable: true}),
 	)
 	body, ctype := multipartBody(t, map[string]string{"t": "1"}, []filePart{{field: "f", name: "a.txt", data: []byte("hi")}})
 	w := postUpload(inst, body, ctype)
@@ -334,7 +334,7 @@ func TestReceiveFiles_NonMultipart(t *testing.T) {
 		map[string]string{
 			"routes.html": `{{define "POST /upload"}}{{.FS.ReceiveFiles "up" 10 10000}}{{end}}`,
 		},
-		dotfs.WithFsWritable("FS", dataFS),
+		dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: dataFS, Writable: true}),
 	)
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/upload", strings.NewReader("x=y"))
@@ -355,7 +355,7 @@ func TestReceiveFiles_MidStreamFailureCleansUp(t *testing.T) {
 		map[string]string{
 			"routes.html": `{{define "POST /upload"}}{{.FS.ReceiveFiles "up" 10 10000}}{{end}}`,
 		},
-		dotfs.WithFsWritable("FS", ffs),
+		dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: ffs, Writable: true}),
 	)
 	body, ctype := multipartBody(t, nil, []filePart{{field: "f", name: "a.txt", data: []byte("hi")}})
 	w := postUpload(inst, body, ctype)
@@ -396,7 +396,7 @@ func TestConfinement_OSRootAndChroot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &dotfs.DotFsConfig{Name: "FS", Path: rootDir}
+	cfg := &dotfs.DotFSConfig{Name: "FS", Path: rootDir}
 	if err := cfg.Init(context.Background()); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
@@ -415,7 +415,7 @@ func TestConfinement_OSRootAndChroot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Value: %v", err)
 	}
-	d := val.(dotfs.DotFs)
+	d := val.(dotfs.DotFS)
 
 	// Valid read works.
 	if got, err := d.Read("ok.txt"); err != nil || got != "ok" {
@@ -461,7 +461,7 @@ func TestConfinement_DotPath(t *testing.T) {
 	}
 	t.Chdir(work)
 
-	cfg := &dotfs.DotFsConfig{Name: "FS", Path: "."}
+	cfg := &dotfs.DotFSConfig{Name: "FS", Path: "."}
 	if err := cfg.Init(context.Background()); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
@@ -471,7 +471,7 @@ func TestConfinement_DotPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := val.(dotfs.DotFs)
+	d := val.(dotfs.DotFS)
 	if _, err := d.Read("../outside.txt"); err == nil {
 		t.Fatal("expected ../outside.txt escape on Path='.' to fail")
 	}

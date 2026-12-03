@@ -52,11 +52,11 @@ func run() error {
 	}
 
 	targets := []providerTarget{
-		{dir: "providers/dotsql", pkg: "dotsql", configType: "DotSqlConfig", valueTypes: []string{"DotSql"}},
-		{dir: "providers/dotfs", pkg: "dotfs", configType: "DotFsConfig", valueTypes: []string{"DotFs", "DotFsRW"}, writable: true},
+		{dir: "providers/dotsql", pkg: "dotsql", configType: "DotSQLConfig", valueTypes: []string{"DotSQL"}},
+		{dir: "providers/dotfs", pkg: "dotfs", configType: "DotFSConfig", valueTypes: []string{"DotFS", "DotFSRW"}, writable: true},
 		{dir: "providers/dotflags", pkg: "dotflags", configType: "DotFlagsConfig", valueTypes: []string{"DotFlags"}},
 		{dir: "providers/dotbus", pkg: "dotbus", configType: "DotBusConfig", valueTypes: []string{"DotBus"}},
-		{dir: "providers/dotnats", pkg: "dotnats", configType: "DotNatsConfig", valueTypes: []string{"DotNats"}},
+		{dir: "providers/dotnats", pkg: "dotnats", configType: "DotNATSConfig", valueTypes: []string{"DotNATS"}},
 		{dir: "providers/dotsmtp", pkg: "dotsmtp", configType: "DotSMTPConfig", valueTypes: []string{"DotSMTP"}},
 		{
 			dir:        "providers/dotauthz",

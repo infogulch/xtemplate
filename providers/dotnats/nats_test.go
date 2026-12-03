@@ -95,7 +95,7 @@ func TestDotNats_RequestAndPublish(t *testing.T) {
 			"req.html": `{{$m := .Nats.Request "echo" "ping"}}{{printf "%s" $m.Data}}`,
 			"pub.html": `{{$_ := .Nats.Publish "events" "hello"}}ok`,
 		},
-		dotnats.WithNatsConn("Nats", nc, nil),
+		dotnats.WithNATS(dotnats.DotNATSConfig{Name: "Nats", Conn: nc}),
 	)
 
 	w := doRequest(inst, http.MethodGet, "/req")
@@ -125,7 +125,7 @@ func TestDotNats_SubscribeSSE(t *testing.T) {
 		map[string]string{
 			"index.html": `{{define "SSE /stream"}}{{$.Flush.SendSSE "" "ready"}}{{range .Nats.Subscribe "chat"}}{{$.Flush.SendSSE "" (printf "%s" .Data)}}{{end}}{{end}}ok`,
 		},
-		dotnats.WithNats("Nats", &nats.Options{Url: url}, nil),
+		dotnats.WithNATS(dotnats.DotNATSConfig{Name: "Nats", ConnOptions: &nats.Options{Url: url}}),
 	)
 
 	srv := httptest.NewServer(inst)
@@ -169,7 +169,7 @@ func TestDotNats_JSONConfig(t *testing.T) {
 	url, _ := startTestNats(t)
 
 	cfg := xtemplate.New()
-	raw := `{"providers":[{"type":"nats","name":"Nats","nats_config":{"conn_options":{"Url":"` + url + `"}}}]}`
+	raw := `{"providers":[{"type":"nats","name":"Nats","conn_options":{"Url":"` + url + `"}}]}`
 	if err := json.Unmarshal([]byte(raw), cfg); err != nil {
 		t.Fatalf("Unmarshal: %v", err)
 	}
@@ -203,7 +203,7 @@ func TestDotNats_ReloadIsolatesInstances(t *testing.T) {
 	}
 	cfg, err := xtemplate.New().Options(
 		xtemplate.WithTemplateFS(fs),
-		dotnats.WithNats("Nats", &nats.Options{Url: url}, nil),
+		dotnats.WithNATS(dotnats.DotNATSConfig{Name: "Nats", ConnOptions: &nats.Options{Url: url}}),
 	)
 	if err != nil {
 		t.Fatalf("Options: %v", err)
@@ -235,12 +235,12 @@ func TestDotNats_ReloadIsolatesInstances(t *testing.T) {
 }
 
 func TestDotNats_Errors(t *testing.T) {
-	if _, err := xtemplate.New().Options(dotnats.WithNatsConn("Nats", nil, nil)); err == nil {
-		t.Fatal("expected error for nil *nats.Conn")
+	if _, err := xtemplate.New().Options(dotnats.WithNATS(dotnats.DotNATSConfig{Name: "Nats"})); err == nil {
+		t.Fatal("expected error for missing Conn/ConnOptions")
 	}
 	cfg, err := xtemplate.New().Options(
 		xtemplate.WithTemplateFS(afero.NewMemMapFs()),
-		xtemplate.WithProvider(func() xtemplate.Provider { return &dotnats.DotNatsConfig{Name: "Nats"} }),
+		xtemplate.WithProvider(func() xtemplate.Provider { return &dotnats.DotNATSConfig{Name: "Nats"} }),
 	)
 	if err != nil {
 		t.Fatal(err)

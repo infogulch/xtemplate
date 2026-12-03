@@ -95,10 +95,10 @@ type DotAuthzConfig struct {
 	// UserRoles maps user IDs to static roles (e.g. {"alice": ["admin"]}).
 	UserRoles map[string][]string `json:"user_roles,omitempty"`
 
-	// Driver and Connstr open a SQL database for rule query / role_query checks
+	// Driver and ConnStr open a SQL database for rule query / role_query checks
 	// (e.g. driver "sqlite3", connstr "file:./app.sqlite"). Ignored if DB is set.
 	Driver  string `json:"driver,omitempty"`
-	Connstr string `json:"connstr,omitempty"`
+	ConnStr string `json:"connstr,omitempty"`
 
 	// DB injects an existing *sql.DB from Go (not closed on instance retire).
 	DB *sql.DB `json:"-"`
@@ -203,7 +203,7 @@ func (c *DotAuthzConfig) HandleMeta(routes []xtemplate.RouteInfo) ([]string, err
 			return []string{metaKey}, fmt.Errorf("dotauthz: invalid trusted_proxies entry %q: %w", entry, err)
 		}
 	}
-	if c.DB == nil && ((c.Driver != "") != (c.Connstr != "")) {
+	if c.DB == nil && ((c.Driver != "") != (c.ConnStr != "")) {
 		return []string{metaKey}, fmt.Errorf("dotauthz: both driver and connstr are required when configuring SQL")
 	}
 
@@ -660,7 +660,7 @@ func patternSegmentDepth(pattern string) int {
 }
 
 // Init prepares operational runtime state (trusted proxy prefixes, identity
-// headers) and opens the SQL database if configured via Driver/Connstr.
+// headers) and opens the SQL database if configured via Driver/ConnStr.
 // Rules and roles must already have been compiled by [HandleMeta].
 func (c *DotAuthzConfig) Init(ctx context.Context) error {
 	c.ctxKey = &identityCtxKey{}
@@ -680,11 +680,11 @@ func (c *DotAuthzConfig) Init(ctx context.Context) error {
 		c.trustedPrefixes = append(c.trustedPrefixes, p)
 	}
 
-	if c.DB == nil && (c.Driver != "" || c.Connstr != "") {
-		if c.Driver == "" || c.Connstr == "" {
+	if c.DB == nil && (c.Driver != "" || c.ConnStr != "") {
+		if c.Driver == "" || c.ConnStr == "" {
 			return fmt.Errorf("dotauthz: both driver and connstr are required when configuring SQL")
 		}
-		db, err := sql.Open(c.Driver, c.Connstr)
+		db, err := sql.Open(c.Driver, c.ConnStr)
 		if err != nil {
 			return fmt.Errorf("dotauthz: failed to open database (%s): %w", c.Driver, err)
 		}
