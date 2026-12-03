@@ -123,8 +123,8 @@ func (d DotFsRW) ReceiveFiles(dir string, maxFiles, maxBytes int) (UploadResult,
 	}
 
 	rid := xtemplate.GetRequestId(r.Context())
-	if rid == "" {
-		return fail(fmt.Errorf("ReceiveFiles: failed to get request id: %w", err))
+	if !isSafeRequestID(rid) {
+		return fail(fmt.Errorf("ReceiveFiles: invalid or missing request id %q", rid))
 	}
 
 	reqDir := path.Join(cleanDir, rid)
@@ -144,7 +144,15 @@ func (d DotFsRW) ReceiveFiles(dir string, maxFiles, maxBytes int) (UploadResult,
 		return fail(clientErr(fmt.Errorf("ReceiveFiles: not a multipart request: %w", err)))
 	}
 
-	if err := d.fs.MkdirAll(reqDir, 0o755); err != nil {
+	if cleanDir != "." {
+		if err := d.fs.MkdirAll(cleanDir, 0o755); err != nil {
+			return fail(fmt.Errorf("ReceiveFiles: mkdir %q: %w", cleanDir, err))
+		}
+	}
+	if err := d.fs.Mkdir(reqDir, 0o755); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return fail(fmt.Errorf("ReceiveFiles: request directory %q already exists", reqDir))
+		}
 		return fail(fmt.Errorf("ReceiveFiles: mkdir %q: %w", reqDir, err))
 	}
 
@@ -164,9 +172,6 @@ func (d DotFsRW) ReceiveFiles(dir string, maxFiles, maxBytes int) (UploadResult,
 	ensureForm(r)
 
 	pad := len(strconv.Itoa(maxFiles))
-	if pad < 0 {
-		return fail(fmt.Errorf("ReceiveFiles: invalid maxFiles %d", maxFiles))
-	}
 
 	var files []UploadedFile
 	var manifestFiles []uploadManifestFile
@@ -388,6 +393,19 @@ func mapBodyErr(err error) error {
 		return clientErr(fmt.Errorf("body exceeds maxBytes limit: %w", err))
 	}
 	return err
+}
+
+func isSafeRequestID(rid string) bool {
+	if rid == "" {
+		return false
+	}
+	for i := 0; i < len(rid); i++ {
+		c := rid[i]
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func isNotExist(err error) bool {

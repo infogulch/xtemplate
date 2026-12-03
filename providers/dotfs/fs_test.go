@@ -8,7 +8,9 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -362,6 +364,116 @@ func TestReceiveFiles_MidStreamFailureCleansUp(t *testing.T) {
 	}
 	if ents, err := afero.ReadDir(base, "up"); err == nil && len(ents) != 0 {
 		t.Errorf("expected cleanup of request dir, still have %v", ents)
+	}
+}
+
+func TestConfinement_OSRootAndChroot(t *testing.T) {
+	parent := t.TempDir()
+	rootDir := filepath.Join(parent, "uploads")
+	siblingDir := filepath.Join(parent, "uploads-secret")
+	if err := os.MkdirAll(filepath.Join(rootDir, "public"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(rootDir, "public_secret"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(siblingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rootDir, "ok.txt"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rootDir, "public", "pub.txt"), []byte("pub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rootDir, "public_secret", "key.txt"), []byte("secret-sub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(siblingDir, "key.txt"), []byte("secret-sib"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(siblingDir, "key.txt"), filepath.Join(rootDir, "escape-link.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &dotfs.DotFsConfig{Name: "FS", Path: rootDir}
+	if err := cfg.Init(context.Background()); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := cfg.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+		// Idempotent second Close.
+		if err := cfg.Close(); err != nil {
+			t.Errorf("second Close: %v", err)
+		}
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	val, err := cfg.Value(httptest.NewRecorder(), req)
+	if err != nil {
+		t.Fatalf("Value: %v", err)
+	}
+	d := val.(dotfs.DotFs)
+
+	// Valid read works.
+	if got, err := d.Read("ok.txt"); err != nil || got != "ok" {
+		t.Fatalf("Read(ok.txt) = %q, %v; want ok, nil", got, err)
+	}
+	// Sibling prefix escape blocked.
+	if _, err := d.Read("../uploads-secret/key.txt"); err == nil {
+		t.Fatal("expected sibling escape Read to fail")
+	}
+	// Absolute path blocked.
+	if _, err := d.Read(filepath.Join(siblingDir, "key.txt")); err == nil {
+		t.Fatal("expected absolute path Read to fail")
+	}
+	// Symlink escaping root blocked by os.OpenRoot.
+	if _, err := d.Read("escape-link.txt"); err == nil {
+		t.Fatal("expected symlink escape Read to fail")
+	}
+	// Chroot on a regular file fails.
+	if _, err := d.Chroot("ok.txt"); err == nil {
+		t.Fatal("expected Chroot on regular file to fail")
+	}
+	// Chroot sibling escape blocked.
+	sub, err := d.Chroot("public")
+	if err != nil {
+		t.Fatalf("Chroot(public): %v", err)
+	}
+	if got, err := sub.Read("pub.txt"); err != nil || got != "pub" {
+		t.Fatalf("sub.Read(pub.txt) = %q, %v; want pub, nil", got, err)
+	}
+	if _, err := sub.Read("../public_secret/key.txt"); err == nil {
+		t.Fatal("expected Chroot sibling escape Read to fail")
+	}
+}
+
+func TestConfinement_DotPath(t *testing.T) {
+	parent := t.TempDir()
+	work := filepath.Join(parent, "work")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(parent, "outside.txt"), []byte("nope"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(work)
+
+	cfg := &dotfs.DotFsConfig{Name: "FS", Path: "."}
+	if err := cfg.Init(context.Background()); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	defer func() { _ = cfg.Close() }()
+
+	val, err := cfg.Value(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := val.(dotfs.DotFs)
+	if _, err := d.Read("../outside.txt"); err == nil {
+		t.Fatal("expected ../outside.txt escape on Path='.' to fail")
 	}
 }
 
