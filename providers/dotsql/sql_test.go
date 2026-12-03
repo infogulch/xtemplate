@@ -194,3 +194,40 @@ func TestDotSql_RollbackOnError(t *testing.T) {
 		t.Errorf("row count after rollback = %d, want 2 (insert should have been rolled back)", n)
 	}
 }
+
+func TestDotSql_TryQueryRowCatchesStepError(t *testing.T) {
+	db := newTestDB(t)
+	inst := buildInstance(t,
+		map[string]string{
+			"try.html": `{{$r := try .DB "QueryRow" "SELECT abs(-9223372036854775808)"}}{{if $r.OK}}unexpected-ok{{else}}caught-error{{end}}`,
+		},
+		dotsql.WithSql("DB", db, nil),
+	)
+
+	w := doRequest(inst, http.MethodGet, "/try")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (try should catch QueryRow step error)", w.Code)
+	}
+	if got := strings.TrimSpace(w.Body.String()); got != "caught-error" {
+		t.Errorf("body = %q, want caught-error", got)
+	}
+}
+
+func TestDotSql_UnconsumedQueryRowsClosedBeforeCommit(t *testing.T) {
+	db := newTestDB(t)
+	inst := buildInstance(t,
+		map[string]string{
+			"skip.html": `{{$_ := .DB.QueryRows "SELECT name FROM users"}}ok`,
+		},
+		dotsql.WithSql("DB", db, nil),
+	)
+
+	w := doRequest(inst, http.MethodGet, "/skip")
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "ok" {
+		t.Fatalf("status=%d body=%q, want 200 ok", w.Code, w.Body.String())
+	}
+	// Subsequent request on single-conn SQLite must succeed without locked/busy errors.
+	if n := countUsers(t, db); n != 2 {
+		t.Errorf("countUsers = %d, want 2", n)
+	}
+}

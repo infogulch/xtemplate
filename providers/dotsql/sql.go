@@ -63,7 +63,7 @@ func (d *DotSqlConfig) Init(ctx context.Context) error {
 		return fmt.Errorf("failed to open database with driver name '%s': %w", d.Driver, err)
 	}
 	db.SetMaxOpenConns(d.MaxOpenConns)
-	if err := db.Ping(); err != nil {
+	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return fmt.Errorf("failed to ping database on open: %w", err)
 	}
@@ -72,7 +72,7 @@ func (d *DotSqlConfig) Init(ctx context.Context) error {
 	return nil
 }
 func (d *DotSqlConfig) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return &DotSql{d.DB, xtemplate.GetLogger(r.Context()), r.Context(), d.TxOptions, nil}, nil
+	return &DotSql{db: d.DB, log: xtemplate.GetLogger(r.Context()), ctx: r.Context(), opt: d.TxOptions}, nil
 }
 func (dp *DotSqlConfig) Finalize(v any, err error) error {
 	d := v.(*DotSql)
@@ -98,11 +98,19 @@ func (d *DotSqlConfig) Close() error {
 // execution completes, but if there were errors then it calls rollback on the
 // transaction.
 type DotSql struct {
-	db  *sql.DB
-	log *slog.Logger
-	ctx context.Context
-	opt *sql.TxOptions
-	tx  *sql.Tx
+	db       *sql.DB
+	log      *slog.Logger
+	ctx      context.Context
+	opt      *sql.TxOptions
+	tx       *sql.Tx
+	openRows map[*sql.Rows]struct{}
+}
+
+func (c *DotSql) closeOpenRows() {
+	for r := range c.openRows {
+		_ = r.Close()
+		delete(c.openRows, r)
+	}
 }
 
 func (d *DotSql) makeTx() (err error) {
@@ -124,7 +132,7 @@ func (c *DotSql) Exec(query string, params ...any) (result sql.Result, err error
 		c.log.Debug("Exec", slog.String("query", query), slog.Any("params", params), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
 	}(time.Now())
 
-	return c.tx.Exec(query, params...)
+	return c.tx.ExecContext(c.ctx, query, params...)
 }
 
 // QueryRows executes a query and returns an iterator that yields one
@@ -148,7 +156,7 @@ func (c *DotSql) QueryRows(query string, params ...any) (iter.Seq[map[string]any
 		c.log.Debug("QueryRows", slog.String("query", query), slog.Any("params", params), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
 	}
 
-	result, err := c.tx.Query(query, params...)
+	result, err := c.tx.QueryContext(c.ctx, query, params...)
 	if err != nil {
 		log(err)
 		return nil, fmt.Errorf("failed to execute query: %w", err)
@@ -161,9 +169,15 @@ func (c *DotSql) QueryRows(query string, params ...any) (iter.Seq[map[string]any
 		return nil, err
 	}
 
+	if c.openRows == nil {
+		c.openRows = make(map[*sql.Rows]struct{})
+	}
+	c.openRows[result] = struct{}{}
+
 	return func(yield func(map[string]any) bool) {
 		var err error
 		defer func() {
+			delete(c.openRows, result)
 			_ = result.Close()
 			log(err)
 		}()
@@ -194,22 +208,50 @@ func (c *DotSql) QueryRows(query string, params ...any) (iter.Seq[map[string]any
 
 // QueryRow executes a query, which must return one row, and returns it as a
 // map[string]any.
-func (c *DotSql) QueryRow(query string, params ...any) (map[string]any, error) {
-	rows, err := c.QueryRows(query, params...)
+func (c *DotSql) QueryRow(query string, params ...any) (row map[string]any, err error) {
+	if err = c.makeTx(); err != nil {
+		return nil, err
+	}
+
+	defer func(start time.Time) {
+		c.log.Debug("QueryRow", slog.String("query", query), slog.Any("params", params), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
+	}(time.Now())
+
+	result, err := c.tx.QueryContext(c.ctx, query, params...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to execute query: %w", err)
+	}
+	defer func() { _ = result.Close() }()
+
+	columns, err := result.Columns()
 	if err != nil {
 		return nil, err
 	}
-	var row map[string]any
-	count := 0
-	for r := range rows {
-		count++
-		if count > 1 {
-			return nil, fmt.Errorf("query returned more than 1 row, expected exactly 1 row")
+
+	if !result.Next() {
+		if err := result.Err(); err != nil {
+			return nil, err
 		}
-		row = r
+		return nil, fmt.Errorf("query returned 0 rows, expected exactly 1 row")
 	}
-	if count != 1 {
-		return nil, fmt.Errorf("query returned %d rows, expected exactly 1 row", count)
+
+	n := len(columns)
+	out := make([]any, n)
+	for i := range out {
+		out[i] = new(any)
+	}
+	if err := result.Scan(out...); err != nil {
+		return nil, err
+	}
+	row = make(map[string]any, n)
+	for i, col := range columns {
+		row[col] = *out[i].(*any)
+	}
+	if result.Next() {
+		return nil, fmt.Errorf("query returned more than 1 row, expected exactly 1 row")
+	}
+	if err := result.Err(); err != nil {
+		return nil, err
 	}
 	return row, nil
 }
@@ -238,6 +280,7 @@ func (c *DotSql) Commit() (string, error) {
 }
 
 func (c *DotSql) commit() error {
+	c.closeOpenRows()
 	if c.tx != nil {
 		err := c.tx.Commit()
 		c.log.Debug("commit", slog.Any("error", err))
@@ -255,10 +298,14 @@ func (c *DotSql) Rollback() (string, error) {
 }
 
 func (c *DotSql) rollback() error {
+	c.closeOpenRows()
 	if c.tx != nil {
 		err := c.tx.Rollback()
 		c.log.Debug("rollback", slog.Any("error", err))
 		c.tx = nil
+		if errors.Is(err, sql.ErrTxDone) && c.ctx.Err() != nil {
+			return nil
+		}
 		return err
 	}
 	return nil
