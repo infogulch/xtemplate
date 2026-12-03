@@ -16,7 +16,7 @@ import (
 )
 
 func TestResolveController_Unknown(t *testing.T) {
-	_, err := ResolveController(json.RawMessage(`{"type":"watchfs"}`))
+	_, err := resolveController(json.RawMessage(`{"type":"watchfs"}`))
 	if err == nil {
 		t.Fatal("expected error for unregistered watchfs in core tests")
 	}
@@ -34,9 +34,9 @@ func TestMaterializeController_FromRaw(t *testing.T) {
 	if name != "os" {
 		t.Errorf("name = %q, want os", name)
 	}
-	osCtrl, ok := cfg.Controller.(*OsFsController)
+	osCtrl, ok := cfg.Controller.(*OSController)
 	if !ok {
-		t.Fatalf("Controller = %T, want *OsFsController", cfg.Controller)
+		t.Fatalf("Controller = %T, want *OSController", cfg.Controller)
 	}
 	if osCtrl.Path != "hello" {
 		t.Errorf("Path = %q, want hello", osCtrl.Path)
@@ -55,7 +55,7 @@ func TestMaterializeController_PreferTypeMatchKeepsRaw(t *testing.T) {
 	if name != "os" {
 		t.Errorf("name = %q, want os", name)
 	}
-	osCtrl, ok := cfg.Controller.(*OsFsController)
+	osCtrl, ok := cfg.Controller.(*OSController)
 	if !ok || osCtrl.Path != "from-json" {
 		t.Fatalf("matching prefer should keep raw path, got %T %#v", cfg.Controller, cfg.Controller)
 	}
@@ -93,13 +93,13 @@ func TestMaterializeController_DefaultWhenEmpty(t *testing.T) {
 	if name != "os" {
 		t.Errorf("name = %q, want os", name)
 	}
-	if _, ok := cfg.Controller.(*OsFsController); !ok {
-		t.Errorf("Controller = %T, want *OsFsController", cfg.Controller)
+	if _, ok := cfg.Controller.(*OSController); !ok {
+		t.Errorf("Controller = %T, want *OSController", cfg.Controller)
 	}
 }
 
 func TestMaterializeController_AlreadySetClearsRaw(t *testing.T) {
-	existing := &OsFsController{Path: "keep"}
+	existing := &OSController{Path: "keep"}
 	cfg := &Config{
 		Controller:    existing,
 		ControllerRaw: json.RawMessage(`{"type":"os","path":"ignored"}`),
@@ -119,36 +119,6 @@ func TestMaterializeController_AlreadySetClearsRaw(t *testing.T) {
 	}
 	if existing.Path != "keep" {
 		t.Errorf("Path = %q, want keep", existing.Path)
-	}
-}
-
-func TestCheckLegacyTemplateKeys(t *testing.T) {
-	for _, key := range []string{
-		"templates_dir", "templates_path", "watch_dirs", "watch_template_path",
-		"git_repo", "git_ref", "git_interval",
-	} {
-		err := CheckLegacyTemplateKeys([]byte(`{"` + key + `":"x"}`))
-		if err == nil {
-			t.Errorf("key %s: want error", key)
-			continue
-		}
-		if !strings.Contains(err.Error(), "no longer supported") {
-			t.Errorf("key %s: error %q missing migrate text", key, err)
-		}
-	}
-	// Unknown keys are not banned
-	if err := CheckLegacyTemplateKeys([]byte(`{"bogus_key":1,"minify":true}`)); err != nil {
-		t.Errorf("unknown keys should be ignored by ban-list, got %v", err)
-	}
-}
-
-func TestConfigUnmarshalJSON_BannedKeys(t *testing.T) {
-	var c Config
-	if err := json.Unmarshal([]byte(`{"templates_dir":"x"}`), &c); err == nil {
-		t.Fatal("want ban-list error on Config JSON decode")
-	}
-	if err := json.Unmarshal([]byte(`{"git_repo":"https://example.com/r.git"}`), &c); err == nil {
-		t.Fatal("want ban-list error for git_repo")
 	}
 }
 
@@ -203,7 +173,7 @@ func TestInstance_RequiresTemplateFS(t *testing.T) {
 	// Controller is rejected even when TemplateFS is also set.
 	cfg, err = New().Options(
 		WithTemplateDir(dir),
-		WithController(&OsFsController{Path: dir}),
+		WithController(&OSController{Path: dir}),
 		func(c *Config) error { c.Minify = &f; return nil },
 	)
 	if err != nil {
@@ -443,7 +413,7 @@ func TestServer_FailedReload_KeepsPrevious_RunsOnClose(t *testing.T) {
 func TestWithController_RejectedOnReload(t *testing.T) {
 	srv := buildServer(t, map[string]string{"index.html": "ok"})
 	defer srv.Stop()
-	err := srv.Reload(WithController(&OsFsController{Path: "other"}))
+	err := srv.Reload(WithController(&OSController{Path: "other"}))
 	if err == nil {
 		t.Fatal("Reload(WithController) should error")
 	}

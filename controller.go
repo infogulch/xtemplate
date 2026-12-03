@@ -54,8 +54,8 @@ func unknownControllerType(name string) error {
 	}
 }
 
-// NewController returns a new zero-value ServerController for a registered type name.
-func NewController(name string) (ServerController, error) {
+// newController returns a new zero-value ServerController for a registered type name.
+func newController(name string) (ServerController, error) {
 	ctor, ok := controllerRegistry[name]
 	if !ok {
 		return nil, unknownControllerType(name)
@@ -63,9 +63,9 @@ func NewController(name string) (ServerController, error) {
 	return ctor(), nil
 }
 
-// ControllerTypeFromRaw peeks the "type" field of a controller JSON object.
+// controllerTypeFromRaw peeks the "type" field of a controller JSON object.
 // Empty raw returns ("", nil).
-func ControllerTypeFromRaw(raw json.RawMessage) (string, error) {
+func controllerTypeFromRaw(raw json.RawMessage) (string, error) {
 	if len(raw) == 0 {
 		return "", nil
 	}
@@ -78,17 +78,17 @@ func ControllerTypeFromRaw(raw json.RawMessage) (string, error) {
 	return probe.Type, nil
 }
 
-// ResolveController decodes raw JSON by peeking its "type" field, looking up the
+// resolveController decodes raw JSON by peeking its "type" field, looking up the
 // constructor, and re-decoding into the concrete type.
-func ResolveController(raw json.RawMessage) (ServerController, error) {
-	typ, err := ControllerTypeFromRaw(raw)
+func resolveController(raw json.RawMessage) (ServerController, error) {
+	typ, err := controllerTypeFromRaw(raw)
 	if err != nil {
 		return nil, err
 	}
 	if typ == "" {
 		return nil, fmt.Errorf("xtemplate: controller JSON missing \"type\" field")
 	}
-	s, err := NewController(typ)
+	s, err := newController(typ)
 	if err != nil {
 		return nil, err
 	}
@@ -107,9 +107,9 @@ func ResolveController(raw json.RawMessage) (ServerController, error) {
 //   - When preferType is empty (library/Server), always decode Raw.
 //   - When preferType is non-empty (CLI effective type), decode Raw only if its
 //     type is empty or equals preferType; otherwise discard Raw (CLI type wins).
-//     An empty raw type still attempts decode so ResolveController reports
+//     An empty raw type still attempts decode so resolveController reports
 //     "missing type".
-// If still no Controller, creates NewController(preferType), or
+// If still no Controller, creates newController(preferType), or
 // DefaultControllerType when preferType is empty.
 func (c *Config) MaterializeController(preferType string) (string, error) {
 	if c.Controller != nil {
@@ -118,13 +118,13 @@ func (c *Config) MaterializeController(preferType string) (string, error) {
 	}
 
 	if len(c.ControllerRaw) > 0 {
-		rawType, err := ControllerTypeFromRaw(c.ControllerRaw)
+		rawType, err := controllerTypeFromRaw(c.ControllerRaw)
 		if err != nil {
 			return "", err
 		}
 		useRaw := preferType == "" || rawType == "" || rawType == preferType
 		if useRaw {
-			ctrl, err := ResolveController(c.ControllerRaw)
+			ctrl, err := resolveController(c.ControllerRaw)
 			if err != nil {
 				return "", err
 			}
@@ -139,7 +139,7 @@ func (c *Config) MaterializeController(preferType string) (string, error) {
 	if name == "" {
 		name = DefaultControllerType
 	}
-	ctrl, err := NewController(name)
+	ctrl, err := newController(name)
 	if err != nil {
 		return "", err
 	}

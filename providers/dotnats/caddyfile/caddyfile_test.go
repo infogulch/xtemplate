@@ -33,20 +33,18 @@ func TestNatsCaddyfile_ConnOptions(t *testing.T) {
 		t.Fatalf("ParseCaddyfile: %v", err)
 	}
 	var got struct {
-		NatsConfig struct {
-			ConnOptions *struct {
-				Url string `json:"Url"`
-			} `json:"conn_options"`
-		} `json:"nats_config"`
+		ConnOptions *struct {
+			Url string `json:"Url"`
+		} `json:"conn_options"`
 	}
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if got.NatsConfig.ConnOptions == nil {
+	if got.ConnOptions == nil {
 		t.Fatal("conn_options = nil, want non-nil")
 	}
-	if got.NatsConfig.ConnOptions.Url != "nats://localhost:4222" {
-		t.Errorf("url = %q, want nats://localhost:4222", got.NatsConfig.ConnOptions.Url)
+	if got.ConnOptions.Url != "nats://localhost:4222" {
+		t.Errorf("url = %q, want nats://localhost:4222", got.ConnOptions.Url)
 	}
 }
 
@@ -56,15 +54,13 @@ func TestNatsCaddyfile_EmptyBlock(t *testing.T) {
 		t.Fatalf("ParseCaddyfile: %v", err)
 	}
 	var got struct {
-		NatsConfig struct {
-			ConnOptions interface{} `json:"conn_options"`
-		} `json:"nats_config"`
+		ConnOptions any `json:"conn_options"`
 	}
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if got.NatsConfig.ConnOptions != nil {
-		t.Errorf("conn_options = %v, want nil", got.NatsConfig.ConnOptions)
+	if got.ConnOptions != nil {
+		t.Errorf("conn_options = %v, want nil", got.ConnOptions)
 	}
 }
 

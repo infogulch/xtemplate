@@ -29,14 +29,14 @@ func postBody(inst *Instance, target, contentType, body string) *httptest.Respon
 	return w
 }
 
-func assertErrorStatus(t *testing.T, err error, want int) {
+func assertStatusError(t *testing.T, err error, want int) {
 	t.Helper()
-	var es ErrorStatus
+	var es StatusError
 	if !errors.As(err, &es) {
-		t.Fatalf("error = %v, want ErrorStatus(%d)", err, want)
+		t.Fatalf("error = %v, want StatusError(%d)", err, want)
 	}
 	if int(es) != want {
-		t.Fatalf("ErrorStatus = %d, want %d (err %v)", int(es), want, err)
+		t.Fatalf("StatusError = %d, want %d (err %v)", int(es), want, err)
 	}
 }
 
@@ -115,7 +115,7 @@ func TestDotReq_ReadBody_ExactAndTooLarge(t *testing.T) {
 	if got != "" {
 		t.Errorf("over limit body = %q, want empty", got)
 	}
-	assertErrorStatus(t, err, http.StatusRequestEntityTooLarge)
+	assertStatusError(t, err, http.StatusRequestEntityTooLarge)
 	if err == nil || !strings.Contains(err.Error(), "exceeds limit") {
 		t.Fatalf("over limit error = %v, want a descriptive exceed-limit error", err)
 	}
@@ -146,7 +146,7 @@ func TestDotReq_ReadBody_DefaultLimit(t *testing.T) {
 	}
 
 	_, err = dotReqWithBody(strings.NewReader(exact + "b")).ReadBody()
-	assertErrorStatus(t, err, http.StatusRequestEntityTooLarge)
+	assertStatusError(t, err, http.StatusRequestEntityTooLarge)
 }
 
 func TestDotReq_ReadBody_InvalidArgs(t *testing.T) {
@@ -174,9 +174,9 @@ func TestDotReq_ReadBody_InvalidArgs(t *testing.T) {
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("error = %q, want it to contain %q", err.Error(), tc.want)
 			}
-			var es ErrorStatus
+			var es StatusError
 			if errors.As(err, &es) {
-				t.Errorf("invalid args wrapped ErrorStatus %d; want a plain error", int(es))
+				t.Errorf("invalid args wrapped StatusError %d; want a plain error", int(es))
 			}
 		})
 	}
@@ -201,9 +201,9 @@ func TestDotReq_ReadBody_ReadError(t *testing.T) {
 	if got != "" {
 		t.Errorf("body = %q, want empty", got)
 	}
-	var es ErrorStatus
+	var es StatusError
 	if errors.As(err, &es) {
-		t.Errorf("read error wrapped ErrorStatus %d", int(es))
+		t.Errorf("read error wrapped StatusError %d", int(es))
 	}
 }
 
@@ -297,4 +297,13 @@ func TestDotReq_ReadBody_Templates(t *testing.T) {
 	if w.Code != http.StatusOK || w.Body.String() != "name=ada|ada" {
 		t.Fatalf("POST /form = %d %q, want 200 name=ada|ada", w.Code, w.Body.String())
 	}
+}
+
+func TestDotReq_UpstreamMaxBytesMapsTo413(t *testing.T) {
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("0123456789"))
+	r.Body = http.MaxBytesReader(w, r.Body, 4)
+	d := &DotReq{Request: r}
+	_, err := d.ReadBody(100)
+	assertStatusError(t, err, http.StatusRequestEntityTooLarge)
 }

@@ -3,10 +3,12 @@ package lsp
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"path"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	"github.com/infogulch/xtemplate"
@@ -74,10 +76,32 @@ func (s *Server) Run() error {
 		if req.Method == "exit" {
 			return nil
 		}
-		if err := s.dispatch(&req); err != nil {
+		if s.shutdown {
+			if len(req.ID) > 0 {
+				_ = s.conn.replyError(req.ID, errCodeInvalidRequest, "server is shutting down")
+			}
+			continue
+		}
+		if err := s.dispatchSafe(&req); err != nil {
 			s.logger.Debug("lsp handler error", slog.String("method", req.Method), slog.Any("error", err))
 		}
 	}
+}
+
+func (s *Server) dispatchSafe(req *rpcRequest) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.logger.Error("lsp panic recovered",
+				slog.String("method", req.Method),
+				slog.Any("panic", r),
+				slog.String("stack", string(debug.Stack())),
+			)
+			if len(req.ID) > 0 {
+				_ = s.conn.replyError(req.ID, errCodeInternalError, fmt.Sprintf("internal error: %v", r))
+			}
+		}
+	}()
+	return s.dispatch(req)
 }
 
 func (s *Server) dispatch(req *rpcRequest) error {
@@ -258,6 +282,11 @@ func (s *Server) analyzeAndPublish() {
 			s.lastGoodFiles[p] = fa
 		}
 	}
+	for p := range s.lastGoodFiles {
+		if _, ok := analysis.Files[p]; !ok {
+			delete(s.lastGoodFiles, p)
+		}
+	}
 
 	// Group diagnostics by file URI.
 	byURI := make(map[string][]Diagnostic)
@@ -332,7 +361,7 @@ func (s *Server) analyzeSingleOverride(relPath, content string) *xtemplate.Analy
 }
 
 func (s *Server) uriToTemplateRelPath(uri string) (string, bool) {
-	if s.templateDir == "" {
+	if s.templateDir == "" || !strings.HasPrefix(uri, "file://") {
 		return "", false
 	}
 	filePath := uriToPath(uri)

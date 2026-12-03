@@ -19,7 +19,7 @@ import (
 type Config struct {
 	xtemplate.Config
 	Listen      string   `json:"listen" arg:"-l,--listen"`
-	LogLevel    int      `json:"log_level" arg:"--loglevel" default:"-2"`
+	LogLevel    *int     `json:"log_level" arg:"--log-level" default:"-2"`
 	Configs     []string `json:"-" arg:"-c,--config,separate"`
 	ConfigFiles []string `json:"-" arg:"-f,--config-file,separate"`
 }
@@ -29,31 +29,6 @@ type controllerTypeFlag struct {
 	Type string `arg:"--controller-type" help:"template controller type (see DefaultControllerType when omitted)"`
 }
 
-// UnmarshalJSON fills app + embedded xtemplate fields. Uses a method-less Config
-// alias so listen/log_level are not dropped. listen and log_level overwrite only
-// when present so defaults survive omitted keys. Call CheckLegacyTemplateKeys
-// before this when needed (LoadConfig does).
-func (a *Config) UnmarshalJSON(data []byte) error {
-	type plainXT xtemplate.Config
-	type alias struct {
-		plainXT
-		Listen   *string `json:"listen"`
-		LogLevel *int    `json:"log_level"`
-	}
-	var raw alias
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	a.Config = xtemplate.Config(raw.plainXT)
-	if raw.Listen != nil {
-		a.Listen = *raw.Listen
-	}
-	if raw.LogLevel != nil {
-		a.LogLevel = *raw.LogLevel
-	}
-	return nil
-}
-
 // defaultListenAddress allows a build-time override:
 //
 //	-ldflags="-X 'github.com/infogulch/xtemplate/app.defaultListenAddress=0.0.0.0:80'"
@@ -61,11 +36,19 @@ func (a *Config) UnmarshalJSON(data []byte) error {
 // Docker sets listen :80 via -ldflags.
 var defaultListenAddress = "0.0.0.0:8080"
 
+func (a *Config) logLevel() slog.Level {
+	if a.LogLevel == nil {
+		return slog.Level(-2)
+	}
+	return slog.Level(*a.LogLevel)
+}
+
 // SetDefaults sets the default values for this Config.
-func (a *Config) SetDefaults() {
+func (a *Config) SetDefaults() *Config {
 	a.Listen = defaultListenAddress
-	a.Logger = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.Level(a.LogLevel)}))
+	a.Logger = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: a.logLevel()}))
 	a.Config.SetDefaults()
+	return a
 }
 
 // Epilogue is shown at the end of --help.
@@ -82,7 +65,7 @@ Examples:
     ❯ %[3]s --listen :80
 
     Specify a template directory (os/watchfs/git path):
-    ❯ %[3]s --templates-dir public
+    ❯ %[3]s --template-dir public
 
     No auto-reload:
     ❯ %[3]s --controller-type os
@@ -164,7 +147,10 @@ func Main(overrides ...xtemplate.Option) {
 		fmt.Fprintf(os.Stderr, "failed to load configuration: %v\n", err)
 		os.Exit(1)
 	}
-	Serve(config, overrides...)
+	if err := Serve(config, overrides...); err != nil {
+		config.Logger.Error("server exited with error", slog.Any("error", err))
+		os.Exit(1)
+	}
 }
 
 // Check loads configuration from args, applies overrides, and validates
@@ -280,9 +266,6 @@ func flagValues(args []string, names ...string) ([]string, error) {
 // mergeJSON applies config files then inline fragments in order. Later sources win.
 func mergeJSON(config *Config, configFiles, configs []string) error {
 	apply := func(data []byte, origin string) error {
-		if err := xtemplate.CheckLegacyTemplateKeys(data); err != nil {
-			return fmt.Errorf("%s: %w", origin, err)
-		}
 		if err := json.Unmarshal(data, config); err != nil {
 			return fmt.Errorf("%s: %w", origin, err)
 		}
@@ -329,24 +312,23 @@ func parseCLI(config *Config, controller xtemplate.ServerController, args []stri
 	return nil
 }
 
-// finalize rebuilds the logger after flags/JSON so --loglevel applies.
+// finalize rebuilds the logger after flags/JSON so --log-level applies.
 func finalize(config *Config, effectiveType string) {
-	config.Logger = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.Level(config.LogLevel)}))
+	config.Logger = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: config.logLevel()}))
 	config.Logger.Debug("loaded configuration", slog.String("controller_type", effectiveType), slog.Any("listen", config.Listen))
 }
 
 // Serve sets up the xtemplate server from config and serves it.
 // Serve blocks until the server stops.
-func Serve(config *Config, options ...xtemplate.Option) {
-	_, err := config.Options(options...)
-	if err != nil {
-		config.Logger.Error("failed to apply overrides", slog.Any("error", err))
-		os.Exit(2)
+func Serve(config *Config, options ...xtemplate.Option) error {
+	if _, err := config.Options(options...); err != nil {
+		return fmt.Errorf("failed to apply overrides: %w", err)
 	}
 	server, err := config.Server()
 	if err != nil {
-		config.Logger.Error("failed to start server", slog.Any("error", err))
-		os.Exit(3)
+		return fmt.Errorf("failed to start server: %w", err)
 	}
-	config.Logger.Info("server stopped", slog.Any("exit", server.Serve(config.Listen)))
+	err = server.Serve(config.Listen)
+	config.Logger.Info("server stopped", slog.Any("exit", err))
+	return err
 }

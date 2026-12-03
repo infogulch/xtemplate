@@ -54,7 +54,7 @@ Override anytime with `--controller-type`, JSON `"controller": {"type":…}`, Ca
 xtemplate --listen :8080
 
 # Explicit os (no auto-reload)
-xtemplate --controller-type os --templates-dir templates
+xtemplate --controller-type os --template-dir templates
 
 # Git
 xtemplate --controller-type git --git-repo https://example.com/site.git --git-ref main
@@ -113,15 +113,13 @@ route {
 }
 ```
 
-Legacy `templates_dir` / `watch_template_path` hard-reject with migrate errors (pre-1.0).
-
 Build with standard providers + controllers:
 
 ```shell
 xcaddy build --with github.com/infogulch/xtemplate/caddy/standard
 ```
 
-Provision calls `Server()`; Cleanup calls `Stop()`.
+Provision calls `Server()`; Cleanup calls `Shutdown` with a 5-second grace period.
 
 ## Go library
 

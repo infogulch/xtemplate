@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -80,7 +81,7 @@ func TestDotSql_Query(t *testing.T) {
 		map[string]string{
 			"count.html": `{{.DB.QueryVal "SELECT count(*) FROM users"}}`,
 		},
-		dotsql.WithSql("DB", db, nil),
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
 	)
 
 	w := doRequest(inst, http.MethodGet, "/count")
@@ -99,7 +100,7 @@ func TestDotSql_QueryRowsStream(t *testing.T) {
 		map[string]string{
 			"names.html": `{{range .DB.QueryRows "SELECT name FROM users ORDER BY name"}}{{.name}},{{end}}`,
 		},
-		dotsql.WithSql("DB", db, nil),
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
 	)
 
 	w := doRequest(inst, http.MethodGet, "/names")
@@ -119,7 +120,7 @@ func TestDotSql_QueryRowsIterationError(t *testing.T) {
 		map[string]string{
 			"boom.html": `{{range .DB.QueryRows "SELECT 1 AS n UNION ALL SELECT abs(-9223372036854775808)"}}{{.n}}{{end}}`,
 		},
-		dotsql.WithSql("DB", db, nil),
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
 	)
 
 	w := doRequest(inst, http.MethodGet, "/boom")
@@ -144,7 +145,7 @@ func TestDotSql_QueryRowWrongCount(t *testing.T) {
 				map[string]string{
 					"row.html": `{{$r := .DB.QueryRow "` + tc.query + `"}}{{$r.name}}`,
 				},
-				dotsql.WithSql("DB", db, nil),
+				dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
 			)
 
 			w := doRequest(inst, http.MethodGet, "/row")
@@ -163,7 +164,7 @@ func TestDotSql_AutoCommit(t *testing.T) {
 		map[string]string{
 			"insert.html": `{{$_ := .DB.Exec "INSERT INTO users (name) VALUES ('carol')"}}ok`,
 		},
-		dotsql.WithSql("DB", db, nil),
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
 	)
 
 	w := doRequest(inst, http.MethodGet, "/insert")
@@ -183,7 +184,7 @@ func TestDotSql_RollbackOnError(t *testing.T) {
 		map[string]string{
 			"fail.html": `{{$_ := .DB.Exec "INSERT INTO users (name) VALUES ('dave')"}}{{failf "boom"}}`,
 		},
-		dotsql.WithSql("DB", db, nil),
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
 	)
 
 	w := doRequest(inst, http.MethodGet, "/fail")
@@ -192,5 +193,94 @@ func TestDotSql_RollbackOnError(t *testing.T) {
 	}
 	if n := countUsers(t, db); n != 2 {
 		t.Errorf("row count after rollback = %d, want 2 (insert should have been rolled back)", n)
+	}
+}
+
+func TestDotSql_TryQueryRowCatchesStepError(t *testing.T) {
+	db := newTestDB(t)
+	inst := buildInstance(t,
+		map[string]string{
+			"try.html": `{{$r := try .DB "QueryRow" "SELECT abs(-9223372036854775808)"}}{{if $r.OK}}unexpected-ok{{else}}caught-error{{end}}`,
+		},
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
+	)
+
+	w := doRequest(inst, http.MethodGet, "/try")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (try should catch QueryRow step error)", w.Code)
+	}
+	if got := strings.TrimSpace(w.Body.String()); got != "caught-error" {
+		t.Errorf("body = %q, want caught-error", got)
+	}
+}
+
+func TestDotSql_UnconsumedQueryRowsClosedBeforeCommit(t *testing.T) {
+	db := newTestDB(t)
+	inst := buildInstance(t,
+		map[string]string{
+			"skip.html": `{{$_ := .DB.QueryRows "SELECT name FROM users"}}ok`,
+		},
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
+	)
+
+	w := doRequest(inst, http.MethodGet, "/skip")
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "ok" {
+		t.Fatalf("status=%d body=%q, want 200 ok", w.Code, w.Body.String())
+	}
+	// Subsequent request on single-conn SQLite must succeed without locked/busy errors.
+	if n := countUsers(t, db); n != 2 {
+		t.Errorf("countUsers = %d, want 2", n)
+	}
+}
+
+func TestDotSQL_OwnedDBLifecycleAndManualTx(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "owned.sqlite")
+	fs := afero.NewMemMapFs()
+	files := map[string]string{
+		".init.html": `{{define "INIT setup"}}{{$_ := .DB.Exec "CREATE TABLE IF NOT EXISTS items (name TEXT)"}}{{end}}`,
+		"commit.html": `{{$_ := .DB.Exec "INSERT INTO items (name) VALUES ('kept')"}}{{$_ := .DB.Commit}}ok`,
+		"rb.html":     `{{$_ := .DB.Exec "INSERT INTO items (name) VALUES ('dropped')"}}{{$_ := .DB.Rollback}}ok`,
+		"count.html":  `{{.DB.QueryVal "SELECT count(*) FROM items"}}`,
+	}
+	for k, v := range files {
+		if err := afero.WriteFile(fs, k, []byte(v), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cfg, err := xtemplate.New().Options(
+		xtemplate.WithTemplateFS(fs),
+		dotsql.WithSQL(dotsql.DotSQLConfig{
+			Name:         "DB",
+			Driver:       "sqlite3",
+			ConnStr:      "file:" + dbPath,
+			MaxOpenConns: 1,
+		}),
+	)
+	if err != nil {
+		t.Fatalf("Options: %v", err)
+	}
+	srv, err := cfg.Server()
+	if err != nil {
+		t.Fatalf("Server: %v", err)
+	}
+	t.Cleanup(func() { srv.Stop() })
+
+	for _, p := range []string{"/commit", "/rb"} {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, p, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d %q", p, w.Code, w.Body.String())
+		}
+	}
+
+	// Reload isolates owned DBs cleanly and persists committed rows across reload.
+	if err := srv.Reload(); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/count", nil))
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "1" {
+		t.Fatalf("GET /count = %d %q, want 200 1", w.Code, w.Body.String())
 	}
 }

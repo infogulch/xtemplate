@@ -27,8 +27,8 @@ func TestDatastarSSEFanOut(t *testing.T) {
 
 	cfg, err := xtemplate.New().Options(
 		xtemplate.WithTemplateDir("templates"),
-		dotsql.WithSql("DB", db, nil),
-		dotbus.WithBus("Bus", 16),
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
+		dotbus.WithBus(dotbus.DotBusConfig{Name: "Bus", Buffer: 16}),
 	)
 	if err != nil {
 		t.Fatalf("config: %v", err)

@@ -7,21 +7,21 @@
 //   - name (required): dot field name, e.g. "FS" → {{.FS}}
 //   - path: root directory on disk when FS is not injected in Go
 //   - writable (bool, default false): when true, the per-request value is
-//     [DotFsRW] (read methods plus [DotFsRW.ReceiveFiles]); when false, [DotFs]
+//     [DotFSRW] (read methods plus [DotFSRW.ReceiveFiles]); when false, [DotFS]
 //     only and the store is wrapped with [afero.NewReadOnlyFs]
 //
-// Go: [WithFs] (read-only) or [WithFsWritable]. Caddyfile: writable true inside
+// Go: [WithFS]. Caddyfile: writable true inside
 // provider fs … { }.
 //
-// When writable is true, [DotFsConfig.Init] probes that the provider root can
+// When writable is true, [DotFSConfig.Init] probes that the provider root can
 // create and delete a file; instance load fails otherwise. The root itself must
 // be writable (not only a subdirectory). Put auth in front of open upload routes.
 //
-// # Read API ([DotFs] / embedded in [DotFsRW])
+// # Read API ([DotFS] / embedded in [DotFSRW])
 //
 // Read, ReadDir, Open, Stat, Exists, ExistsDir, Chroot.
 //
-// # Upload API ([DotFsRW.ReceiveFiles])
+// # Upload API ([DotFSRW.ReceiveFiles])
 //
 // Template signature: ReceiveFiles dir maxFiles maxBytes → [UploadResult]
 //
@@ -64,83 +64,87 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
+	"path"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/infogulch/xtemplate"
 	"github.com/spf13/afero"
 )
 
+const (
+	maxPooledBufCap   = 64 << 10 // 64 KiB; drop larger buffers instead of pinning in bufPool
+	maxReadBufferGrow = 1 << 24  // 16 MiB pre-allocation cap for Read
+)
+
 var bufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 
 func init() {
-	xtemplate.RegisterProvider("fs", func() xtemplate.Provider { return &DotFsConfig{} })
+	xtemplate.RegisterProvider("fs", func() xtemplate.Provider { return &DotFSConfig{} })
 }
 
-// WithFs creates an [xtemplate.Option] that can be used with
-// [xtemplate.Config.Server], [xtemplate.Config.Instance], or [xtemplate.Main]
-// to add a read-only fs dot provider to the config.
-//
-// The given FS is wrapped with [afero.NewReadOnlyFs] during Init. To enable
-// uploads, use [WithFsWritable] or set [DotFsConfig.Writable].
-func WithFs(name string, afs afero.Fs) xtemplate.Option {
-	return withFs(name, afs, false)
+// WithFS creates an [xtemplate.Option] that adds a filesystem dot provider to
+// the config. cfg is copied by value when WithFS is called; each Instance /
+// Reload build gets a fresh [DotFSConfig]. Set either cfg.FS or cfg.Path (or
+// leave both empty to root at "."). Set cfg.Writable to enable [DotFSRW] and
+// [DotFSRW.ReceiveFiles].
+func WithFS(cfg DotFSConfig) xtemplate.Option {
+	return xtemplate.WithProvider(func() xtemplate.Provider {
+		cp := cfg
+		return &cp
+	})
 }
 
-// WithFsWritable is like [WithFs] but enables write/upload methods ([DotFsRW])
-// and runs an Init-time writability probe on the given FS.
-func WithFsWritable(name string, afs afero.Fs) xtemplate.Option {
-	return withFs(name, afs, true)
-}
-
-func withFs(name string, afs afero.Fs, writable bool) xtemplate.Option {
-	return func(c *xtemplate.Config) error {
-		if afs == nil {
-			return fmt.Errorf("cannot create DotFSProvider with null FS with name %s", name)
-		}
-		return xtemplate.WithProvider(func() xtemplate.Provider {
-			return &DotFsConfig{Name: name, FS: afs, Writable: writable}
-		})(c)
-	}
-}
-
-// DotFsConfig configures an xtemplate dot field to provide file system access
+// DotFSConfig configures an xtemplate dot field to provide file system access
 // to templates.
 //
-// When Writable is false (default), the template field is a [DotFs] with
+// When Writable is false (default), the template field is a [DotFS] with
 // read-only methods and the backing FS is wrapped with [afero.NewReadOnlyFs].
-// When Writable is true, the field is a [DotFsRW] that includes [DotFsRW.ReceiveFiles],
+// When Writable is true, the field is a [DotFSRW] that includes [DotFSRW.ReceiveFiles],
 // and Init probes that the root can create and delete files. The provider root
 // must be writable when Writable is true (not only a subdirectory).
-type DotFsConfig struct {
+type DotFSConfig struct {
 	Name     string   `json:"name"`
 	Path     string   `json:"path"`
 	Writable bool     `json:"writable"`
 	FS       afero.Fs `json:"-"`
+
+	root      *os.Root
+	closeOnce func() error
 }
 
 var (
-	_ xtemplate.DotProvider = &DotFsConfig{}
-	_ xtemplate.Initializer = &DotFsConfig{}
-	_ xtemplate.Finalizer   = &DotFsConfig{}
+	_ xtemplate.DotProvider = &DotFSConfig{}
+	_ xtemplate.Initializer = &DotFSConfig{}
+	_ xtemplate.Finalizer   = &DotFSConfig{}
+	_ xtemplate.Closer      = &DotFSConfig{}
 )
 
-func (c *DotFsConfig) FieldName() string { return c.Name }
+func (c *DotFSConfig) FieldName() string { return c.Name }
 
-func (p *DotFsConfig) Prototype() any {
+func (p *DotFSConfig) Prototype() any {
 	if p.Writable {
-		return DotFsRW{}
+		return DotFSRW{}
 	}
-	return DotFs{}
+	return DotFS{}
 }
 
-func (p *DotFsConfig) Init(ctx context.Context) error {
+func (p *DotFSConfig) Init(ctx context.Context) error {
 	if p.FS == nil {
-		newfs := afero.NewBasePathFs(afero.NewOsFs(), p.Path)
-		if _, err := newfs.Stat("."); err != nil {
-			return fmt.Errorf("failed to stat fs current directory '%s': %w", p.Path, err)
+		dir := p.Path
+		if dir == "" {
+			dir = "."
 		}
-		p.FS = newfs
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return fmt.Errorf("failed to open fs root %q: %w", p.Path, err)
+		}
+		p.root = root
+		p.closeOnce = sync.OnceValue(root.Close)
+		p.FS = &osRootFS{root: root}
 	}
 
 	if !p.Writable {
@@ -150,10 +154,22 @@ func (p *DotFsConfig) Init(ctx context.Context) error {
 		return nil
 	}
 
-	return probeWritable(p.FS, p.rootHint())
+	if err := probeWritable(p.FS, p.rootHint()); err != nil {
+		_ = p.Close()
+		return err
+	}
+	return nil
 }
 
-func (p *DotFsConfig) rootHint() string {
+// Close releases the underlying [os.Root] handle if one was opened by [Init].
+func (p *DotFSConfig) Close() error {
+	if p.closeOnce != nil {
+		return p.closeOnce()
+	}
+	return nil
+}
+
+func (p *DotFSConfig) rootHint() string {
 	if p.Path != "" {
 		return p.Path
 	}
@@ -193,16 +209,16 @@ func probeWritable(afs afero.Fs, pathHint string) error {
 	return nil
 }
 
-func (p *DotFsConfig) Value(w http.ResponseWriter, r *http.Request) (any, error) {
-	base := DotFs{
+func (p *DotFSConfig) Value(w http.ResponseWriter, r *http.Request) (any, error) {
+	base := DotFS{
 		fs:     p.FS,
-		log:    xtemplate.GetLogger(r.Context()),
+		log:    xtemplate.Logger(r.Context()),
 		opened: make(map[afero.File]struct{}),
 	}
 	if p.Writable {
 		received := false
-		return DotFsRW{
-			DotFs:    base,
+		return DotFSRW{
+			DotFS:    base,
 			w:        w,
 			r:        r,
 			received: &received,
@@ -211,26 +227,21 @@ func (p *DotFsConfig) Value(w http.ResponseWriter, r *http.Request) (any, error)
 	return base, nil
 }
 
-func (p *DotFsConfig) Finalize(a any, err error) error {
-	var d DotFs
+func (p *DotFSConfig) Finalize(a any, err error) error {
+	var d DotFS
 	switch v := a.(type) {
-	case DotFs:
+	case DotFS:
 		d = v
-	case DotFsRW:
-		d = v.DotFs
+	case DotFSRW:
+		d = v.DotFS
 	default:
 		return err
 	}
 
 	errs := []error{}
 	for file := range d.opened {
-		if cerr := file.Close(); cerr != nil {
-			pe := &fs.PathError{}
-			if errors.As(cerr, &pe) && pe.Op == "close" && pe.Err.Error() == "file already closed" {
-				// ignore
-			} else {
-				errs = append(errs, cerr)
-			}
+		if cerr := file.Close(); cerr != nil && !errors.Is(cerr, fs.ErrClosed) {
+			errs = append(errs, cerr)
 		}
 	}
 	if len(errs) != 0 {
@@ -239,10 +250,10 @@ func (p *DotFsConfig) Finalize(a any, err error) error {
 	return err
 }
 
-// DotFs provides read-only template access to a filesystem rooted at a
-// configured path. Write/upload methods are not present; use [DotFsRW] via
+// DotFS provides read-only template access to a filesystem rooted at a
+// configured path. Write/upload methods are not present; use [DotFSRW] via
 // writable: true.
-type DotFs struct {
+type DotFS struct {
 	fs  afero.Fs
 	log *slog.Logger
 	// opened is written without synchronization. This is safe only because
@@ -251,11 +262,11 @@ type DotFs struct {
 	opened map[afero.File]struct{}
 }
 
-// DotFsRW embeds [DotFs] for the shared read method set and adds request-scoped
-// state for [DotFsRW.ReceiveFiles]. Returned when the fs provider is configured
+// DotFSRW embeds [DotFS] for the shared read method set and adds request-scoped
+// state for [DotFSRW.ReceiveFiles]. Returned when the fs provider is configured
 // with writable: true.
-type DotFsRW struct {
-	DotFs
+type DotFSRW struct {
+	DotFS
 	w http.ResponseWriter
 	r *http.Request
 	// received is a pointer so Chroot copies share the one-call-per-request flag.
@@ -263,12 +274,20 @@ type DotFsRW struct {
 }
 
 // Chroot returns a copy of the filesystem with root changed to path.
-func (d DotFs) Chroot(path string) (DotFs, error) {
-	if _, err := d.fs.Stat(path); err != nil {
-		return DotFs{}, fmt.Errorf("failed to chroot to %#v: %w", path, err)
+func (d DotFS) Chroot(dir string) (DotFS, error) {
+	clean, err := cleanRelPath(dir)
+	if err != nil {
+		return DotFS{}, fmt.Errorf("failed to chroot to %#v: %w", dir, err)
 	}
-	return DotFs{
-		fs:     afero.NewBasePathFs(d.fs, path),
+	fi, err := d.fs.Stat(clean)
+	if err != nil {
+		return DotFS{}, fmt.Errorf("failed to chroot to %#v: %w", dir, err)
+	}
+	if !fi.IsDir() {
+		return DotFS{}, fmt.Errorf("failed to chroot to %#v: not a directory", dir)
+	}
+	return DotFS{
+		fs:     &subFS{base: d.fs, prefix: clean},
 		log:    d.log,
 		opened: d.opened,
 	}, nil
@@ -277,13 +296,13 @@ func (d DotFs) Chroot(path string) (DotFs, error) {
 // Chroot returns a copy of the filesystem with root changed to path. The
 // result remains writable under the chroot and shares upload request state
 // with the parent.
-func (d DotFsRW) Chroot(path string) (DotFsRW, error) {
-	base, err := d.DotFs.Chroot(path)
+func (d DotFSRW) Chroot(dir string) (DotFSRW, error) {
+	base, err := d.DotFS.Chroot(dir)
 	if err != nil {
-		return DotFsRW{}, err
+		return DotFSRW{}, err
 	}
-	return DotFsRW{
-		DotFs:    base,
+	return DotFSRW{
+		DotFS:    base,
 		w:        d.w,
 		r:        d.r,
 		received: d.received,
@@ -292,19 +311,31 @@ func (d DotFsRW) Chroot(path string) (DotFsRW, error) {
 
 // ReadDir reads the directory named by dirname and returns a list of directory
 // entries sorted by filename.
-func (d DotFs) ReadDir(path string) ([]fs.FileInfo, error) {
-	return afero.ReadDir(d.fs, path)
+func (d DotFS) ReadDir(dir string) ([]fs.FileInfo, error) {
+	clean, err := cleanRelPath(dir)
+	if err != nil {
+		return nil, err
+	}
+	return afero.ReadDir(d.fs, clean)
 }
 
 // Exists returns true if filename can be opened successfully.
-func (d DotFs) Exists(filename string) bool {
-	_, err := d.fs.Stat(filename)
+func (d DotFS) Exists(filename string) bool {
+	clean, err := cleanRelPath(filename)
+	if err != nil {
+		return false
+	}
+	_, err = d.fs.Stat(clean)
 	return err == nil
 }
 
 // ExistsDir returns true if dirname exists and is a directory.
-func (d DotFs) ExistsDir(dirname string) bool {
-	s, err := d.fs.Stat(dirname)
+func (d DotFS) ExistsDir(dirname string) bool {
+	clean, err := cleanRelPath(dirname)
+	if err != nil {
+		return false
+	}
+	s, err := d.fs.Stat(clean)
 	return err == nil && s.IsDir()
 }
 
@@ -312,17 +343,22 @@ func (d DotFs) ExistsDir(dirname string) bool {
 //
 // Note: if you intend to read the file afterwards, calling .Open instead may
 // be more efficient.
-func (d DotFs) Stat(filename string) (fs.FileInfo, error) {
-	return d.fs.Stat(filename)
+func (d DotFS) Stat(filename string) (fs.FileInfo, error) {
+	clean, err := cleanRelPath(filename)
+	if err != nil {
+		return nil, err
+	}
+	return d.fs.Stat(clean)
 }
 
 // Read returns the contents of a filename relative to the FS root as a string.
-func (d DotFs) Read(name string) (string, error) {
-	buf := bufPool.Get().(*bytes.Buffer)
-	buf.Reset()
-	defer bufPool.Put(buf)
+func (d DotFS) Read(name string) (string, error) {
+	clean, err := cleanRelPath(name)
+	if err != nil {
+		return "", err
+	}
 
-	file, err := d.fs.Open(name)
+	file, err := d.fs.Open(clean)
 	if err != nil {
 		return "", err
 	}
@@ -332,7 +368,21 @@ func (d DotFs) Read(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	buf.Grow(int(stat.Size()))
+
+	buf := bufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer func() {
+		if buf.Cap() <= maxPooledBufCap {
+			bufPool.Put(buf)
+		}
+	}()
+
+	if sz := stat.Size(); sz > 0 {
+		if sz > maxReadBufferGrow {
+			sz = maxReadBufferGrow
+		}
+		buf.Grow(int(sz))
+	}
 
 	_, err = io.Copy(buf, file)
 	if err != nil {
@@ -343,8 +393,12 @@ func (d DotFs) Read(name string) (string, error) {
 }
 
 // Open opens the named file and tracks it for cleanup at end-of-request.
-func (d DotFs) Open(filename string) (afero.File, error) {
-	file, err := d.fs.Open(filename)
+func (d DotFS) Open(filename string) (afero.File, error) {
+	clean, err := cleanRelPath(filename)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open file at path %#v: %w", filename, err)
+	}
+	file, err := d.fs.Open(clean)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file at path %#v: %w", filename, err)
 	}
@@ -353,4 +407,254 @@ func (d DotFs) Open(filename string) (afero.File, error) {
 	d.opened[file] = struct{}{}
 
 	return file, nil
+}
+
+// cleanRelPath validates and normalizes a path relative to a confined root.
+// Empty string normalizes to ".". Rejects absolute paths, "..", backslashes,
+// drive letters, and NUL bytes.
+func cleanRelPath(p string) (string, error) {
+	if p == "" {
+		return ".", nil
+	}
+	if strings.ContainsRune(p, 0) || strings.Contains(p, "\\") {
+		return "", fmt.Errorf("invalid path %q", p)
+	}
+	if strings.HasPrefix(p, "/") || (len(p) >= 2 && p[1] == ':') {
+		return "", fmt.Errorf("path must be relative: %q", p)
+	}
+	cleaned := path.Clean(p)
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
+		return "", fmt.Errorf("path escapes root: %q", p)
+	}
+	return cleaned, nil
+}
+
+// osRootFS adapts stdlib *os.Root to afero.Fs for kernel-enforced confinement.
+type osRootFS struct {
+	root *os.Root
+}
+
+func (f *osRootFS) Create(name string) (afero.File, error) {
+	clean, err := cleanRelPath(name)
+	if err != nil {
+		return nil, err
+	}
+	return f.root.Create(clean)
+}
+
+func (f *osRootFS) Mkdir(name string, perm os.FileMode) error {
+	clean, err := cleanRelPath(name)
+	if err != nil {
+		return err
+	}
+	return f.root.Mkdir(clean, perm)
+}
+
+func (f *osRootFS) MkdirAll(p string, perm os.FileMode) error {
+	clean, err := cleanRelPath(p)
+	if err != nil {
+		return err
+	}
+	return f.root.MkdirAll(clean, perm)
+}
+
+func (f *osRootFS) Open(name string) (afero.File, error) {
+	clean, err := cleanRelPath(name)
+	if err != nil {
+		return nil, err
+	}
+	return f.root.Open(clean)
+}
+
+func (f *osRootFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
+	clean, err := cleanRelPath(name)
+	if err != nil {
+		return nil, err
+	}
+	return f.root.OpenFile(clean, flag, perm)
+}
+
+func (f *osRootFS) Remove(name string) error {
+	clean, err := cleanRelPath(name)
+	if err != nil {
+		return err
+	}
+	return f.root.Remove(clean)
+}
+
+func (f *osRootFS) RemoveAll(p string) error {
+	clean, err := cleanRelPath(p)
+	if err != nil {
+		return err
+	}
+	return f.root.RemoveAll(clean)
+}
+
+func (f *osRootFS) Rename(oldname, newname string) error {
+	oldClean, err := cleanRelPath(oldname)
+	if err != nil {
+		return err
+	}
+	newClean, err := cleanRelPath(newname)
+	if err != nil {
+		return err
+	}
+	return f.root.Rename(oldClean, newClean)
+}
+
+func (f *osRootFS) Stat(name string) (os.FileInfo, error) {
+	clean, err := cleanRelPath(name)
+	if err != nil {
+		return nil, err
+	}
+	return f.root.Stat(clean)
+}
+
+func (f *osRootFS) Name() string { return "osRootFS" }
+
+func (f *osRootFS) Chmod(name string, mode os.FileMode) error {
+	clean, err := cleanRelPath(name)
+	if err != nil {
+		return err
+	}
+	return f.root.Chmod(clean, mode)
+}
+
+func (f *osRootFS) Chown(name string, uid, gid int) error {
+	clean, err := cleanRelPath(name)
+	if err != nil {
+		return err
+	}
+	return f.root.Chown(clean, uid, gid)
+}
+
+func (f *osRootFS) Chtimes(name string, atime, mtime time.Time) error {
+	clean, err := cleanRelPath(name)
+	if err != nil {
+		return err
+	}
+	return f.root.Chtimes(clean, atime, mtime)
+}
+
+// subFS confines an afero.Fs to a validated relative subdirectory without
+// afero.BasePathFs's prefix-escape and "."-escape bugs.
+type subFS struct {
+	base   afero.Fs
+	prefix string
+}
+
+func (s *subFS) join(name string) (string, error) {
+	clean, err := cleanRelPath(name)
+	if err != nil {
+		return "", err
+	}
+	if s.prefix == "." {
+		return clean, nil
+	}
+	if clean == "." {
+		return s.prefix, nil
+	}
+	return path.Join(s.prefix, clean), nil
+}
+
+func (s *subFS) Create(name string) (afero.File, error) {
+	p, err := s.join(name)
+	if err != nil {
+		return nil, err
+	}
+	return s.base.Create(p)
+}
+
+func (s *subFS) Mkdir(name string, perm os.FileMode) error {
+	p, err := s.join(name)
+	if err != nil {
+		return err
+	}
+	return s.base.Mkdir(p, perm)
+}
+
+func (s *subFS) MkdirAll(dir string, perm os.FileMode) error {
+	p, err := s.join(dir)
+	if err != nil {
+		return err
+	}
+	return s.base.MkdirAll(p, perm)
+}
+
+func (s *subFS) Open(name string) (afero.File, error) {
+	p, err := s.join(name)
+	if err != nil {
+		return nil, err
+	}
+	return s.base.Open(p)
+}
+
+func (s *subFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
+	p, err := s.join(name)
+	if err != nil {
+		return nil, err
+	}
+	return s.base.OpenFile(p, flag, perm)
+}
+
+func (s *subFS) Remove(name string) error {
+	p, err := s.join(name)
+	if err != nil {
+		return err
+	}
+	return s.base.Remove(p)
+}
+
+func (s *subFS) RemoveAll(dir string) error {
+	p, err := s.join(dir)
+	if err != nil {
+		return err
+	}
+	return s.base.RemoveAll(p)
+}
+
+func (s *subFS) Rename(oldname, newname string) error {
+	oldP, err := s.join(oldname)
+	if err != nil {
+		return err
+	}
+	newP, err := s.join(newname)
+	if err != nil {
+		return err
+	}
+	return s.base.Rename(oldP, newP)
+}
+
+func (s *subFS) Stat(name string) (os.FileInfo, error) {
+	p, err := s.join(name)
+	if err != nil {
+		return nil, err
+	}
+	return s.base.Stat(p)
+}
+
+func (s *subFS) Name() string { return "subFS" }
+
+func (s *subFS) Chmod(name string, mode os.FileMode) error {
+	p, err := s.join(name)
+	if err != nil {
+		return err
+	}
+	return s.base.Chmod(p, mode)
+}
+
+func (s *subFS) Chown(name string, uid, gid int) error {
+	p, err := s.join(name)
+	if err != nil {
+		return err
+	}
+	return s.base.Chown(p, uid, gid)
+}
+
+func (s *subFS) Chtimes(name string, atime, mtime time.Time) error {
+	p, err := s.join(name)
+	if err != nil {
+		return err
+	}
+	return s.base.Chtimes(p, atime, mtime)
 }

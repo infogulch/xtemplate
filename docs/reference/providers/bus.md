@@ -6,7 +6,7 @@ Process-local multi-producer, multi-consumer topic fan-out for SSE and live UI u
 
 ## Capabilities
 
-`DotProvider`, `Initializer`, `Closer`.
+`DotProvider`, `Initializer`, `Finalizer`, `Closer`, `Documenter`.
 
 ## Configuration
 
@@ -36,14 +36,14 @@ provider bus Bus {
 ### Go
 
 ```go
-dotbus.WithBus("Bus", 16) // 0 uses DefaultBuffer (16)
+dotbus.WithBus(dotbus.DotBusConfig{Name: "Bus", Buffer: 16}) // 0 uses DefaultBuffer (16)
 ```
 
 ## Template API (`*dotbus.DotBus`)
 
 | Method | Signature | Behavior |
 |---|---|---|
-| `Publish` | `(topic, message string) error` | Delivers `message` to all current subscribers of `topic`. Non-blocking: slow subscribers whose buffer is full drop the message. |
+| `Publish` | `(topic, message string) (string, error)` | Delivers `message` to all current subscribers of `topic`. Non-blocking: slow subscribers whose buffer is full drop the message. |
 | `Subscribe` | `(topic string) (<-chan string, error)` | Subscribes to `topic` and returns a receive-only channel for `{{range}}`. Automatically unsubscribes and closes when the request context is cancelled or the instance reloads/stops. |
 
 ## Lifecycle and notes

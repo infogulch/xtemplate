@@ -28,11 +28,15 @@ var bufPool = sync.Pool{
 
 func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		log := GetLogger(r.Context())
+		log := Logger(r.Context())
 
 		buf := bufPool.Get().(*bytes.Buffer)
 		buf.Reset()
-		defer bufPool.Put(buf)
+		defer func() {
+			if buf.Cap() <= 256<<10 {
+				bufPool.Put(buf)
+			}
+		}()
 		// Finalize calls WriteHeader before buf is written. Attach buf to the
 		// request first so that commit can see the bytes while headers are mutable.
 		r = requestWithRenderBuf(r, buf)
@@ -44,15 +48,26 @@ func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.Ha
 			return
 		}
 
+		cleaned := false
+		defer func() {
+			if !cleaned {
+				if p := recover(); p != nil {
+					_ = server.bufferDot.cleanup(dot, fmt.Errorf("panic executing template: %v", p))
+					panic(p)
+				}
+			}
+		}()
+
 		err = tmpl.Execute(buf, *dot)
 
+		cleaned = true
 		if err = server.bufferDot.cleanup(dot, err); err != nil {
 			if errors.Is(err, errResponseServed) {
 				// ServeContent or RespondWith already decided the full response;
 				// do not append the main template buffer.
 				return
 			}
-			var es ErrorStatus
+			var es StatusError
 			if errors.As(err, &es) {
 				// Finalize already applied the intended status; do not overwrite with 500.
 				log.Warn("template returned error status", slog.Int("status", int(es)), slog.Any("error", err))
@@ -69,7 +84,7 @@ func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.Ha
 
 func flushingTemplateHandler(server *Instance, tmpl *template.Template) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		log := GetLogger(r.Context())
+		log := Logger(r.Context())
 
 		// SSE routes only serve text/event-stream. Negotiate Accept (RFC 7231):
 		// require an explicit text/event-stream entry with q > 0. Do not treat
@@ -91,13 +106,24 @@ func flushingTemplateHandler(server *Instance, tmpl *template.Template) http.Han
 			return
 		}
 
+		cleaned := false
+		defer func() {
+			if !cleaned {
+				if p := recover(); p != nil {
+					_ = server.flusherDot.cleanup(dot, fmt.Errorf("panic executing template: %v", p))
+					panic(p)
+				}
+			}
+		}()
+
 		err = tmpl.Execute(w, *dot)
 
+		cleaned = true
 		if err = server.flusherDot.cleanup(dot, err); err != nil {
 			// Stream may already have headers/body; do not call http.Error (would
-			// append a spurious 500 body). ErrorStatus cannot change SSE status
+			// append a spurious 500 body). StatusError cannot change SSE status
 			// after Content-Type is set; log only.
-			var es ErrorStatus
+			var es StatusError
 			if errors.As(err, &es) {
 				log.Info("SSE template returned error status after stream start", slog.Int("status", int(es)), slog.Any("error", err))
 			} else {
@@ -110,7 +136,7 @@ func flushingTemplateHandler(server *Instance, tmpl *template.Template) http.Han
 
 func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		log := GetLogger(r.Context())
+		log := Logger(r.Context())
 
 		urlpath := path.Clean(r.URL.Path)
 		if urlpath != fileinfo.identityPath {
@@ -167,10 +193,8 @@ func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 			w.Header().Add("Content-Encoding", encoding.encoding)
 		}
 		w.Header().Add("Vary", "Accept-Encoding")
-		// w.Header().Add("Access-Control-Allow-Origin", "*") // ???
 		if queryhash != "" {
-			// cache aggressively if the request is disambiguated by a valid hash
-			// should be `public` ???
+			// Cache aggressively when disambiguated by a valid content hash.
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		}
 		// Pass the underlying *os.File to ServeContent when possible so net/http
@@ -188,7 +212,7 @@ func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 // osFile unwraps an afero.File down to its underlying *os.File, if any, so that
 // http.ServeContent can use sendfile(2): net.sendFile requires a reader that
 // implements syscall.Conn, which *os.File satisfies but afero wrappers do not.
-// Wrappers like *BasePathFile embed the controller File, so unwrap recursively.
+// Wrappers like *BasePathFile embed the source File, so unwrap recursively.
 func osFile(f afero.File) (*os.File, bool) {
 	for {
 		switch v := f.(type) {

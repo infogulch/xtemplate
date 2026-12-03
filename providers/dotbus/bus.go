@@ -10,6 +10,11 @@ const DefaultBuffer = 16
 
 var errClosed = fmt.Errorf("bus closed")
 
+type subscriberEntry struct {
+	ch    chan string
+	topic string
+}
+
 // Bus is a process-local multi-producer multi-consumer topic fan-out.
 //
 // Publish is best-effort: if a subscriber's buffer is full, that message is
@@ -19,7 +24,7 @@ type Bus struct {
 	mu      sync.Mutex
 	buffer  int
 	topics  map[string]map[chan string]struct{}
-	reverse map[chan string]map[string]struct{}
+	reverse map[<-chan string]subscriberEntry
 	closed  bool
 }
 
@@ -32,7 +37,7 @@ func New(buffer int) *Bus {
 	return &Bus{
 		buffer:  buffer,
 		topics:  make(map[string]map[chan string]struct{}),
-		reverse: make(map[chan string]map[string]struct{}),
+		reverse: make(map[<-chan string]subscriberEntry),
 	}
 }
 
@@ -75,14 +80,11 @@ func (b *Bus) Subscribe(topic string) (<-chan string, error) {
 		b.topics[topic] = make(map[chan string]struct{})
 	}
 	b.topics[topic][ch] = struct{}{}
-	if b.reverse[ch] == nil {
-		b.reverse[ch] = make(map[string]struct{})
-	}
-	b.reverse[ch][topic] = struct{}{}
+	b.reverse[ch] = subscriberEntry{ch: ch, topic: topic}
 	return ch, nil
 }
 
-// Unsubscribe removes ch from all topics and closes it. Safe to call more than
+// Unsubscribe removes ch from its topic and closes it. Safe to call more than
 // once or after Shutdown; subsequent calls are no-ops.
 func (b *Bus) Unsubscribe(ch <-chan string) {
 	b.mu.Lock()
@@ -91,27 +93,23 @@ func (b *Bus) Unsubscribe(ch <-chan string) {
 }
 
 func (b *Bus) removeLocked(ch <-chan string) {
-	for c, topics := range b.reverse {
-		if (<-chan string)(c) != ch {
-			continue
-		}
-		for t := range topics {
-			delete(b.topics[t], c)
-			if len(b.topics[t]) == 0 {
-				delete(b.topics, t)
-			}
-		}
-		delete(b.reverse, c)
-		close(c)
+	entry, ok := b.reverse[ch]
+	if !ok {
 		return
 	}
+	delete(b.topics[entry.topic], entry.ch)
+	if len(b.topics[entry.topic]) == 0 {
+		delete(b.topics, entry.topic)
+	}
+	delete(b.reverse, ch)
+	close(entry.ch)
 }
 
-// Kick closes every subscriber channel and clears topic maps, but leaves the
+// kick closes every subscriber channel and clears topic maps, but leaves the
 // bus open for further Publish/Subscribe. Used on instance context cancel so
 // in-flight SSE ranges end while grace-period handlers can still publish.
 // No-op after Shutdown. Safe to call more than once.
-func (b *Bus) Kick() {
+func (b *Bus) kick() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
@@ -133,9 +131,9 @@ func (b *Bus) Shutdown() {
 }
 
 func (b *Bus) closeSubscribersLocked() {
-	for c := range b.reverse {
-		close(c)
+	for _, entry := range b.reverse {
+		close(entry.ch)
 	}
 	b.topics = make(map[string]map[chan string]struct{})
-	b.reverse = make(map[chan string]map[string]struct{})
+	b.reverse = make(map[<-chan string]subscriberEntry)
 }

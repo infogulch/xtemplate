@@ -11,7 +11,7 @@ let bin = (xt-bin xtemplate)
 # tears it down whether the suite passes or fails.
 let server = (job spawn {
     cd $work
-    ^$bin --loglevel -4 --config-file config.json --listen :0 out+err> xtemplate.log
+    ^$bin --log-level -4 --config-file config.json --listen :0 out+err> xtemplate.log
 })
 
 # Bind an ephemeral port and read it back from the logged listen address, so the

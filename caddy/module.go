@@ -1,11 +1,11 @@
-package xtemplate_caddy
+package caddy
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-
+	"errors"
 	"log/slog"
+	"net/http"
+	"time"
 
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
@@ -14,54 +14,35 @@ import (
 )
 
 func init() {
-	caddy.RegisterModule(XTemplateModule{})
+	caddy.RegisterModule(Module{})
 }
 
 // CaddyModule returns the Caddy module information.
-func (XTemplateModule) CaddyModule() caddy.ModuleInfo {
+func (Module) CaddyModule() caddy.ModuleInfo {
 	return caddy.ModuleInfo{
 		ID:  "http.handlers.xtemplate",
-		New: func() caddy.Module { return new(XTemplateModule) },
+		New: func() caddy.Module { return new(Module) },
 	}
 }
 
-type XTemplateModule struct {
+type Module struct {
 	xtemplate.Config
 
 	FuncsModules []string `json:"funcs_modules,omitempty"`
 
-	handler *xtemplate.Server
-	cancel  func()
-}
-
-// UnmarshalJSON applies the ban-list then unmarshals. Uses a method-less Config
-// alias so embedded UnmarshalJSON does not swallow module-only fields (funcs_modules).
-func (m *XTemplateModule) UnmarshalJSON(data []byte) error {
-	if err := xtemplate.CheckLegacyTemplateKeys(data); err != nil {
-		return err
-	}
-	type plainConfig xtemplate.Config
-	type moduleAlias struct {
-		plainConfig
-		FuncsModules []string `json:"funcs_modules,omitempty"`
-	}
-	var a moduleAlias
-	if err := json.Unmarshal(data, &a); err != nil {
-		return err
-	}
-	m.Config = xtemplate.Config(a.plainConfig)
-	m.FuncsModules = a.FuncsModules
-	return nil
+	handler        *xtemplate.Server
+	cancel         func()
+	funcsProviders []FuncsProvider
 }
 
 // Validate ensures t has a valid configuration. Implements caddy.Validator.
-func (m *XTemplateModule) Validate() error {
+func (m *Module) Validate() error {
 	_, err := resolveFuncsModules(m.FuncsModules)
 	return err
 }
 
 // Provision implements caddy.Provisioner.
-func (m *XTemplateModule) Provision(ctx caddy.Context) error {
+func (m *Module) Provision(ctx caddy.Context) error {
 	log := slog.New(zapslog.NewHandler(ctx.Logger().Core())).WithGroup("xtemplate-caddy")
 
 	m.Logger = log
@@ -85,41 +66,50 @@ func (m *XTemplateModule) Provision(ctx caddy.Context) error {
 
 	_, err = m.Options(opts...)
 	if err != nil {
+		_ = cleanupFuncsModules(fps)
 		m.cancel()
 		return err
 	}
 	server, err := m.Server()
 	if err != nil {
+		_ = cleanupFuncsModules(fps)
 		m.cancel()
 		return err
 	}
+	m.funcsProviders = fps
 	m.handler = server
 	return nil
 }
 
-func (m *XTemplateModule) ServeHTTP(w http.ResponseWriter, r *http.Request, _ caddyhttp.Handler) error {
+func (m *Module) ServeHTTP(w http.ResponseWriter, r *http.Request, _ caddyhttp.Handler) error {
 	m.handler.ServeHTTP(w, r)
 	return nil
 }
 
 // Cleanup discards resources held by t. Implements caddy.CleanerUpper.
-// Stops the xtemplate Server so instance providers and contexts tear down even
-// though Caddy never calls Serve (handler-only embed).
-func (m *XTemplateModule) Cleanup() error {
+// Drains and shuts down the xtemplate Server so in-flight requests and
+// instance providers tear down cleanly even though Caddy never calls Serve.
+func (m *Module) Cleanup() error {
+	var err error
 	if m.handler != nil {
-		m.handler.Stop()
+		drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err = errors.Join(err, m.handler.Shutdown(drainCtx))
+		cancel()
 	}
 	if m.cancel != nil {
 		m.cancel()
 	}
-	return nil
+	if len(m.funcsProviders) > 0 {
+		err = errors.Join(err, cleanupFuncsModules(m.funcsProviders))
+		m.funcsProviders = nil
+	}
+	return err
 }
 
 // Interface guards
 var (
-	_ caddy.Validator             = (*XTemplateModule)(nil)
-	_ caddy.Provisioner           = (*XTemplateModule)(nil)
-	_ caddyhttp.MiddlewareHandler = (*XTemplateModule)(nil)
-	_ caddy.CleanerUpper          = (*XTemplateModule)(nil)
-	_ json.Unmarshaler            = (*XTemplateModule)(nil)
+	_ caddy.Validator             = (*Module)(nil)
+	_ caddy.Provisioner           = (*Module)(nil)
+	_ caddyhttp.MiddlewareHandler = (*Module)(nil)
+	_ caddy.CleanerUpper          = (*Module)(nil)
 )

@@ -63,7 +63,7 @@ RUN ["/app/xtemplate", "--version"]
 
 WORKDIR /app
 
-CMD ["--loglevel", "-4", "--config-file", "config.json"]
+CMD ["--log-level", "-4", "--config-file", "config.json"]
 
 ###
 

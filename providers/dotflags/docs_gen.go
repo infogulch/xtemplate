@@ -11,7 +11,7 @@ func (*DotFlagsConfig) Docs() xtemplate.ProviderDocs {
 	return xtemplate.ProviderDocs{
 		Doc: "DotFlags provides template access to a static key/value map.",
 		Members: map[string]xtemplate.MemberDoc{
-			"Value": {Signature: "Value(key string) string", Doc: ""},
+			"Value": {Signature: "Value(key string) string", Doc: "Value returns the string value configured for key, or \"\" if unset."},
 		},
 	}
 }

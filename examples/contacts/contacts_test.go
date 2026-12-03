@@ -27,7 +27,7 @@ func newTestInstance(t *testing.T) *xtemplate.Instance {
 
 	cfg, err := xtemplate.New().Options(
 		xtemplate.WithTemplateDir("templates"),
-		dotsql.WithSql("DB", db, nil),
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
 	)
 	if err != nil {
 		t.Fatalf("config options: %v", err)

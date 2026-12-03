@@ -16,20 +16,22 @@ type DotFlags struct {
 	m map[string]string
 }
 
+// Value returns the string value configured for key, or "" if unset.
 func (d DotFlags) Value(key string) string {
 	return d.m[key]
 }
 
 // WithFlags creates an [xtemplate.Option] that adds a flags dot provider to
-// the config. The map is shared across builds (read-only config); each build
+// the config. cfg is copied by value when WithFlags is called; each build
 // gets a fresh [DotFlagsConfig].
-func WithFlags(name string, flags map[string]string) xtemplate.Option {
+func WithFlags(cfg DotFlagsConfig) xtemplate.Option {
 	return func(c *xtemplate.Config) error {
-		if flags == nil {
-			return fmt.Errorf("cannot create DotFlagsProvider with null map with name %s", name)
+		if cfg.Values == nil {
+			return fmt.Errorf("dotflags: provider %q requires non-nil Values map", cfg.Name)
 		}
 		return xtemplate.WithProvider(func() xtemplate.Provider {
-			return &DotFlagsConfig{name, flags}
+			cp := cfg
+			return &cp
 		})(c)
 	}
 }

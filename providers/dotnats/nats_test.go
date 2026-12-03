@@ -95,7 +95,7 @@ func TestDotNats_RequestAndPublish(t *testing.T) {
 			"req.html": `{{$m := .Nats.Request "echo" "ping"}}{{printf "%s" $m.Data}}`,
 			"pub.html": `{{$_ := .Nats.Publish "events" "hello"}}ok`,
 		},
-		dotnats.WithNatsConn("Nats", nc, nil),
+		dotnats.WithNATS(dotnats.DotNATSConfig{Name: "Nats", Conn: nc}),
 	)
 
 	w := doRequest(inst, http.MethodGet, "/req")
@@ -125,7 +125,7 @@ func TestDotNats_SubscribeSSE(t *testing.T) {
 		map[string]string{
 			"index.html": `{{define "SSE /stream"}}{{$.Flush.SendSSE "" "ready"}}{{range .Nats.Subscribe "chat"}}{{$.Flush.SendSSE "" (printf "%s" .Data)}}{{end}}{{end}}ok`,
 		},
-		dotnats.WithNats("Nats", &nats.Options{Url: url}, nil),
+		dotnats.WithNATS(dotnats.DotNATSConfig{Name: "Nats", ConnOptions: &nats.Options{Url: url}}),
 	)
 
 	srv := httptest.NewServer(inst)
@@ -169,7 +169,7 @@ func TestDotNats_JSONConfig(t *testing.T) {
 	url, _ := startTestNats(t)
 
 	cfg := xtemplate.New()
-	raw := `{"providers":[{"type":"nats","name":"Nats","nats_config":{"conn_options":{"Url":"` + url + `"}}}]}`
+	raw := `{"providers":[{"type":"nats","name":"Nats","conn_options":{"Url":"` + url + `"}}]}`
 	if err := json.Unmarshal([]byte(raw), cfg); err != nil {
 		t.Fatalf("Unmarshal: %v", err)
 	}
@@ -203,7 +203,7 @@ func TestDotNats_ReloadIsolatesInstances(t *testing.T) {
 	}
 	cfg, err := xtemplate.New().Options(
 		xtemplate.WithTemplateFS(fs),
-		dotnats.WithNats("Nats", &nats.Options{Url: url}, nil),
+		dotnats.WithNATS(dotnats.DotNATSConfig{Name: "Nats", ConnOptions: &nats.Options{Url: url}}),
 	)
 	if err != nil {
 		t.Fatalf("Options: %v", err)
@@ -235,17 +235,70 @@ func TestDotNats_ReloadIsolatesInstances(t *testing.T) {
 }
 
 func TestDotNats_Errors(t *testing.T) {
-	if _, err := xtemplate.New().Options(dotnats.WithNatsConn("Nats", nil, nil)); err == nil {
-		t.Fatal("expected error for nil *nats.Conn")
+	if _, err := xtemplate.New().Options(dotnats.WithNATS(dotnats.DotNATSConfig{Name: "Nats"})); err == nil {
+		t.Fatal("expected error for missing Conn/ConnOptions")
 	}
 	cfg, err := xtemplate.New().Options(
 		xtemplate.WithTemplateFS(afero.NewMemMapFs()),
-		xtemplate.WithProvider(func() xtemplate.Provider { return &dotnats.DotNatsConfig{Name: "Nats"} }),
+		xtemplate.WithProvider(func() xtemplate.Provider { return &dotnats.DotNATSConfig{Name: "Nats"} }),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := cfg.Instance(); err == nil || !strings.Contains(err.Error(), "no nats client") {
 		t.Fatalf("expected missing config error, got %v", err)
+	}
+}
+
+func TestDotNats_ReloadDrainsSSEPromptly(t *testing.T) {
+	url, _ := startTestNats(t)
+
+	fs := afero.NewMemMapFs()
+	if err := afero.WriteFile(fs, "index.html", []byte(
+		`{{define "SSE /stream"}}{{$.Flush.SendSSE "" "ready"}}{{range .Nats.Subscribe "chat"}}{{$.Flush.SendSSE "" (printf "%s" .Data)}}{{end}}{{end}}ok`,
+	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := xtemplate.New().Options(
+		xtemplate.WithTemplateFS(fs),
+		dotnats.WithNATS(dotnats.DotNATSConfig{Name: "Nats", ConnOptions: &nats.Options{Url: url}}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := cfg.Server()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Stop() })
+
+	httpSrv := httptest.NewServer(srv)
+	t.Cleanup(httpSrv.Close)
+
+	req, err := http.NewRequest(http.MethodGet, httpSrv.URL+"/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := httpSrv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	sc := bufio.NewScanner(resp.Body)
+	for sc.Scan() {
+		if sc.Text() == "data: ready" {
+			break
+		}
+	}
+
+	// Reload should unblock the active .Nats.Subscribe range promptly (<2s, well under 5s grace).
+	start := time.Now()
+	if err := srv.Reload(); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("Reload with active NATS SSE took %s, want < 2s (should drain promptly)", elapsed)
 	}
 }

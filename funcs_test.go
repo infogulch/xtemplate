@@ -11,7 +11,7 @@ import (
 
 func TestFuncMarkdown(t *testing.T) {
 	t.Run("yaml front matter splits meta and body", func(t *testing.T) {
-		doc, err := FuncMarkdown("---\ntitle: Hello\n---\nbody **content**")
+		doc, err := funcMarkdown("---\ntitle: Hello\n---\nbody **content**")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -24,7 +24,7 @@ func TestFuncMarkdown(t *testing.T) {
 	})
 
 	t.Run("toml front matter", func(t *testing.T) {
-		doc, err := FuncMarkdown("+++\ntitle = \"Hi\"\n+++\nbody")
+		doc, err := funcMarkdown("+++\ntitle = \"Hi\"\n+++\nbody")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -34,7 +34,7 @@ func TestFuncMarkdown(t *testing.T) {
 	})
 
 	t.Run("no front matter leaves Meta nil", func(t *testing.T) {
-		doc, err := FuncMarkdown("just body")
+		doc, err := funcMarkdown("just body")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -44,7 +44,7 @@ func TestFuncMarkdown(t *testing.T) {
 	})
 
 	t.Run("accepts io.Reader", func(t *testing.T) {
-		doc, err := FuncMarkdown(strings.NewReader("---\ntitle: R\n---\nbody"))
+		doc, err := funcMarkdown(strings.NewReader("---\ntitle: R\n---\nbody"))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -54,7 +54,7 @@ func TestFuncMarkdown(t *testing.T) {
 	})
 
 	t.Run("unsupported input type errors", func(t *testing.T) {
-		if _, err := FuncMarkdown(42); err == nil {
+		if _, err := funcMarkdown(42); err == nil {
 			t.Error("expected an error for unsupported input type")
 		}
 	})
@@ -62,7 +62,7 @@ func TestFuncMarkdown(t *testing.T) {
 
 func TestFuncHumanize(t *testing.T) {
 	t.Run("size", func(t *testing.T) {
-		got, err := FuncHumanize("size", "2048000")
+		got, err := funcHumanize("size", "2048000")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -73,7 +73,7 @@ func TestFuncHumanize(t *testing.T) {
 
 	t.Run("time", func(t *testing.T) {
 		stamp := time.Now().Add(-2 * time.Hour).Format(time.RFC1123Z)
-		got, err := FuncHumanize("time", stamp)
+		got, err := funcHumanize("time", stamp)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -83,14 +83,14 @@ func TestFuncHumanize(t *testing.T) {
 	})
 
 	t.Run("bad size input returns error", func(t *testing.T) {
-		_, err := FuncHumanize("size", "not-a-number")
+		_, err := funcHumanize("size", "not-a-number")
 		if err == nil {
 			t.Error("expected an error for non-numeric size input")
 		}
 	})
 
 	t.Run("unknown format type returns error", func(t *testing.T) {
-		_, err := FuncHumanize("bogus", "x")
+		_, err := funcHumanize("bogus", "x")
 		if err == nil {
 			t.Error("expected an error for unknown format type")
 		}
@@ -108,7 +108,7 @@ func (g tryGreeter) Greet() (string, error) {
 func TestFuncTry(t *testing.T) {
 	t.Run("two-return func succeeds", func(t *testing.T) {
 		fn := func(s string) (string, error) { return "hi" + s, nil }
-		res, err := FuncTry(fn, "!")
+		res, err := funcTry(fn, "!")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -122,7 +122,7 @@ func TestFuncTry(t *testing.T) {
 
 	t.Run("func returns error", func(t *testing.T) {
 		fn := func() (string, error) { return "", fmt.Errorf("boom") }
-		res, err := FuncTry(fn)
+		res, err := funcTry(fn)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -136,7 +136,7 @@ func TestFuncTry(t *testing.T) {
 
 	t.Run("one-return error func", func(t *testing.T) {
 		fn := func() error { return nil }
-		res, err := FuncTry(fn)
+		res, err := funcTry(fn)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -149,7 +149,7 @@ func TestFuncTry(t *testing.T) {
 	})
 
 	t.Run("method dispatch by name", func(t *testing.T) {
-		res, err := FuncTry(tryGreeter{name: "world"}, "Greet")
+		res, err := funcTry(tryGreeter{name: "world"}, "Greet")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -162,14 +162,14 @@ func TestFuncTry(t *testing.T) {
 	})
 
 	t.Run("nil func errors", func(t *testing.T) {
-		_, err := FuncTry(nil)
+		_, err := funcTry(nil)
 		if err == nil {
 			t.Error("expected an error for nil func")
 		}
 	})
 
 	t.Run("non-callable without method name errors", func(t *testing.T) {
-		_, err := FuncTry(42)
+		_, err := funcTry(42)
 		if err == nil {
 			t.Error("expected an error for non-callable value with no method name")
 		}
@@ -190,7 +190,7 @@ func TestFuncTry(t *testing.T) {
 			}
 			return len(args), nil
 		}
-		res, err := FuncTry(fn, "q", nil, "x", nil)
+		res, err := funcTry(fn, "q", nil, "x", nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -198,27 +198,46 @@ func TestFuncTry(t *testing.T) {
 			t.Fatalf("got OK=%v Value=%v Error=%v, want OK=true Value=3", res.OK(), res.Value, res.Error)
 		}
 	})
+
+	t.Run("invalid args return error instead of panicking", func(t *testing.T) {
+		fn := func(s string) (string, error) { return s, nil }
+		if _, err := funcTry(fn); err == nil {
+			t.Error("too few args: expected error, got nil")
+		}
+		if _, err := funcTry(fn, "a", "b"); err == nil {
+			t.Error("too many args: expected error, got nil")
+		}
+		if _, err := funcTry(fn, 123); err == nil {
+			t.Error("wrong type: expected error, got nil")
+		}
+		if _, err := funcTry(fn, nil); err == nil {
+			t.Error("nil for string: expected error, got nil")
+		}
+		if _, err := funcTry(fn, "a", nil); err == nil {
+			t.Error("excess nil arg: expected error, got nil")
+		}
+	})
 }
 
 func TestFuncIdx(t *testing.T) {
 	arr := []string{"a", "b", "c", "d"}
-	got, err := FuncIdx(2, arr)
+	got, err := funcIdx(2, arr)
 	if err != nil {
-		t.Errorf("FuncIdx(2, %v) returned unexpected error: %v", arr, err)
+		t.Errorf("funcIdx(2, %v) returned unexpected error: %v", arr, err)
 	}
 	if got != "c" {
-		t.Errorf("FuncIdx(2, %v) = %v, want %q", arr, got, "c")
+		t.Errorf("funcIdx(2, %v) = %v, want %q", arr, got, "c")
 	}
 
-	if _, err := FuncIdx(99, arr); err == nil {
-		t.Errorf("FuncIdx(99, %v) expected an out-of-range error, got nil", arr)
+	if _, err := funcIdx(99, arr); err == nil {
+		t.Errorf("funcIdx(99, %v) expected an out-of-range error, got nil", arr)
 	}
 
-	if _, err := FuncIdx(-1, arr); err == nil {
-		t.Errorf("FuncIdx(-1, %v) expected an out-of-range error, got nil", arr)
+	if _, err := funcIdx(-1, arr); err == nil {
+		t.Errorf("funcIdx(-1, %v) expected an out-of-range error, got nil", arr)
 	}
 
-	if _, err := FuncIdx(0, 42); err == nil {
-		t.Errorf("FuncIdx(0, 42) expected a non-indexable error, got nil")
+	if _, err := funcIdx(0, 42); err == nil {
+		t.Errorf("funcIdx(0, 42) expected a non-indexable error, got nil")
 	}
 }

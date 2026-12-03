@@ -13,7 +13,7 @@ Demonstrates `providers/dotauthz` enforcing fail-closed HTTP authorization along
 ```sh
 mise run example-authz
 # Validate authz rules and route coverage offline:
-xtemplate check -f examples/authz/config.json
+(cd examples/authz && xtemplate check -f config.json)
 # Try as different users:
 curl -H 'X-Remote-User: bob' http://localhost:9008/
 curl -X DELETE -H 'X-Remote-User: bob' http://localhost:9008/notes/1   # 403

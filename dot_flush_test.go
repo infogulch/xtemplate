@@ -35,10 +35,14 @@ func TestSendSSE(t *testing.T) {
 		{"all four fields in order", []string{"ev", "d", "42", "3000"}, "event: ev\ndata: d\nid: 42\nretry: 3000\n\n\n", false},
 
 		// Newline-injection guard: event/id/retry keep only their first line, so a
-		// crafted value cannot smuggle in an extra SSE field.
+		// crafted value cannot smuggle in an extra SSE field (both \n and bare \r).
 		{"event newline injection stripped", []string{"ev\ninjected: x"}, "event: ev\n\n\n", false},
+		{"event CR injection stripped", []string{"ev\rinjected: x"}, "event: ev\n\n\n", false},
 		{"id newline injection stripped", []string{"", "", "id1\ninjected: x"}, "id: id1\n\n\n", false},
+		{"id CR injection stripped", []string{"", "", "id1\r\ninjected: x"}, "id: id1\n\n\n", false},
 		{"retry newline injection stripped", []string{"", "", "", "5000\ninjected: x"}, "retry: 5000\n\n\n", false},
+		{"retry CR injection stripped", []string{"", "", "", "5000\rinjected: x"}, "retry: 5000\n\n\n", false},
+		{"data CR and CRLF split into data lines", []string{"", "a\rb\r\nc"}, "data: a\ndata: b\ndata: c\n\n\n", false},
 
 		// All-empty args write nothing at all (the `written` guard), so no trailing
 		// blank line and no flush.
@@ -55,7 +59,7 @@ func TestSendSSE(t *testing.T) {
 			rec := httptest.NewRecorder()
 			f := &DotFlush{flusher: rec}
 
-			err := f.SendSSE(tt.args...)
+			_, err := f.SendSSE(tt.args...)
 
 			if tt.wantErr {
 				if err == nil {
@@ -97,23 +101,6 @@ func newDotFlush(reqCtx, srvCtx context.Context) *DotFlush {
 	}
 }
 
-// drainUntilClosed reads from c until it is closed, failing the test if that
-// does not happen promptly. Used to assert Repeat shuts its channel down.
-func drainUntilClosed(t *testing.T, c <-chan int) {
-	t.Helper()
-	done := make(chan struct{})
-	go func() {
-		for range c {
-		}
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Repeat channel did not close after cancellation")
-	}
-}
-
 func TestRepeat_YieldsBoundedSequence(t *testing.T) {
 	f := newDotFlush(context.Background(), context.Background())
 
@@ -126,31 +113,50 @@ func TestRepeat_YieldsBoundedSequence(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Repeat(3) yielded %v, want %v", got, want)
 	}
+
+	var neg []int
+	for i := range f.Repeat(-1) {
+		neg = append(neg, i)
+	}
+	if len(neg) != 0 {
+		t.Errorf("Repeat(-1) yielded %v, want empty", neg)
+	}
 }
 
 func TestRepeat_StopsOnRequestCancel(t *testing.T) {
 	reqCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	f := newDotFlush(reqCtx, context.Background())
 
-	c := f.Repeat() // unbounded
-	// Pull a couple values to be sure the generator goroutine is running.
-	<-c
-	<-c
-
-	cancel()
-	drainUntilClosed(t, c)
+	var got []int
+	for i := range f.Repeat() {
+		got = append(got, i)
+		if i == 1 {
+			cancel()
+		}
+	}
+	want := []int{0, 1}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Repeat() after request cancel yielded %v, want %v", got, want)
+	}
 }
 
 func TestRepeat_StopsOnServerCancel(t *testing.T) {
 	srvCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	f := newDotFlush(context.Background(), srvCtx)
 
-	c := f.Repeat() // unbounded
-	<-c
-	<-c
-
-	cancel()
-	drainUntilClosed(t, c)
+	var got []int
+	for i := range f.Repeat() {
+		got = append(got, i)
+		if i == 1 {
+			cancel()
+		}
+	}
+	want := []int{0, 1}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Repeat() after server cancel yielded %v, want %v", got, want)
+	}
 }
 
 func TestSleep_ReturnsAfterDuration(t *testing.T) {

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,6 +18,7 @@ import (
 	_ "github.com/infogulch/xtemplate"
 	"github.com/infogulch/xtemplate/controllers/watchfs"
 	_ "github.com/infogulch/xtemplate/providers/dotflags"
+	"github.com/spf13/afero"
 )
 
 func TestLoadConfig_GetsArgsFromOSArgs(t *testing.T) {
@@ -105,18 +108,11 @@ func TestLoadConfig_FileController(t *testing.T) {
 	if config.Listen != ":1234" {
 		t.Errorf("Listen = %q, want %q (from config file)", config.Listen, ":1234")
 	}
-	if _, ok := config.Controller.(*xtemplate.OsFsController); !ok {
-		t.Errorf("Controller = %T, want *OsFsController", config.Controller)
+	if _, ok := config.Controller.(*xtemplate.OSController); !ok {
+		t.Errorf("Controller = %T, want *OSController", config.Controller)
 	}
 	if config.ControllerRaw != nil {
 		t.Error("ControllerRaw should be cleared after materialize")
-	}
-}
-
-func TestLoadConfig_BannedKey(t *testing.T) {
-	_, err := LoadConfig([]string{"-c", `{"templates_dir":"x"}`})
-	if err == nil {
-		t.Fatal("expected error for banned templates_dir key")
 	}
 }
 
@@ -202,8 +198,8 @@ func TestLoadConfig_CoreDefaultIsOS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	if _, ok := config.Controller.(*xtemplate.OsFsController); !ok {
-		t.Errorf("Controller = %T, want *OsFsController", config.Controller)
+	if _, ok := config.Controller.(*xtemplate.OSController); !ok {
+		t.Errorf("Controller = %T, want *OSController", config.Controller)
 	}
 }
 
@@ -230,7 +226,7 @@ func TestCheck_CLI(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("line1\n{{.Req.BogusMethod}}\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		err := Check([]string{"--templates-dir", dir})
+		err := Check([]string{"--template-dir", dir})
 		if err == nil {
 			t.Fatal("Check = nil, want validation error")
 		}
@@ -257,6 +253,52 @@ func TestCheck_CLI(t *testing.T) {
 			t.Fatalf("Check(-f) = %v, want undefined template error", err)
 		}
 	})
+}
+
+func TestLoadConfig_LogLevelZeroPreserved(t *testing.T) {
+	cfg, err := LoadConfig([]string{"-c", `{"log_level": 0}`})
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.LogLevel == nil || *cfg.LogLevel != 0 {
+		t.Fatalf("LogLevel = %v, want 0", cfg.LogLevel)
+	}
+
+	defCfg, err := LoadConfig([]string{})
+	if err != nil {
+		t.Fatalf("LoadConfig default: %v", err)
+	}
+	if defCfg.LogLevel == nil || *defCfg.LogLevel != -2 {
+		t.Fatalf("default LogLevel = %v, want -2", defCfg.LogLevel)
+	}
+}
+
+func TestLoadConfig_WithTemplateFSOverrideNotClobbered(t *testing.T) {
+	// Run in an empty temp dir with no ./templates directory on disk.
+	t.Chdir(t.TempDir())
+
+	cfg, err := LoadConfig([]string{})
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	mem := afero.NewMemMapFs()
+	if err := afero.WriteFile(mem, "index.html", []byte("EMBEDDED-OK"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.Options(xtemplate.WithTemplateFS(mem)); err != nil {
+		t.Fatalf("Options: %v", err)
+	}
+	srv, err := cfg.Server()
+	if err != nil {
+		t.Fatalf("Server: %v", err)
+	}
+	defer srv.Stop()
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "EMBEDDED-OK") {
+		t.Fatalf("GET / = %d %q, want 200 EMBEDDED-OK", w.Code, w.Body.String())
+	}
 }
 
 func TestLSP_AutoDiscoverWorkspaceConfig(t *testing.T) {

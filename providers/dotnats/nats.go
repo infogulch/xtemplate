@@ -4,7 +4,7 @@
 // For single-process in-memory pub/sub with no external server, use
 // providers/dotbus instead. Go callers who want to run an embedded NATS
 // server/leafnode can manage it in their own main and inject the *nats.Conn
-// via [WithNatsConn].
+// via [WithNATS] (`DotNATSConfig{Name: ..., Conn: conn}`).
 package dotnats
 
 import (
@@ -20,135 +20,147 @@ import (
 )
 
 func init() {
-	xtemplate.RegisterProvider("nats", func() xtemplate.Provider { return &DotNatsConfig{} })
+	xtemplate.RegisterProvider("nats", func() xtemplate.Provider { return &DotNATSConfig{} })
 }
 
-// WithNats creates an [xtemplate.Option] that adds a nats dot provider
-// connecting to an external NATS server. Each Instance / Reload build gets a
-// fresh [DotNatsConfig] and owned connection.
-func WithNats(name string, connOpts *nats.Options, jsOpts []jetstream.JetStreamOpt) xtemplate.Option {
-	return xtemplate.WithProvider(func() xtemplate.Provider {
-		return &DotNatsConfig{Name: name, NatsConfig: &NatsConfig{ConnOptions: connOpts, JetStreamOptions: jsOpts}}
-	})
-}
-
-// WithNatsConn creates an [xtemplate.Option] that adds a nats dot provider
-// backed by an existing *nats.Conn (not closed on instance retire). Useful for
-// sharing a connection across reloads or wiring a caller-managed embedded NATS
-// server/leafnode.
-func WithNatsConn(name string, conn *nats.Conn, jsOpts []jetstream.JetStreamOpt) xtemplate.Option {
+// WithNATS creates an [xtemplate.Option] that adds a NATS dot provider to the
+// config. cfg is copied by value when WithNATS is called; each Instance /
+// Reload build gets a fresh [DotNATSConfig]. When cfg.Conn is set, the injected
+// connection is shared intentionally and left open on Close; otherwise
+// cfg.ConnOptions connects on Init and drains on Close.
+func WithNATS(cfg DotNATSConfig) xtemplate.Option {
 	return func(c *xtemplate.Config) error {
-		if conn == nil {
-			return fmt.Errorf("dotnats: cannot create provider %q with nil *nats.Conn", name)
+		if cfg.Conn == nil && cfg.ConnOptions == nil {
+			return fmt.Errorf("dotnats: provider %q requires either Conn or ConnOptions", cfg.Name)
 		}
 		return xtemplate.WithProvider(func() xtemplate.Provider {
-			return &DotNatsConfig{Name: name, Conn: conn, NatsConfig: &NatsConfig{JetStreamOptions: jsOpts}}
+			cp := cfg
+			return &cp
 		})(c)
 	}
 }
 
-// NatsConfig holds the configuration needed to connect to a NATS server.
-type NatsConfig struct {
-	ConnOptions      *nats.Options            `json:"conn_options"`
-	JetStreamOptions []jetstream.JetStreamOpt `json:"-"`
-}
-
-// DotNatsConfig configures an xtemplate dot field to provide NATS messaging
+// DotNATSConfig configures an xtemplate dot field to provide NATS messaging
 // access to templates.
-type DotNatsConfig struct {
-	Name string `json:"name"`
+type DotNATSConfig struct {
+	Name             string                   `json:"name"`
+	ConnOptions      *nats.Options            `json:"conn_options,omitempty"`
+	JetStreamOptions []jetstream.JetStreamOpt `json:"-"`
+	Conn             *nats.Conn               `json:"-"`
 
-	*NatsConfig `json:"nats_config"`
-	Conn        *nats.Conn `json:"-"`
+	js      jetstream.JetStream
+	instCtx context.Context
 
-	js jetstream.JetStream
-
-	// owned is true when Init created Conn (so Close drains it).
-	// Injected Conn values are left open.
-	owned bool
+	// closeOnce drains Conn when Init created it. Injected Conn values leave it nil.
+	closeOnce func() error
 }
 
 var (
-	_ xtemplate.DotProvider = &DotNatsConfig{}
-	_ xtemplate.Initializer = &DotNatsConfig{}
-	_ xtemplate.Closer      = &DotNatsConfig{}
+	_ xtemplate.DotProvider = &DotNATSConfig{}
+	_ xtemplate.Initializer = &DotNATSConfig{}
+	_ xtemplate.Finalizer   = &DotNATSConfig{}
+	_ xtemplate.Closer      = &DotNATSConfig{}
 )
 
-func (d *DotNatsConfig) FieldName() string { return d.Name }
-func (d *DotNatsConfig) Prototype() any    { return &DotNats{} }
+func (d *DotNATSConfig) FieldName() string { return d.Name }
+func (d *DotNATSConfig) Prototype() any    { return &DotNATS{} }
 
 // Init opens an owned NATS client connection (or wraps an injected Conn) and
-// creates a JetStream handle. Instance context cancel does not close Conn;
-// [Close] drains owned connections after in-flight requests finish.
-func (d *DotNatsConfig) Init(_ context.Context) error {
+// creates a JetStream handle. Instance context cancel closes active Subscribe
+// channels so SSE handlers drain promptly on Reload/Shutdown; [Close] drains
+// owned connections after in-flight requests finish.
+func (d *DotNATSConfig) Init(ctx context.Context) error {
+	d.instCtx = ctx
 	var err error
 	if d.Conn != nil {
 		if d.js == nil {
-			var jsOpts []jetstream.JetStreamOpt
-			if d.NatsConfig != nil {
-				jsOpts = d.JetStreamOptions
-			}
-			d.js, err = jetstream.New(d.Conn, jsOpts...)
+			d.js, err = jetstream.New(d.Conn, d.JetStreamOptions...)
 			return err
 		}
 		return nil
 	}
-	if d.NatsConfig == nil {
-		return fmt.Errorf("no nats client and no config provided to initialize nats client")
+	if d.ConnOptions == nil {
+		return fmt.Errorf("no nats client and no conn_options provided to initialize nats client")
 	}
-	connOpt := nats.GetDefaultOptions()
-	if d.ConnOptions != nil {
-		connOpt = *d.ConnOptions
-		if connOpt.Timeout == 0 {
-			connOpt.Timeout = nats.DefaultTimeout
-		}
+	defaults := nats.GetDefaultOptions()
+	connOpt := *d.ConnOptions
+	if connOpt.Timeout == 0 {
+		connOpt.Timeout = defaults.Timeout
+	}
+	if connOpt.PingInterval == 0 {
+		connOpt.PingInterval = defaults.PingInterval
+	}
+	if connOpt.MaxPingsOut == 0 {
+		connOpt.MaxPingsOut = defaults.MaxPingsOut
+	}
+	if connOpt.ReconnectBufSize == 0 {
+		connOpt.ReconnectBufSize = defaults.ReconnectBufSize
+	}
+	if connOpt.SubChanLen == 0 {
+		connOpt.SubChanLen = defaults.SubChanLen
 	}
 	d.Conn, err = connOpt.Connect()
 	if err != nil {
 		return fmt.Errorf("failed to connect to nats server: %w", err)
 	}
-	d.owned = true
 	d.js, err = jetstream.New(d.Conn, d.JetStreamOptions...)
 	if err != nil {
 		d.Conn.Close()
 		d.Conn = nil
-		d.owned = false
 		return err
 	}
+	d.closeOnce = sync.OnceValue(d.Conn.Drain)
 	return nil
 }
 
 // Close drains a connection opened by Init. Injected connections are left open.
-func (d *DotNatsConfig) Close() error {
-	if d.owned && d.Conn != nil {
-		err := d.Conn.Drain()
-		d.Conn = nil
-		d.owned = false
-		return err
+func (d *DotNATSConfig) Close() error {
+	if d.closeOnce != nil {
+		return d.closeOnce()
 	}
 	return nil
 }
 
-func (d *DotNatsConfig) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return &DotNats{Conn: d.Conn, JetStream: d.js, ctx: r.Context()}, nil
+func (d *DotNATSConfig) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return &DotNATS{conn: d.Conn, js: d.js, ctx: r.Context(), instCtx: d.instCtx}, nil
 }
 
-// DotNats provides template access to a NATS connection.
-type DotNats struct {
-	ctx context.Context
+// Finalize unsubscribes any NATS subscriptions opened during the request.
+func (d *DotNATSConfig) Finalize(v any, err error) error {
+	if dn, ok := v.(*DotNATS); ok {
+		for _, fn := range dn.cleanups {
+			fn()
+		}
+		dn.cleanups = nil
+	}
+	return err
+}
 
-	*nats.Conn
-	jetstream.JetStream
+// DotNATS provides safe template access to a NATS connection without exposing
+// destructive connection lifecycle methods such as Close or Drain.
+type DotNATS struct {
+	ctx      context.Context
+	instCtx  context.Context
+	cleanups []func()
+
+	conn *nats.Conn
+	js   jetstream.JetStream
+}
+
+// JetStream returns the JetStream handle associated with this NATS connection.
+func (d *DotNATS) JetStream() jetstream.JetStream {
+	return d.js
 }
 
 // Subscribe returns a channel of messages on subject. The channel is closed
-// when the request context is cancelled. Delivery uses a buffered callback so
-// teardown cannot race with send-on-closed-channel.
-func (d *DotNats) Subscribe(subject string) (<-chan *nats.Msg, error) {
+// when the request context is cancelled, the instance reloads/shuts down, or
+// template execution finishes. Delivery uses a buffered callback so teardown
+// cannot race with send-on-closed-channel.
+func (d *DotNATS) Subscribe(subject string) (<-chan *nats.Msg, error) {
 	ch := make(chan *nats.Msg, 16)
 	var mu sync.Mutex
 	open := true
-	sub, err := d.Conn.Subscribe(subject, func(m *nats.Msg) {
+	sub, err := d.conn.Subscribe(subject, func(m *nats.Msg) {
 		mu.Lock()
 		defer mu.Unlock()
 		if !open {
@@ -163,34 +175,61 @@ func (d *DotNats) Subscribe(subject string) (<-chan *nats.Msg, error) {
 	if err != nil {
 		return nil, err
 	}
-	done := d.ctx.Done()
-	go func() {
-		<-done
-		_ = sub.Unsubscribe()
-		mu.Lock()
-		if open {
-			open = false
-			close(ch)
+	var once sync.Once
+	teardown := func() {
+		once.Do(func() {
+			_ = sub.Unsubscribe()
+			mu.Lock()
+			if open {
+				open = false
+				close(ch)
+			}
+			mu.Unlock()
+		})
+	}
+	var stopReq, stopInst func() bool
+	if d.ctx != nil {
+		stopReq = context.AfterFunc(d.ctx, teardown)
+	}
+	if d.instCtx != nil {
+		stopInst = context.AfterFunc(d.instCtx, teardown)
+	}
+	d.cleanups = append(d.cleanups, func() {
+		if stopReq != nil {
+			stopReq()
 		}
-		mu.Unlock()
-	}()
+		if stopInst != nil {
+			stopInst()
+		}
+		teardown()
+	})
 	return ch, nil
 }
 
-func (d *DotNats) Publish(subject, message string) error {
-	return d.Conn.Publish(subject, []byte(message))
+// Publish sends a message to subject on the NATS connection.
+func (d *DotNATS) Publish(subject, message string) (string, error) {
+	return "", d.conn.Publish(subject, []byte(message))
 }
 
-func (d *DotNats) Request(subject, data string, timeout_ ...time.Duration) (*nats.Msg, error) {
-	var timeout time.Duration
-	switch len(timeout_) {
+// Request sends a request on subject and waits for a reply up to timeout (default 5s).
+func (d *DotNATS) Request(subject, data string, timeout ...time.Duration) (*nats.Msg, error) {
+	var dur time.Duration
+	switch len(timeout) {
 	case 0:
-		timeout = 5 * time.Second
+		dur = 5 * time.Second
 	case 1:
-		timeout = timeout_[0]
+		dur = timeout[0]
 	default:
 		return nil, fmt.Errorf("too many timeout args")
 	}
-
-	return d.Conn.Request(subject, []byte(data), timeout)
+	if dur <= 0 {
+		return nil, fmt.Errorf("dotnats: request timeout must be positive, got %s", dur)
+	}
+	parent := d.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	reqCtx, cancel := context.WithTimeout(parent, dur)
+	defer cancel()
+	return d.conn.RequestWithContext(reqCtx, subject, []byte(data))
 }

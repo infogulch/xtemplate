@@ -10,7 +10,6 @@ import (
 	"maps"
 	"net/http"
 	"path"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -108,8 +107,10 @@ func (config Config) Analyze() (_ *Analysis, err error) {
 	config.Minify = &noMinify
 	config.Precompress = nil
 
+	origOnCloseLen := len(config.onClose)
 	defer func() {
-		err = errors.Join(err, onCloseFunc(&config.onClose)())
+		added := config.onClose[origOnCloseLen:]
+		err = errors.Join(err, onCloseFunc(&added)())
 	}()
 
 	if config.TemplateFS == nil {
@@ -127,7 +128,7 @@ func (config Config) Analyze() (_ *Analysis, err error) {
 			return nil, err
 		}
 		if config.TemplateFS == nil {
-			return nil, fmt.Errorf("xtemplate: Analyze requires a local template FS (pass --templates-dir / WithTemplateDir, or use an os/watchfs controller)")
+			return nil, fmt.Errorf("xtemplate: Analyze requires a local template FS (pass --template-dir / WithTemplateDir, or use an os/watchfs controller)")
 		}
 	} else {
 		config.Controller = nil
@@ -256,19 +257,18 @@ func (config Config) Analyze() (_ *Analysis, err error) {
 	}
 	var allMetas []metaOrigin
 
-	if err := afero.Walk(config.TemplateFS, ".", func(path_ string, d fs.FileInfo, walkErr error) error {
-		path_ = strings.ReplaceAll(path_, "\\", "/")
+	if err := fs.WalkDir(afero.NewIOFS(config.TemplateFS), ".", func(path_ string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		if d.IsDir() {
 			if name := d.Name(); name != "." && strings.HasPrefix(name, ".") {
-				return filepath.SkipDir
+				return fs.SkipDir
 			}
 			return nil
 		}
 		if !strings.HasSuffix(path_, config.TemplateExtension) {
-			if base := filepath.Base(path_); len(base) > 0 && base[0] == '.' {
+			if base := path.Base(path_); len(base) > 0 && base[0] == '.' {
 				return nil
 			}
 			identityPath := path.Clean("/" + path_)
@@ -278,11 +278,15 @@ func (config Config) Analyze() (_ *Analysis, err error) {
 			return nil
 		}
 
+		cleanPath := path.Clean("/" + path_)
 		contentBytes, err := afero.ReadFile(config.TemplateFS, path_)
 		if err != nil {
+			res.Diagnostics = append(res.Diagnostics, Diagnostic{
+				File:    cleanPath,
+				Message: fmt.Sprintf("could not read template file: %v", err),
+			})
 			return nil
 		}
-		cleanPath := path.Clean("/" + path_)
 		content := string(contentBytes)
 		fa := &FileAnalysis{
 			Path:    cleanPath,
@@ -338,7 +342,7 @@ func (config Config) Analyze() (_ *Analysis, err error) {
 			var pattern string
 			allowMeta := false
 			if name == cleanPath {
-				_, file := filepath.Split(cleanPath)
+				_, file := path.Split(cleanPath)
 				if len(file) > 0 && file[0] == '.' {
 					allowMeta = true
 					templateKinds[name] = dotKindDynamic

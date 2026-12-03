@@ -1,4 +1,4 @@
-// Package smtp implements the smtp core dot provider, which exposes
+// Package dotsmtp implements the smtp core dot provider, which exposes
 // synchronous send-only SMTP mail delivery to templates via a dot field.
 //
 // Body rendering stays with the existing .X.Template; this provider only
@@ -239,7 +239,7 @@ func (d *DotSMTP) Send(to any, subject, body string, extra ...map[string]any) (s
 	return d.sendMap(msg)
 }
 
-// sendMap is the single controller of truth for assembling and delivering a
+// sendMap is the single source of truth for assembling and delivering a
 // message from the canonical schema. A future SendMap entry point will call
 // this directly.
 //

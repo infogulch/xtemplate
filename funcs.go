@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
@@ -22,44 +23,49 @@ import (
 )
 
 var xtemplateFuncs template.FuncMap = template.FuncMap{
-	"sanitizeHtml": FuncSanitizeHtml,
-	"markdown":     FuncMarkdown,
-	"return":       FuncReturn,
-	"failf":        FuncFailf,
-	"humanize":     FuncHumanize,
-	"trustHtml":    FuncTrustHtml,
-	"trustAttr":    FuncTrustAttr,
-	"trustJS":      FuncTrustJS,
-	"trustJSStr":   FuncTrustJSStr,
-	"trustSrcSet":  FuncTrustSrcSet,
-	"idx":          FuncIdx,
-	"try":          FuncTry,
-	"meta":         FuncMeta,
+	"sanitizeHtml": funcSanitizeHTML,
+	"markdown":     funcMarkdown,
+	"return":       funcReturn,
+	"failf":        funcFailf,
+	"humanize":     funcHumanize,
+	"trustHtml":    funcTrustHTML,
+	"trustAttr":    funcTrustAttr,
+	"trustJS":      funcTrustJS,
+	"trustJSStr":   funcTrustJSStr,
+	"trustSrcSet":  funcTrustSrcSet,
+	"idx":          funcIdx,
+	"try":          funcTry,
+	"meta":         funcMeta,
 }
 
-// blueMondayPolicies is the map of names of bluemonday policies available to
-// templates.
-var blueMondayPolicies map[string]*bluemonday.Policy = map[string]*bluemonday.Policy{
-	"strict": bluemonday.StrictPolicy(),
-	"ugc":    bluemonday.UGCPolicy(),
-	"externalugc": bluemonday.UGCPolicy().
-		AddTargetBlankToFullyQualifiedLinks(true).
-		AllowRelativeURLs(false),
-}
+var (
+	blueMondayMu       sync.RWMutex
+	blueMondayPolicies = map[string]*bluemonday.Policy{
+		"strict": bluemonday.StrictPolicy(),
+		"ugc":    bluemonday.UGCPolicy(),
+		"externalugc": bluemonday.UGCPolicy().
+			AddTargetBlankToFullyQualifiedLinks(true).
+			AllowRelativeURLs(false),
+	}
+)
 
 // AddBlueMondayPolicy adds a bluemonday policy to the global policy list available to all
 // xtemplate instances.
 func AddBlueMondayPolicy(name string, policy *bluemonday.Policy) {
+	blueMondayMu.Lock()
+	defer blueMondayMu.Unlock()
 	if old, ok := blueMondayPolicies[name]; ok {
 		panic(fmt.Sprintf("bluemonday policy with name %s already exists: %v", name, old))
 	}
 	blueMondayPolicies[name] = policy
 }
 
-// sanitizeHtml Uses the BlueMonday library to sanitize strings with html content.
+// sanitizeHtml uses the BlueMonday library to sanitize strings with HTML content.
 // First parameter is the name of the chosen sanitization policy.
-func FuncSanitizeHtml(policyName string, html string) (template.HTML, error) {
+func funcSanitizeHTML(policyName string, html string) (template.HTML, error) {
+	blueMondayMu.RLock()
 	policy, ok := blueMondayPolicies[policyName]
+	blueMondayMu.RUnlock()
 	if !ok {
 		return "", fmt.Errorf("failed to find policy name '%s'", policyName)
 	}
@@ -82,16 +88,21 @@ var mdOpts = []goldmark.Option{
 	),
 }
 
-var markdownConfigs map[string]goldmark.Markdown = map[string]goldmark.Markdown{
-	"default": goldmark.New(mdOpts...),
-	"unsafe": goldmark.New(append(mdOpts,
-		goldmark.WithRendererOptions(gmhtml.WithUnsafe()),
-	)...),
-}
+var (
+	markdownMu      sync.RWMutex
+	markdownConfigs = map[string]goldmark.Markdown{
+		"default": goldmark.New(mdOpts...),
+		"unsafe": goldmark.New(append(mdOpts,
+			goldmark.WithRendererOptions(gmhtml.WithUnsafe()),
+		)...),
+	}
+)
 
 // AddMarkdownConfig adds a custom markdown configuration to xtemplate's
 // markdown config map, shared by all xtemplate instances.
 func AddMarkdownConfig(name string, md goldmark.Markdown) {
+	markdownMu.Lock()
+	defer markdownMu.Unlock()
 	if old, ok := markdownConfigs[name]; ok {
 		panic(fmt.Sprintf("markdown policy with name %s already exists: %v", name, old))
 	}
@@ -111,7 +122,7 @@ type MarkdownDoc struct {
 // CommonMark compliant. If an alternative markdown policy is not named, it uses
 // the default policy which has these extensions enabled: YAML/TOML front matter,
 // Github Flavored Markdown, Footnote, and syntax highlighting provided by Chroma.
-func FuncMarkdown(input any, configName ...string) (MarkdownDoc, error) {
+func funcMarkdown(input any, configName ...string) (MarkdownDoc, error) {
 	config := "default"
 	switch len(configName) {
 	case 0:
@@ -120,7 +131,9 @@ func FuncMarkdown(input any, configName ...string) (MarkdownDoc, error) {
 	default:
 		return MarkdownDoc{}, fmt.Errorf("too many configName arguments provided: %v", configName)
 	}
+	markdownMu.RLock()
 	md, ok := markdownConfigs[config]
+	markdownMu.RUnlock()
 	if !ok {
 		return MarkdownDoc{}, fmt.Errorf("unknown markdown config name: %s", config)
 	}
@@ -159,41 +172,42 @@ func FuncMarkdown(input any, configName ...string) (MarkdownDoc, error) {
 }
 
 // return causes the template to exit early with a success status.
-func FuncReturn() (string, error) {
+func funcReturn() (string, error) {
 	return "", ReturnError{}
 }
 
-func FuncFailf(format string, args ...any) (string, error) {
+// failf aborts template execution with a formatted error message.
+func funcFailf(format string, args ...any) (string, error) {
 	return "", fmt.Errorf(format, args...)
 }
 
 // trustHtml marks the string s as safe and does not escape its contents in
 // html node context.
-func FuncTrustHtml(s string) template.HTML {
+func funcTrustHTML(s string) template.HTML {
 	return template.HTML(s)
 }
 
 // trustAttr marks the string s as safe and does not escape its contents in
 // html attribute context.
-func FuncTrustAttr(s string) template.HTMLAttr {
+func funcTrustAttr(s string) template.HTMLAttr {
 	return template.HTMLAttr(s)
 }
 
 // trustJS marks the string s as safe and does not escape its contents in
 // script tag context.
-func FuncTrustJS(s string) template.JS {
+func funcTrustJS(s string) template.JS {
 	return template.JS(s)
 }
 
 // trustJSStr marks the string s as safe and does not escape its contents in
 // script expression context.
-func FuncTrustJSStr(s string) template.JSStr {
+func funcTrustJSStr(s string) template.JSStr {
 	return template.JSStr(s)
 }
 
 // trustSrcSet marks the string s as safe and does not escape its contents in
-// script tag context.
-func FuncTrustSrcSet(s string) template.Srcset {
+// HTML srcset attribute context.
+func funcTrustSrcSet(s string) template.Srcset {
 	return template.Srcset(s)
 }
 
@@ -204,7 +218,7 @@ func FuncTrustSrcSet(s string) template.Srcset {
 //	{{generate-list | idx 5}}
 //
 // Returns an error if the value is not indexable or the index is out of range.
-func FuncIdx(idx int, arr any) (any, error) {
+func funcIdx(idx int, arr any) (any, error) {
 	v := reflect.ValueOf(arr)
 	switch v.Kind() {
 	case reflect.Array, reflect.Slice, reflect.String:
@@ -232,7 +246,7 @@ func FuncIdx(idx int, arr any) (any, error) {
 // ago", for example:
 //
 //	{{humanize "time" "Fri, 05 May 2022 15:04:05 +0200"}}
-func FuncHumanize(formatType, data string) (string, error) {
+func funcHumanize(formatType, data string) (string, error) {
 	// The format type can optionally be followed
 	// by a colon to provide arguments for the format
 	parts := strings.Split(formatType, ":")
@@ -267,7 +281,7 @@ func FuncHumanize(formatType, data string) (string, error) {
 // templates. Useful if you want to call a function and handle its error in a
 // template. If the function value is invalid or the args cannot be used to call
 // it then try raises an error that stops template execution.
-func FuncTry(fn any, args ...any) (*result, error) {
+func funcTry(fn any, args ...any) (*result, error) {
 	if fn == nil {
 		return nil, fmt.Errorf("nil func")
 	}
@@ -294,16 +308,36 @@ func FuncTry(fn any, args ...any) (*result, error) {
 	} else if !fnv.Type().Out(n - 1).AssignableTo(reflect.TypeOf((*error)(nil)).Elem()) {
 		return nil, fmt.Errorf("cannot call func whose last arg is not error")
 	}
-	reflectArgs := make([]reflect.Value, 0, len(args))
 	fnType := fnv.Type()
+	numIn := fnType.NumIn()
+	if fnType.IsVariadic() {
+		if len(args) < numIn-1 {
+			return nil, fmt.Errorf("wrong number of args: want at least %d, got %d", numIn-1, len(args))
+		}
+	} else if len(args) != numIn {
+		return nil, fmt.Errorf("wrong number of args: want %d, got %d", numIn, len(args))
+	}
+	reflectArgs := make([]reflect.Value, 0, len(args))
 	for i, a := range args {
-		var arg reflect.Value
-		if a != nil {
-			arg = reflect.ValueOf(a)
-		} else if fnType.IsVariadic() && i >= fnType.NumIn()-1 {
-			arg = reflect.New(fnType.In(fnType.NumIn() - 1).Elem()).Elem()
+		var paramType reflect.Type
+		if fnType.IsVariadic() && i >= numIn-1 {
+			paramType = fnType.In(numIn - 1).Elem()
 		} else {
-			arg = reflect.New(fnType.In(i)).Elem()
+			paramType = fnType.In(i)
+		}
+		var arg reflect.Value
+		if a == nil {
+			switch paramType.Kind() {
+			case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+				arg = reflect.Zero(paramType)
+			default:
+				return nil, fmt.Errorf("arg %d: cannot pass nil for %s", i, paramType)
+			}
+		} else {
+			arg = reflect.ValueOf(a)
+			if !arg.Type().AssignableTo(paramType) {
+				return nil, fmt.Errorf("arg %d: type %s is not assignable to %s", i, arg.Type(), paramType)
+			}
 		}
 		reflectArgs = append(reflectArgs, arg)
 	}
@@ -323,10 +357,10 @@ func FuncTry(fn any, args ...any) (*result, error) {
 	}, nil
 }
 
-// FuncMeta is a build-time metadata declaration directive ({{meta "<name>" args...}}).
+// meta is a build-time metadata declaration directive ({{meta "<name>" args...}}).
 // Declarations are extracted from the template AST during instance build and
 // dispatched to [MetaHandler] providers; at render time meta is a no-op.
-func FuncMeta(name string, args ...string) string {
+func funcMeta(name string, args ...string) string {
 	return ""
 }
 

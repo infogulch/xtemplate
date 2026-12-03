@@ -13,7 +13,6 @@ import (
 	"maps"
 	"net/http"
 	"path"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -42,11 +41,6 @@ type InstanceStats struct {
 	InitializationTemplates       int
 	StaticFiles                   int
 	StaticFilesAlternateEncodings int
-}
-
-type InstanceRoute struct {
-	Pattern string
-	Handler http.Handler
 }
 
 type fileInfo struct {
@@ -92,32 +86,39 @@ func (b *builder) addStaticFileHandler(path_ string) error {
 	var sri string
 	// Calculate the file hash. If there's a compressed file with the same
 	// prefix, calculate the hash of the contents and check that they match.
-	ext := filepath.Ext(path_)
+	ext := path.Ext(path_)
 	identityPath := strings.TrimSuffix(path.Clean("/"+path_), ext)
 	var reader io.Reader = fsfile
 	encoding = "identity"
 	var exists bool
 	// This relies on the identity file (e.g. "foo.css") being walked before any of
-	// its compressed siblings ("foo.css.gz", "foo.css.zst", "foo.css.br"). afero.Walk
-	// visits entries in lexical order, and the identity name is a prefix of each
-	// compressed name, so it always sorts first. If that ordering ever changed, a
-	// compressed file could be processed before its identity entry exists here and
-	// would be misregistered as its own identity file.
+	// its compressed siblings ("foo.css.gz", "foo.css.zst", "foo.css.br"). fs.WalkDir
+	// over afero.NewIOFS visits entries in lexical order, and the identity name is a
+	// prefix of each compressed name, so it always sorts first. If that ordering ever
+	// changed, a compressed file could be processed before its identity entry exists
+	// here and would be misregistered as its own identity file.
 	file, exists = b.files[identityPath]
 	if exists {
 		switch ext {
 		case ".gz":
-			reader, err = gzip.NewReader(seeker)
+			gr, gerr := gzip.NewReader(seeker)
+			if gerr != nil {
+				return fmt.Errorf("failed to create decompressor for file `%s`: %w", path_, gerr)
+			}
+			defer func() { _ = gr.Close() }()
+			reader = gr
 			encoding = "gzip"
 		case ".zst":
-			reader, err = zstd.NewReader(seeker)
+			zr, zerr := zstd.NewReader(seeker, zstd.WithDecoderConcurrency(1))
+			if zerr != nil {
+				return fmt.Errorf("failed to create decompressor for file `%s`: %w", path_, zerr)
+			}
+			defer zr.Close()
+			reader = zr
 			encoding = "zstd"
 		case ".br":
 			reader = brotli.NewReader(seeker)
 			encoding = "br"
-		}
-		if err != nil {
-			return fmt.Errorf("failed to create decompressor for file `%s`: %w", path_, err)
 		}
 	} else {
 		identityPath = path.Clean("/" + path_)
@@ -161,7 +162,7 @@ func (b *builder) addStaticFileHandler(path_ string) error {
 		b.stats.StaticFiles += 1
 		b.stats.Routes += 1
 		b.files[identityPath] = file
-		b.routes = append(b.routes, InstanceRoute{pattern, handler})
+		b.routes = append(b.routes, Route{pattern, handler})
 		b.routeInfos = append(b.routeInfos, RouteInfo{Pattern: pattern, Path: identityPath})
 
 		b.config.Logger.Debug("added static file handler", slog.String("path", identityPath), slog.String("filepath", path_), slog.String("contenttype", file.contentType), slog.Int64("size", size), slog.Time("modtime", stat.ModTime()), slog.String("hash", sri))
@@ -245,7 +246,7 @@ func (b *builder) addTemplateHandler(path_ string) error {
 		var handler http.HandlerFunc
 		if name == path_ {
 			// don't register routes to hidden files
-			_, file := filepath.Split(path_)
+			_, file := path.Split(path_)
 			if len(file) > 0 && file[0] == '.' {
 				metas, err := extractMeta(tree, true)
 				if err != nil {
@@ -310,7 +311,7 @@ func (b *builder) addTemplateHandler(path_ string) error {
 		if err = catch(fmt.Sprintf("add handler to servemux '%s'", pattern), func() { b.router.HandleFunc(pattern, handler) }); err != nil {
 			return err
 		}
-		b.routes = append(b.routes, InstanceRoute{pattern, handler})
+		b.routes = append(b.routes, Route{pattern, handler})
 		b.routeInfos = append(b.routeInfos, RouteInfo{Pattern: pattern, Path: path_, Meta: metas})
 		b.stats.Routes += 1
 		b.config.Logger.Debug("added template handler", "pattern", pattern, "template_path", path_)

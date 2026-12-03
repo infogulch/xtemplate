@@ -31,7 +31,7 @@ App-only (not on `xtemplate.Config` itself):
 | JSON key | CLI | Default | Description |
 |---|---|---|---|
 | `listen` | `-l` / `--listen` | `0.0.0.0:8080` | HTTP listen address |
-| `log_level` | `--loglevel` | `-2` | slog level |
+| `log_level` | `--log-level` | `-2` | slog level |
 
 Go-only options (not in JSON): `Controller`, `FuncMaps`, `Handlers`, `Ctx`, `Logger`, and providers via `WithProvider` factories (or package helpers like `dotbus.WithBus`). Dual-write: `WithTemplateFS`, `WithTemplateDir`.
 
@@ -43,19 +43,7 @@ Go-only options (not in JSON): `Controller`, `FuncMaps`, `Handlers`, `Ctx`, `Log
 | `watchfs` | `controllers/watchfs` | `path`, `watch_dirs`, `debounce` |
 | `git` | `controllers/git` | `repo`, `ref`, `interval`, `path` (subdir in clone) |
 
-When `controller` / `--controller-type` is omitted, the effective type is [`DefaultControllerType`](https://pkg.go.dev/github.com/infogulch/xtemplate#DefaultControllerType). In-process template roots use `WithTemplateFS` / `WithTemplateDir` (no controller type).
-
-### Legacy keys (hard-reject before 1.0)
-
-These top-level JSON keys fail load with a migrate message (not silent ignore):
-
-| Banned key | Use instead |
-|---|---|
-| `templates_dir` | `"controller": {"type":"os","path":"…"}` (or watchfs/git) |
-| `watch_dirs` | `"controller": {"type":"watchfs","path":"…","watch_dirs":[…]}` |
-| `watch_template_path` | `"controller": {"type":"watchfs",…}` or omit when `DefaultControllerType` is already `watchfs` |
-
-Other unknown JSON keys are still ignored (`encoding/json` contract).
+When `controller` / `--controller-type` is omitted, the effective type is [`DefaultControllerType`](https://pkg.go.dev/github.com/infogulch/xtemplate#DefaultControllerType). In-process template roots use `WithFS` / `WithTemplateFS` / `WithTemplateDir` (no controller type).
 
 ## CLI
 
@@ -102,10 +90,8 @@ Flag list and controller-type selection: [CLI reference](cli.md).
     {
       "type": "nats",
       "name": "Nats",
-      "nats_config": {
-        "conn_options": {
-          "Url": "nats://127.0.0.1:4222"
-        }
+      "conn_options": {
+        "Url": "nats://127.0.0.1:4222"
       }
     },
     {
@@ -151,23 +137,19 @@ Watchfs / git examples:
 | `fs` | `providers/dotfs` | [`fs`](providers/fs.md) | `name`, `path`, `writable` (bool, default false) |
 | `flags` | `providers/dotflags` | [`flags`](providers/flags.md) | `name`, `values` (string map) |
 | `bus` | `providers/dotbus` | [`bus`](providers/bus.md) | `name`, `buffer` (int, default 16) |
-| `nats` | `providers/dotnats` | [`nats`](providers/nats.md) | `name`, `nats_config`, … |
+| `nats` | `providers/dotnats` | [`nats`](providers/nats.md) | `name`, `conn_options` |
 | `smtp` | `providers/dotsmtp` | [`smtp`](providers/smtp.md) | `name`, `host`, `from`, `port`, …, `send_timeout` |
 | `authz` | `providers/dotauthz` | [`authz`](providers/authz.md) | `name`, `user_header`, `roles_header`, `trusted_proxies`, `user_roles`, `driver`, `connstr` |
 
 Unknown `type` values error at load with a hint to import the registering package. The standard CLI blank-imports all core providers.
 
-Duration fields (`send_timeout`, controller `interval` / `debounce`, etc.) accept a
-JSON **string** only (e.g. `"30s"`, `"1m"`). Numeric nanosecond integers are
-rejected.
+Duration fields (`send_timeout`, controller `interval` / `debounce`, etc.) accept a JSON **string** only (e.g. `"30s"`, `"1m"`). Numeric nanosecond integers are rejected. (Exception: `nats` `conn_options` decodes directly into `nats.Options`, whose `time.Duration` fields use Go's default nanosecond integer encoding and PascalCase field names.)
 
 Multiple providers of the same type are allowed if their `name` fields differ.
 
 ## Caddyfile
 
-Default without a `controller` block is **os** (no watch). Use `controller watchfs` for reload-on-change.
-
-Legacy directives `templates_dir` / `templates_path` / `watch_template_path` hard-reject with migrate errors.
+Default without a `controller` block is **os** with `xtemplate/caddy` alone, or **watchfs** when using `xtemplate/caddy/standard`. In Caddy JSON config, `funcs_modules` lists optional `xtemplate.funcs.*` Caddy module names.
 
 ```Caddyfile
 route {
@@ -216,7 +198,7 @@ cfg := xtemplate.New()
 // Server() uses DefaultControllerType when no Controller / TemplateFS, or:
 //   xtemplate.WithTemplateDir("templates")
 //   xtemplate.WithTemplateFS(fs)
-//   xtemplate.WithController(&xtemplate.OsFsController{Path: "templates"})
+//   xtemplate.WithController(&xtemplate.OSController{Path: "templates"})
 
 srv, err := cfg.Server()
 // inst, err := cfg.Instance() // requires WithTemplateFS/Dir

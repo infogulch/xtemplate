@@ -8,8 +8,7 @@ The quickest way to explore them is to start everything at once:
 mise run examples
 ```
 
-This launches all seven examples plus a landing page at
-<http://localhost:9000> with links to each one. Press Ctrl+C to stop them all.
+This launches all eight examples plus a landing page at <http://localhost:9000> with links to each one. Press Ctrl+C to stop them all.
 
 If one of those ports is already taken, pass a different base port; everything
 shifts up from there (the hub takes the base, each example the base + its
@@ -35,9 +34,7 @@ the listed URL.
 
 ## How these are wired
 
-- **Examples 1-4 and 7** (`contacts`, `sse-chat`, `blog`, `filebrowser`,
-  `datastar`) run the default CLI binary built by `mise run build-cli`
-  (`dist/xtemplate`) against a `config.json` in the example directory.
+- **Examples 1-4, 7, and 8** (`contacts`, `sse-chat`, `blog`, `filebrowser`, `datastar`, `authz`) run the default CLI binary built by `mise run build-cli` (`dist/xtemplate`) against a `config.json` in the example directory.
 - **Examples 5-6** (`embedded`, `dotprovider`) are custom Go programs (their own
   `main.go` calling `app.Main(...)`) and have their own `build-example-<name>`
   task.

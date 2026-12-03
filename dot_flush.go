@@ -3,6 +3,7 @@ package xtemplate
 import (
 	"context"
 	"fmt"
+	"iter"
 	"math"
 	"net/http"
 	"strings"
@@ -104,7 +105,7 @@ type DotFlush struct {
 // SendSSE sends an sse message by formatting the provided args as an sse event:
 //
 // Requires 1-4 args: event, data, id, retry
-func (f *DotFlush) SendSSE(args ...string) error {
+func (f *DotFlush) SendSSE(args ...string) (string, error) {
 	var event, data, id, retry string
 	switch len(args) {
 	case 4:
@@ -119,32 +120,52 @@ func (f *DotFlush) SendSSE(args ...string) error {
 	case 1:
 		event = args[0]
 	default:
-		return fmt.Errorf("wrong number of args provided. got %d, need 1-4", len(args))
+		return "", fmt.Errorf("wrong number of args provided. got %d, need 1-4", len(args))
 	}
 	written := false
 	if event != "" {
-		_, _ = fmt.Fprintf(f.flusher, "event: %s\n", strings.SplitN(event, "\n", 2)[0])
+		if _, err := fmt.Fprintf(f.flusher, "event: %s\n", sseFirstLine(event)); err != nil {
+			return "", err
+		}
 		written = true
 	}
 	if data != "" {
-		for _, line := range strings.Split(data, "\n") {
-			_, _ = fmt.Fprintf(f.flusher, "data: %s\n", line)
+		normalized := sseLineNormalizer.Replace(data)
+		for _, line := range strings.Split(normalized, "\n") {
+			if _, err := fmt.Fprintf(f.flusher, "data: %s\n", line); err != nil {
+				return "", err
+			}
 			written = true
 		}
 	}
 	if id != "" {
-		_, _ = fmt.Fprintf(f.flusher, "id: %s\n", strings.SplitN(id, "\n", 2)[0])
+		if _, err := fmt.Fprintf(f.flusher, "id: %s\n", sseFirstLine(id)); err != nil {
+			return "", err
+		}
 		written = true
 	}
 	if retry != "" {
-		_, _ = fmt.Fprintf(f.flusher, "retry: %s\n", strings.SplitN(retry, "\n", 2)[0])
+		if _, err := fmt.Fprintf(f.flusher, "retry: %s\n", sseFirstLine(retry)); err != nil {
+			return "", err
+		}
 		written = true
 	}
 	if written {
-		_, _ = fmt.Fprintf(f.flusher, "\n\n")
+		if _, err := fmt.Fprintf(f.flusher, "\n\n"); err != nil {
+			return "", err
+		}
 		f.flusher.Flush()
 	}
-	return nil
+	return "", nil
+}
+
+var sseLineNormalizer = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+func sseFirstLine(s string) string {
+	if i := strings.IndexAny(s, "\r\n"); i >= 0 {
+		return s[:i]
+	}
+	return s
 }
 
 // Flush flushes any content waiting to be written to the client.
@@ -153,32 +174,30 @@ func (f *DotFlush) Flush() string {
 	return ""
 }
 
-// Repeat generates numbers up to max, using math.MaxInt64 if no max is provided.
-func (f *DotFlush) Repeat(max_ ...int) <-chan int {
-	max := math.MaxInt64 // sorry you can only loop for 2^63-1 iterations max
-	if len(max_) > 0 {
-		max = max_[0]
+// Repeat generates numbers from 0 through max (inclusive), using math.MaxInt
+// if no max is provided. Stops early if the request or server context is
+// cancelled, or if max < 0.
+func (f *DotFlush) Repeat(max ...int) iter.Seq[int] {
+	limit := math.MaxInt
+	if len(max) > 0 {
+		limit = max[0]
 	}
-	c := make(chan int)
-	go func() {
-		i := 0
-	loop:
-		for {
-			select {
-			case <-f.requestCtx.Done():
-				break loop
-			case <-f.serverCtx.Done():
-				break loop
-			case c <- i:
-			}
-			if i >= max {
-				break
-			}
-			i++
+	return func(yield func(int) bool) {
+		if limit < 0 {
+			return
 		}
-		close(c)
-	}()
-	return c
+		for i := 0; ; i++ {
+			if f.requestCtx.Err() != nil || f.serverCtx.Err() != nil {
+				return
+			}
+			if !yield(i) {
+				return
+			}
+			if i == limit {
+				return
+			}
+		}
+	}
 }
 
 // Sleep sleeps for ms milliseconds. Template execution is aborted if the

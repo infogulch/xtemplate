@@ -11,8 +11,8 @@ func (*DotBusConfig) Docs() xtemplate.ProviderDocs {
 	return xtemplate.ProviderDocs{
 		Doc: "DotBus is the per-request template value for the bus provider.",
 		Members: map[string]xtemplate.MemberDoc{
-			"Publish":   {Signature: "Publish(topic, message string) error", Doc: "Publish sends message to all current subscribers of topic. Slow subscribers\nmay drop the message; Publish never blocks on them."},
-			"Subscribe": {Signature: "Subscribe(topic string) (<-chan string, error)", Doc: "Subscribe returns a channel of messages on topic. The channel is closed when\nthe request context is cancelled or the bus shuts down, so\n{{range .Bus.Subscribe \"topic\"}} ends cleanly for SSE handlers."},
+			"Publish":   {Signature: "Publish(topic, message string) (string, error)", Doc: "Publish sends message to all current subscribers of topic. Slow subscribers\nmay drop the message; Publish never blocks on them."},
+			"Subscribe": {Signature: "Subscribe(topic string) (<-chan string, error)", Doc: "Subscribe returns a channel of messages on topic. The channel is closed when\nthe request context is cancelled, the template finishes, or the bus shuts\ndown, so {{range .Bus.Subscribe \"topic\"}} ends cleanly for SSE handlers."},
 		},
 	}
 }

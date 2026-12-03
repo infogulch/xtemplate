@@ -8,19 +8,19 @@ import (
 )
 
 func init() {
-	RegisterController("os", func() ServerController { return &OsFsController{} })
+	RegisterController("os", func() ServerController { return &OSController{} })
 }
 
-// OsFsController serves templates from a local directory (JSON type "os").
-type OsFsController struct {
+// OSController serves templates from a local directory (JSON type "os").
+type OSController struct {
 	// Path is the templates directory. Default "templates".
-	Path string `json:"path,omitempty" arg:"-t,--template-dir,--templates-dir" default:"templates"`
+	Path string `json:"path,omitempty" arg:"-t,--template-dir" default:"templates"`
 }
 
-var _ ServerController = (*OsFsController)(nil)
+var _ ServerController = (*OSController)(nil)
 
 // Init returns a sticky BasePathFs rooted at Path (default "templates").
-func (s *OsFsController) Init(_ context.Context, _ *slog.Logger) ([]Option, error) {
+func (s *OSController) Init(_ context.Context, _ *slog.Logger) ([]Option, error) {
 	path := s.Path
 	if path == "" {
 		path = "templates"
@@ -29,4 +29,4 @@ func (s *OsFsController) Init(_ context.Context, _ *slog.Logger) ([]Option, erro
 	return []Option{WithTemplateFS(fs)}, nil
 }
 
-func (s *OsFsController) Start(_ *Server) error { return nil }
+func (s *OSController) Start(_ *Server) error { return nil }

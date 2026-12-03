@@ -17,7 +17,7 @@ import (
 func TestSSEChatFanOut(t *testing.T) {
 	cfg, err := xtemplate.New().Options(
 		xtemplate.WithTemplateDir("templates"),
-		dotbus.WithBus("Bus", 16),
+		dotbus.WithBus(dotbus.DotBusConfig{Name: "Bus", Buffer: 16}),
 	)
 	if err != nil {
 		t.Fatalf("config: %v", err)

@@ -17,7 +17,7 @@
 
 ## Suggested reading paths
 
-Reference the [glossary](reference/glossary.md) for xtemplate terminology.
+Reference the [glossary](/docs/reference/glossary.md) for xtemplate terminology.
 
 ### Application startup
 
@@ -46,7 +46,7 @@ Reference the [glossary](reference/glossary.md) for xtemplate terminology.
 ### Provider authoring
 
 - [`dot.go`](/dot.go) - provider interfaces (see Builtin providers above)
-- [`providers.go`](/providers.go) - Provider type registry (`Register`, `resolveProviders`)
+- [`providers.go`](/providers.go) - Provider type registry (`RegisterProvider`, `resolveProviders`)
 - [`providers/dotsql/sql.go`](/providers/dotsql/sql.go) - Core SQL provider package
 - [`examples/dotprovider/`](/examples/dotprovider/) - Custom provider example
 
@@ -65,7 +65,7 @@ mise install  # installs tool versions pinned in .config/mise/config.toml (Go, h
 ## Test and build with mise
 
 ```shell
-mise test             # run all 12 lint/test tasks. ~2:30m clean, ~30s typical
+mise test             # run all 14 lint/test tasks. ~2:30m clean, ~30s typical
 mise ci               # full pipeline: test (above) and build dist
 
 # run a specific suite

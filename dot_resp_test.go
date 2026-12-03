@@ -88,7 +88,7 @@ func TestDotResp_ServeContent_Bytes(t *testing.T) {
 		status: http.StatusOK,
 		w:      w,
 		r:      r,
-		log:    GetLogger(r.Context()),
+		log:    Logger(r.Context()),
 	}
 	if _, err := d.ServeContent("b.bin", time.Time{}, []byte("bytes-ok")); err == nil {
 		// ServeContent returns ReturnError on success
@@ -109,7 +109,7 @@ func TestDotResp_ServeContent_UnsupportedType(t *testing.T) {
 		status: http.StatusOK,
 		w:      w,
 		r:      r,
-		log:    GetLogger(r.Context()),
+		log:    Logger(r.Context()),
 	}
 	_, err := d.ServeContent("x", time.Time{}, 123)
 	if err == nil {
@@ -124,15 +124,15 @@ func TestDotResp_ServeContent_UnsupportedType(t *testing.T) {
 	}
 }
 
-// TestErrorStatus_PreservesClientStatus ensures cleanup does not replace an
-// intentional ErrorStatus (e.g. 400 from uploads) with http.Error(500).
-func TestErrorStatus_PreservesClientStatus(t *testing.T) {
+// TestStatusError_PreservesClientStatus ensures cleanup does not replace an
+// intentional StatusError (e.g. 400 from uploads) with http.Error(500).
+func TestStatusError_PreservesClientStatus(t *testing.T) {
 	inst := buildInstance(t, map[string]string{
 		"bad.html": `partial{{errorstatus 400}}`,
 	}, WithFuncMaps(map[string]any{
 		// Last return must be error for template execution to abort.
 		"errorstatus": func(code int) (string, error) {
-			return "", fmt.Errorf("client: %w", ErrorStatus(code))
+			return "", fmt.Errorf("client: %w", StatusError(code))
 		},
 	}))
 
@@ -147,7 +147,7 @@ func TestErrorStatus_PreservesClientStatus(t *testing.T) {
 	// The discarded buffer is not a rendered page, so it must not gain the
 	// HTML default.
 	if ct := w.Header().Get("Content-Type"); ct != "" {
-		t.Errorf("Content-Type = %q, want unset for ErrorStatus with no body", ct)
+		t.Errorf("Content-Type = %q, want unset for StatusError with no body", ct)
 	}
 }
 
@@ -254,14 +254,14 @@ func TestDotResp_RespondWith_StringNoForcedContentType(t *testing.T) {
 		status: http.StatusOK,
 		w:      w,
 		r:      r,
-		log:    GetLogger(r.Context()),
+		log:    Logger(r.Context()),
 	}
 	if _, err := d.RespondWith(400, "name is required"); err == nil {
 		t.Fatal("expected ReturnError")
 	} else if _, ok := err.(ReturnError); !ok {
 		t.Fatalf("err = %v, want ReturnError", err)
 	}
-	if err := (dotRespProvider{}).Finalize(d, nil); err != errResponseServed {
+	if err := (dotRespProvider{}).Finalize(&d, nil); err != errResponseServed {
 		t.Fatalf("Finalize err = %v, want errResponseServed", err)
 	}
 	if w.Code != http.StatusBadRequest {
@@ -284,21 +284,21 @@ func TestDotResp_RespondWith_BytesAndUnsupported(t *testing.T) {
 		status: http.StatusOK,
 		w:      w,
 		r:      r,
-		log:    GetLogger(r.Context()),
+		log:    Logger(r.Context()),
 	}
 	if _, err := d.RespondWith(200, []byte("bytes-ok")); err == nil {
 		t.Fatal("expected ReturnError")
 	} else if _, ok := err.(ReturnError); !ok {
 		t.Fatalf("err = %v, want ReturnError", err)
 	}
-	if err := (dotRespProvider{}).Finalize(d, nil); err != errResponseServed {
+	if err := (dotRespProvider{}).Finalize(&d, nil); err != errResponseServed {
 		t.Fatalf("Finalize err = %v, want errResponseServed", err)
 	}
 	if body := w.Body.String(); body != "bytes-ok" {
 		t.Errorf("body = %q, want bytes-ok", body)
 	}
 
-	d2 := DotResp{Header: make(http.Header), status: http.StatusOK, w: w, r: r, log: GetLogger(r.Context())}
+	d2 := DotResp{Header: make(http.Header), status: http.StatusOK, w: w, r: r, log: Logger(r.Context())}
 	_, err := d2.RespondWith(200, 123)
 	if err == nil || !strings.Contains(err.Error(), "unsupported body type") {
 		t.Errorf("err = %v, want unsupported body type", err)
@@ -317,13 +317,13 @@ func TestDotResp_RespondWith_EmptyHTMLNoForcedContentType(t *testing.T) {
 		status: http.StatusOK,
 		w:      w,
 		r:      r,
-		log:    GetLogger(r.Context()),
+		log:    Logger(r.Context()),
 	}
 	// template.HTML empty — treated like empty body for Content-Type.
 	if _, err := d.RespondWith(204, template.HTML("")); err == nil {
 		t.Fatal("expected ReturnError")
 	}
-	if err := (dotRespProvider{}).Finalize(d, nil); err != errResponseServed {
+	if err := (dotRespProvider{}).Finalize(&d, nil); err != errResponseServed {
 		t.Fatalf("Finalize err = %v", err)
 	}
 	if ct := w.Header().Get("Content-Type"); ct != "" {
@@ -338,12 +338,12 @@ func TestDotResp_RespondWith_EmptyHTMLNoForcedContentType(t *testing.T) {
 		status: http.StatusOK,
 		w:      w,
 		r:      r,
-		log:    GetLogger(r.Context()),
+		log:    Logger(r.Context()),
 	}
 	if _, err := d.RespondWith(http.StatusNoContent, template.HTML("<p>gone</p>")); err == nil {
 		t.Fatal("expected ReturnError")
 	}
-	if err := (dotRespProvider{}).Finalize(d, nil); err != errResponseServed {
+	if err := (dotRespProvider{}).Finalize(&d, nil); err != errResponseServed {
 		t.Fatalf("Finalize err = %v", err)
 	}
 	if ct := w.Header().Get("Content-Type"); ct != "" {
@@ -532,4 +532,46 @@ gone{{.Resp.SetStatus 204}}
 			}
 		})
 	}
+}
+
+func TestDotResp_SecurityAndValidation(t *testing.T) {
+	t.Run("plain string RespondWith sets text/plain and nosniff", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		d := DotResp{Header: make(http.Header), status: http.StatusOK, w: w, r: r, log: Logger(r.Context())}
+		_, _ = d.RespondWith(400, "<script>alert(1)</script>")
+		_ = (dotRespProvider{}).Finalize(&d, nil)
+		if got := w.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
+			t.Errorf("Content-Type = %q, want text/plain; charset=utf-8", got)
+		}
+		if got := w.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+		}
+	})
+
+	t.Run("204 RespondWith omits body", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		d := DotResp{Header: make(http.Header), status: http.StatusOK, w: w, r: r, log: Logger(r.Context())}
+		_, _ = d.RespondWith(http.StatusNoContent, "should not be written")
+		_ = (dotRespProvider{}).Finalize(&d, nil)
+		if w.Body.Len() != 0 {
+			t.Errorf("204 body = %q, want empty", w.Body.String())
+		}
+	})
+
+	t.Run("out-of-range status codes rejected", func(t *testing.T) {
+		d := &DotResp{Header: make(http.Header), status: http.StatusOK}
+		for _, bad := range []int{0, 99, 1000, -1} {
+			if _, err := d.SetStatus(bad); err == nil {
+				t.Errorf("SetStatus(%d) = nil, want error", bad)
+			}
+			if _, err := d.ReturnStatus(bad); err == nil {
+				t.Errorf("ReturnStatus(%d) = nil, want error", bad)
+			}
+			if _, err := d.RespondWith(bad, "x"); err == nil {
+				t.Errorf("RespondWith(%d) = nil, want error", bad)
+			}
+		}
+	})
 }

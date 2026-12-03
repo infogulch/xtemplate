@@ -7,7 +7,7 @@ let work = (new-example-dir filebrowser)
 let bin = (xt-bin xtemplate)
 let server = (job spawn {
     cd $work
-    ^$bin --loglevel -4 --config-file config.json --listen :0 out+err> server.log
+    ^$bin --log-level -4 --config-file config.json --listen :0 out+err> server.log
 })
 let port = (wait-listen-port ($work | path join server.log))
 let outcome = (try { run-example $port $work; "ok" } catch { |e| $e.msg })

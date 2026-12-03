@@ -14,7 +14,7 @@ Then open http://localhost:9006/.
 
 ## Writing a dot provider
 
-Implement `xtemplate.Provider` (`FieldName() string`, `Prototype() any`,
+Implement `xtemplate.DotProvider` (`FieldName() string`, `Prototype() any`,
 `Value(http.ResponseWriter, *http.Request) (any, error)`), then register a
 factory via `xtemplate.WithProvider(func() xtemplate.Provider { return p })`
 passed to `app.Main`. Each Instance / Reload invokes the factory for a fresh

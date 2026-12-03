@@ -2,6 +2,7 @@ package xtemplate
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -11,12 +12,21 @@ import (
 type dotReqProvider struct{}
 
 func (dotReqProvider) FieldName() string { return "Req" }
-func (dotReqProvider) Prototype() any    { return DotReq{} }
+func (dotReqProvider) Prototype() any    { return &DotReq{} }
 func (dotReqProvider) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return DotReq{r}, nil
+	return &DotReq{r}, nil
+}
+func (dotReqProvider) Finalize(v any, err error) error {
+	if r, ok := v.(*DotReq); ok && r != nil && r.Request != nil && r.MultipartForm != nil {
+		_ = r.MultipartForm.RemoveAll()
+	}
+	return err
 }
 
-var _ DotProvider = dotReqProvider{}
+var (
+	_ DotProvider = dotReqProvider{}
+	_ Finalizer   = dotReqProvider{}
+)
 
 // DefaultMaxBodyBytes is the maximum request body accepted by [DotReq.ReadBody]
 // when the caller does not pass a limit. It is 1 MiB.
@@ -32,7 +42,8 @@ const DefaultMaxBodyBytes int64 = 1 << 20
 // [http.Request.Header.Get], [http.Request.FormValue], [DotReq.ReadBody].
 //
 // Note that [http.Request.ParseForm] must be called before using
-// [http.Request.Form], [http.Request.PostForm], and [http.Request.PostValue].
+// [http.Request.Form] and [http.Request.PostForm] ([http.Request.FormValue]
+// and [http.Request.PostFormValue] parse automatically).
 // [DotReq.ReadBody] reads the raw body (JSON, webhooks, and other non-form
 // payloads) without parsing it as a form.
 type DotReq struct {
@@ -47,7 +58,7 @@ type DotReq struct {
 // Pass an integer literal from a template, for example {{.Req.ReadBody 4096}}.
 //
 // The body is read up to one byte past the limit. If it is larger than the
-// limit, ReadBody returns an error wrapping [ErrorStatus] with
+// limit, ReadBody returns an error wrapping [StatusError] with
 // [http.StatusRequestEntityTooLarge] so the buffered handler responds with
 // HTTP 413 Request Entity Too Large instead of 500. A nil [DotReq], a nil
 // [http.Request], or a nil body returns "" and a nil error.
@@ -57,7 +68,7 @@ type DotReq struct {
 // request — including a second call in the same template — returns those bytes
 // again when its limit is at least that length. Because the body is restored,
 // FormValue and ParseForm still see the payload when ReadBody runs first.
-// Pipe the string to Sprig's fromJson for JSON payloads:
+// Pipe the string to Sprout's fromJson for JSON payloads:
 // {{.Req.ReadBody | fromJson}}.
 func (r *DotReq) ReadBody(maxBytes ...int64) (string, error) {
 	if r == nil || r.Request == nil || r.Body == nil {
@@ -73,18 +84,28 @@ func (r *DotReq) ReadBody(maxBytes ...int64) (string, error) {
 	// of limit+1 is rejected without buffering the rest.
 	buf, err := io.ReadAll(io.LimitReader(orig, limit+1))
 	if err != nil {
-		// Keep the prefix that was already pulled off orig.
-		r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(buf), orig))
+		// Keep the prefix that was already pulled off orig and preserve orig.Close.
+		r.Body = readCloser{Reader: io.MultiReader(bytes.NewReader(buf), orig), Closer: orig}
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			return "", fmt.Errorf("ReadBody: %w: %w", err, StatusError(http.StatusRequestEntityTooLarge))
+		}
 		return "", fmt.Errorf("ReadBody: reading request body: %w", err)
 	}
 	if int64(len(buf)) > limit {
 		// orig still holds the unread tail. Stitch it back so a later call with
 		// a large enough limit can read the full payload.
-		r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(buf), orig))
-		return "", fmt.Errorf("ReadBody: request body exceeds limit of %d bytes: %w", limit, ErrorStatus(http.StatusRequestEntityTooLarge))
+		r.Body = readCloser{Reader: io.MultiReader(bytes.NewReader(buf), orig), Closer: orig}
+		return "", fmt.Errorf("ReadBody: request body exceeds limit of %d bytes: %w", limit, StatusError(http.StatusRequestEntityTooLarge))
 	}
+	_ = orig.Close()
 	r.Body = io.NopCloser(bytes.NewReader(buf))
 	return string(buf), nil
+}
+
+type readCloser struct {
+	io.Reader
+	io.Closer
 }
 
 func readBodyLimit(maxBytes []int64) (int64, error) {

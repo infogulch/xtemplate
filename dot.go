@@ -121,7 +121,7 @@ type Closer interface {
 // value, a {{meta}} directive, or a template function for editor tooling.
 type MemberDoc struct {
 	// Signature is the Go signature with parameter names when available,
-	// e.g. "QueryRows(query string, args ...any) ([]map[string]any, error)".
+	// e.g. "QueryRows(query string, params ...any) (iter.Seq[map[string]any], error)".
 	Signature string
 	// Doc is the plain-text or Markdown documentation comment.
 	Doc string
@@ -218,7 +218,17 @@ func (d *dot) value(w http.ResponseWriter, r *http.Request) (val *reflect.Value,
 			val = nil
 			return
 		}
-		val.Field(i).Set(reflect.ValueOf(a))
+		rv := reflect.ValueOf(a)
+		fieldType := val.Field(i).Type()
+		if !rv.IsValid() || !rv.Type().AssignableTo(fieldType) {
+			err = fmt.Errorf("dot provider %s returned %T, want assignable to %s", dp.FieldName(), a, fieldType)
+			err = finalizeUpTo(d.finalizers, i, val, err)
+			val.SetZero()
+			d.pool.Put(val)
+			val = nil
+			return
+		}
+		val.Field(i).Set(rv)
 	}
 	return
 }

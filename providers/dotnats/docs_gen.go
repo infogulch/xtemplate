@@ -4,16 +4,17 @@ package dotnats
 
 import "github.com/infogulch/xtemplate"
 
-var _ xtemplate.Documenter = (*DotNatsConfig)(nil)
+var _ xtemplate.Documenter = (*DotNATSConfig)(nil)
 
-// Docs returns template-facing documentation for DotNatsConfig.
-func (*DotNatsConfig) Docs() xtemplate.ProviderDocs {
+// Docs returns template-facing documentation for DotNATSConfig.
+func (*DotNATSConfig) Docs() xtemplate.ProviderDocs {
 	return xtemplate.ProviderDocs{
-		Doc: "DotNats provides template access to a NATS connection.",
+		Doc: "DotNATS provides safe template access to a NATS connection without exposing\ndestructive connection lifecycle methods such as Close or Drain.",
 		Members: map[string]xtemplate.MemberDoc{
-			"Publish":   {Signature: "Publish(subject, message string) error", Doc: ""},
-			"Request":   {Signature: "Request(subject, data string, timeout_ ...time.Duration) (*nats.Msg, error)", Doc: ""},
-			"Subscribe": {Signature: "Subscribe(subject string) (<-chan *nats.Msg, error)", Doc: "Subscribe returns a channel of messages on subject. The channel is closed\nwhen the request context is cancelled. Delivery uses a buffered callback so\nteardown cannot race with send-on-closed-channel."},
+			"JetStream": {Signature: "JetStream() jetstream.JetStream", Doc: "JetStream returns the JetStream handle associated with this NATS connection."},
+			"Publish":   {Signature: "Publish(subject, message string) (string, error)", Doc: "Publish sends a message to subject on the NATS connection."},
+			"Request":   {Signature: "Request(subject, data string, timeout ...time.Duration) (*nats.Msg, error)", Doc: "Request sends a request on subject and waits for a reply up to timeout (default 5s)."},
+			"Subscribe": {Signature: "Subscribe(subject string) (<-chan *nats.Msg, error)", Doc: "Subscribe returns a channel of messages on subject. The channel is closed\nwhen the request context is cancelled, the instance reloads/shuts down, or\ntemplate execution finishes. Delivery uses a buffered callback so teardown\ncannot race with send-on-closed-channel."},
 		},
 	}
 }

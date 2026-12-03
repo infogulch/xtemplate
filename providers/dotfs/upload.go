@@ -20,7 +20,7 @@ import (
 	"github.com/spf13/afero"
 )
 
-// UploadResult is returned by [DotFsRW.ReceiveFiles] for template use
+// UploadResult is returned by [DotFSRW.ReceiveFiles] for template use
 // (redirect, DB insert) without reading upload.json.
 type UploadResult struct {
 	Dir   string
@@ -68,7 +68,7 @@ type uploadManifestFile struct {
 //
 // See the package doc for limits, layout, extension rules, call order, and
 // security notes. Template signature: ReceiveFiles dir maxFiles maxBytes → UploadResult.
-func (d DotFsRW) ReceiveFiles(dir string, maxFiles, maxBytes int) (UploadResult, error) {
+func (d DotFSRW) ReceiveFiles(dir string, maxFiles int, maxBytes int64) (UploadResult, error) {
 	var (
 		nFiles     int
 		totalBytes int64
@@ -86,7 +86,7 @@ func (d DotFsRW) ReceiveFiles(dir string, maxFiles, maxBytes int) (UploadResult,
 			slog.Int64("total_bytes", totalBytes),
 			slog.Any("error", err),
 		}
-		var es xtemplate.ErrorStatus
+		var es xtemplate.StatusError
 		if errors.As(err, &es) {
 			attrs = append(attrs, slog.Int("status", int(es)))
 		}
@@ -122,9 +122,9 @@ func (d DotFsRW) ReceiveFiles(dir string, maxFiles, maxBytes int) (UploadResult,
 		return fail(err)
 	}
 
-	rid := xtemplate.GetRequestId(r.Context())
-	if rid == "" {
-		return fail(fmt.Errorf("ReceiveFiles: failed to get request id: %w", err))
+	rid := xtemplate.RequestID(r.Context())
+	if !isSafeRequestID(rid) {
+		return fail(fmt.Errorf("ReceiveFiles: invalid or missing request id %q", rid))
 	}
 
 	reqDir := path.Join(cleanDir, rid)
@@ -138,13 +138,21 @@ func (d DotFsRW) ReceiveFiles(dir string, maxFiles, maxBytes int) (UploadResult,
 	// the first attempt errors after this point. Pointer so Chroot shares it.
 	*d.received = true
 
-	r.Body = http.MaxBytesReader(w, r.Body, int64(maxBytes))
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	mr, err := r.MultipartReader()
 	if err != nil {
 		return fail(clientErr(fmt.Errorf("ReceiveFiles: not a multipart request: %w", err)))
 	}
 
-	if err := d.fs.MkdirAll(reqDir, 0o755); err != nil {
+	if cleanDir != "." {
+		if err := d.fs.MkdirAll(cleanDir, 0o755); err != nil {
+			return fail(fmt.Errorf("ReceiveFiles: mkdir %q: %w", cleanDir, err))
+		}
+	}
+	if err := d.fs.Mkdir(reqDir, 0o755); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return fail(fmt.Errorf("ReceiveFiles: request directory %q already exists", reqDir))
+		}
 		return fail(fmt.Errorf("ReceiveFiles: mkdir %q: %w", reqDir, err))
 	}
 
@@ -164,9 +172,6 @@ func (d DotFsRW) ReceiveFiles(dir string, maxFiles, maxBytes int) (UploadResult,
 	ensureForm(r)
 
 	pad := len(strconv.Itoa(maxFiles))
-	if pad < 0 {
-		return fail(fmt.Errorf("ReceiveFiles: invalid maxFiles %d", maxFiles))
-	}
 
 	var files []UploadedFile
 	var manifestFiles []uploadManifestFile
@@ -185,7 +190,7 @@ func (d DotFsRW) ReceiveFiles(dir string, maxFiles, maxBytes int) (UploadResult,
 
 		// Empty client filename: treat as non-file field (do not store).
 		if filename == "" {
-			val, err := readPartString(part, int64(maxBytes))
+			val, err := readPartString(part, maxBytes)
 			_ = part.Close()
 			if err != nil {
 				return fail(mapBodyErr(fmt.Errorf("ReceiveFiles: read field %q: %w", formName, err)))
@@ -247,7 +252,7 @@ func (d DotFsRW) ReceiveFiles(dir string, maxFiles, maxBytes int) (UploadResult,
 		Dir:        reqDir,
 		Limits: uploadManifestLimits{
 			MaxFiles: maxFiles,
-			MaxBytes: int64(maxBytes),
+			MaxBytes: maxBytes,
 		},
 		TotalBytes: totalBytes,
 		Files:      manifestFiles,
@@ -379,7 +384,7 @@ func writeUploadJSON(afs afero.Fs, reqDir string, manifest uploadManifest) error
 }
 
 func clientErr(err error) error {
-	return fmt.Errorf("%w: %w", xtemplate.ErrorStatus(http.StatusBadRequest), err)
+	return fmt.Errorf("%w: %w", xtemplate.StatusError(http.StatusBadRequest), err)
 }
 
 func mapBodyErr(err error) error {
@@ -388,6 +393,19 @@ func mapBodyErr(err error) error {
 		return clientErr(fmt.Errorf("body exceeds maxBytes limit: %w", err))
 	}
 	return err
+}
+
+func isSafeRequestID(rid string) bool {
+	if rid == "" {
+		return false
+	}
+	for i := 0; i < len(rid); i++ {
+		c := rid[i]
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func isNotExist(err error) bool {

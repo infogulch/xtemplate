@@ -103,7 +103,7 @@ func TestContactsCRUD(t *testing.T) {
 
 	cfg, err := xtemplate.New().Options(
 		xtemplate.WithTemplateDir("templates"),
-		dotsql.WithSql("DB", db, nil),
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
 	)
 	if err != nil {
 		t.Fatalf("config: %v", err)
@@ -138,7 +138,7 @@ func TestContactsCRUD(t *testing.T) {
 ### Practical notes for `httptest`
 
 - **SQLite in-memory pools:** always call `db.SetMaxOpenConns(1)` with `file::memory:` (or use a per-test temp file via `filepath.Join(t.TempDir(), "test.sqlite")`). If `database/sql` opens a second connection to `file::memory:`, SQLite creates a separate empty database.
-- **Multiple providers sharing SQLite (e.g. `sql` + `authz`):** pass the same `*sql.DB` to both `dotsql.WithSql` and `dotauthz.WithAuthz`—or use a `t.TempDir()` SQLite file with `?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)` so concurrent reads from `dotauthz` do not block on `MaxOpenConns(1)`.
+- **Multiple providers sharing SQLite (e.g. `sql` + `authz`):** pass the same `*sql.DB` to both `dotsql.WithSQL` and `dotauthz.WithAuthz`—or use a `t.TempDir()` SQLite file with `?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)` so concurrent reads from `dotauthz` do not block on `MaxOpenConns(1)`.
 - **Cross-origin headers:** `httptest.NewRequest` omits `Origin` and `Sec-Fetch-Site`, which Go's `CrossOriginProtection` allows by default; when testing cross-origin rejections explicitly, set `Origin` / `Sec-Fetch-Site` on the request.
 - **Trusted proxy headers with `dotauthz`:** set `req.RemoteAddr = "127.0.0.1:12345"` and `req.Header.Set("X-Remote-User", "alice")` alongside `TrustedProxies: []string{"127.0.0.1"}`.
 

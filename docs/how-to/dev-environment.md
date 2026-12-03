@@ -7,7 +7,7 @@ Configure a fast edit-reload-check loop and Go template syntax highlighting for 
 The release `xtemplate` binary defaults to the `watchfs` controller, which watches your template directory and swaps in a newly compiled instance whenever files change.
 
 ```shell
-xtemplate -f config.json --loglevel -4
+xtemplate -f config.json --log-level -4
 ```
 
 - **Keep `--minify` off in development** (it is off by default) so parse and runtime error line numbers match your template files.

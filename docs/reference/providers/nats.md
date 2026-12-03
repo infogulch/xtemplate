@@ -6,14 +6,14 @@ Exposes a NATS client connection (and JetStream context) to templates for connec
 
 ## Capabilities
 
-`DotProvider`, `Initializer`, `Closer`.
+`DotProvider`, `Initializer`, `Finalizer`, `Closer`, `Documenter`.
 
 ## Configuration
 
 | JSON field | Caddyfile block / key | Type | Default | Notes |
 |---|---|---|---|---|
 | `name` | `<field>` token | `string` | *(required)* | Exported dot field name (e.g. `"Nats"` → `.Nats`). |
-| `nats_config.conn_options` | `conn_options { url <string> }` | `*nats.Options` | `nil` | Client connection options. In raw JSON, `nats.Options` fields have no `json` tags so field names are PascalCase (e.g. `"Url": "nats://127.0.0.1:4222"`). Zero `Timeout` defaults to `nats.DefaultTimeout`. Caddyfile `url` maps to `"Url"`. |
+| `conn_options` | `conn_options { url <string> }` | `*nats.Options` | `nil` | Client connection options. In raw JSON, `nats.Options` fields have no `json` tags so field names are PascalCase (e.g. `"Url": "nats://127.0.0.1:4222"`). Zero `Timeout` defaults to `nats.DefaultTimeout`. Caddyfile `url` maps to `"Url"`. |
 | *(Go only)* `JetStreamOptions` | — | `[]jetstream.JetStreamOpt` | `nil` | Optional JetStream client options passed to `jetstream.New`. |
 
 ### JSON
@@ -22,10 +22,8 @@ Exposes a NATS client connection (and JetStream context) to templates for connec
 {
   "type": "nats",
   "name": "Nats",
-  "nats_config": {
-    "conn_options": {
-      "Url": "nats://127.0.0.1:4222"
-    }
+  "conn_options": {
+    "Url": "nats://127.0.0.1:4222"
   }
 }
 ```
@@ -43,26 +41,25 @@ provider nats Nats {
 ### Go
 
 ```go
-dotnats.WithNats("Nats", connOpts, jsOpts)
+dotnats.WithNATS(dotnats.DotNATSConfig{Name: "Nats", ConnOptions: connOpts, JetStreamOptions: jsOpts})
 // Or inject an existing *nats.Conn (e.g. shared across reloads or connected to a caller-managed embedded NATS server):
-dotnats.WithNatsConn("Nats", conn, jsOpts)
+dotnats.WithNATS(dotnats.DotNATSConfig{Name: "Nats", Conn: conn, JetStreamOptions: jsOpts})
 ```
 
-## Template API (`*dotnats.DotNats`)
+## Template API (`*dotnats.DotNATS`)
 
-`DotNats` embeds `*nats.Conn` and `jetstream.JetStream` and provides string-friendly wrappers for templates:
+`DotNATS` provides safe template wrappers for NATS without exposing destructive connection methods (`Close`/`Drain`):
 
 | Method | Signature | Behavior |
 |---|---|---|
-| `Publish` | `(subject, message string) error` | Publishes `message` bytes to `subject`. |
-| `Subscribe` | `(subject string) (<-chan *nats.Msg, error)` | Subscribes to `subject` and returns a buffered channel (capacity 16) of `*nats.Msg` for `{{range}}`. Unsubscribes and closes when the request context is cancelled; drops messages if the consumer falls behind. |
-| `Request` | `(subject, data string, timeout ...time.Duration) (*nats.Msg, error)` | Sends a request/reply message on `subject` and returns the reply `*nats.Msg`. Default timeout is `5s`; pass at most one `time.Duration` override. |
-
-All exported methods on `*nats.Conn` and `jetstream.JetStream` are also accessible directly on the dot field.
+| `Publish` | `(subject, message string) (string, error)` | Publishes `message` bytes to `subject`. |
+| `Subscribe` | `(subject string) (<-chan *nats.Msg, error)` | Subscribes to `subject` and returns a buffered channel (capacity 16) of `*nats.Msg` for `{{range}}`. Unsubscribes and closes when the request context cancels, the instance reloads/shuts down, or template execution ends; drops messages if the consumer falls behind. |
+| `Request` | `(subject, data string, timeout ...time.Duration) (*nats.Msg, error)` | Sends a request/reply message on `subject` bound to the request context and returns the reply `*nats.Msg`. Default timeout is `5s`; pass at most one positive `time.Duration` override. |
+| `JetStream` | `() jetstream.JetStream` | Returns the JetStream handle associated with this connection. |
 
 ## Lifecycle and notes
 
-- `Init` requires either an injected Go `Conn` (via `WithNatsConn`) or a non-nil `nats_config`.
+- `Init` requires either an injected Go `Conn` or non-nil `conn_options`.
 - `Close` drains owned connections after in-flight requests finish; Go-injected `Conn` handles are left open.
 
 ## Example

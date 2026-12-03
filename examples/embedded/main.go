@@ -9,8 +9,6 @@ import (
 
 	"github.com/infogulch/xtemplate"
 	"github.com/infogulch/xtemplate/app"
-
-	"github.com/spf13/afero"
 )
 
 //go:embed all:templates
@@ -21,5 +19,5 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	app.Main(xtemplate.WithTemplateFS(afero.FromIOFS{FS: sub}))
+	app.Main(xtemplate.WithFS(sub))
 }

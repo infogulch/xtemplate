@@ -229,8 +229,8 @@ func TestLSP_DiagnosticsCompletionHoverDefRefsSymbols(t *testing.T) {
 			"other.html": otherHTML,
 			".part.html": partHTML,
 		},
-		xtemplate.WithProvider(func() xtemplate.Provider { return &dotsql.DotSqlConfig{Name: "DB"} }),
-		dotfs.WithFs("FS", afero.NewMemMapFs()),
+		xtemplate.WithProvider(func() xtemplate.Provider { return &dotsql.DotSQLConfig{Name: "DB"} }),
+		dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: afero.NewMemMapFs()}),
 		dotauthz.WithAuthz(dotauthz.DotAuthzConfig{Name: "Authz"}),
 	)
 
@@ -430,7 +430,7 @@ func TestLSP_WhitespaceMaskingWithScopeAndWritableFS(t *testing.T) {
 		map[string]string{
 			"index.html": "{{with .Req}}\n  {{.Read\n{{end}}\n",
 		},
-		dotfs.WithFsWritable("FS", afero.NewMemMapFs()),
+		dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: afero.NewMemMapFs(), Writable: true}),
 	)
 	indexURI := fileURI(filepath.Join(tplDir, "index.html"))
 
@@ -481,18 +481,18 @@ func TestLSP_LocalVarRelativeTemplateAndFuncCompletions(t *testing.T) {
 			"sub/page.html": "{{$db := .DB}}\n{{$db.QueryVal \"SELECT 1\"}}\n{{.X.Template \"./.chip.html\" .}}\n{{upper \"hi\"}}\n",
 			"sub/.chip.html": "<b>chip</b>",
 		},
-		xtemplate.WithProvider(func() xtemplate.Provider { return &dotsql.DotSqlConfig{Name: "DB"} }),
+		xtemplate.WithProvider(func() xtemplate.Provider { return &dotsql.DotSQLConfig{Name: "DB"} }),
 	)
 	pageURI := fileURI(filepath.Join(tplDir, "sub", "page.html"))
 
-	// Hover on `$db` local variable shows `*dotsql.DotSql`.
+	// Hover on `$db` local variable shows `*dotsql.DotSQL`.
 	var hov *lsp.Hover
 	tc.call("textDocument/hover", lsp.TextDocumentPositionParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: pageURI},
 		Position:     lsp.Position{Line: 1, Character: 3},
 	}, &hov)
-	if hov == nil || !strings.Contains(hov.Contents.Value, "DotSql") {
-		t.Fatalf("hover on $db = %+v, want DotSql", hov)
+	if hov == nil || !strings.Contains(hov.Contents.Value, "DotSQL") {
+		t.Fatalf("hover on $db = %+v, want DotSQL", hov)
 	}
 
 	// Hover on Sprout func `upper` shows its reflect signature.
@@ -573,5 +573,36 @@ func TestLSP_LocalVarRelativeTemplateAndFuncCompletions(t *testing.T) {
 	}{TextDocument: lsp.TextDocumentIdentifier{URI: pageURI}}, &syms)
 	if len(tc.diags[pageURI]) != 0 {
 		t.Fatalf("expected diagnostics to clear after didClose, got %+v", tc.diags[pageURI])
+	}
+}
+
+func TestLSP_PostShutdownRejectsRequests(t *testing.T) {
+	tc, tplDir := startTestServer(t, map[string]string{"index.html": "<p>hi</p>"})
+	uri := fileURI(filepath.Join(tplDir, "index.html"))
+
+	// Send shutdown request.
+	var shutRes any
+	tc.call("shutdown", nil, &shutRes)
+
+	// Any subsequent request before exit must fail with InvalidRequest (-32600).
+	id := tc.nextID
+	tc.nextID++
+	tc.send(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"method":  "textDocument/documentSymbol",
+		"params":  map[string]any{"textDocument": map[string]string{"uri": uri}},
+	})
+	var resp struct {
+		Error *struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(tc.readRaw(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if resp.Error == nil || resp.Error.Code != -32600 {
+		t.Fatalf("post-shutdown error = %+v, want code -32600", resp.Error)
 	}
 }

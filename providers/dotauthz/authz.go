@@ -23,7 +23,9 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/infogulch/xtemplate"
 )
@@ -93,10 +95,10 @@ type DotAuthzConfig struct {
 	// UserRoles maps user IDs to static roles (e.g. {"alice": ["admin"]}).
 	UserRoles map[string][]string `json:"user_roles,omitempty"`
 
-	// Driver and Connstr open a SQL database for rule query / role_query checks
+	// Driver and ConnStr open a SQL database for rule query / role_query checks
 	// (e.g. driver "sqlite3", connstr "file:./app.sqlite"). Ignored if DB is set.
 	Driver  string `json:"driver,omitempty"`
-	Connstr string `json:"connstr,omitempty"`
+	ConnStr string `json:"connstr,omitempty"`
 
 	// DB injects an existing *sql.DB from Go (not closed on instance retire).
 	DB *sql.DB `json:"-"`
@@ -113,8 +115,8 @@ type DotAuthzConfig struct {
 	// State populated in Init.
 	userHeader      string
 	trustedPrefixes []netip.Prefix
-	openedDB        bool
 	ctxKey          *identityCtxKey
+	closeOnce       func() error
 }
 
 var (
@@ -131,8 +133,8 @@ func (c *DotAuthzConfig) clearAllRuntime() {
 	c.needsDB = false
 	c.userHeader = ""
 	c.trustedPrefixes = nil
-	c.openedDB = false
 	c.ctxKey = nil
+	c.closeOnce = nil
 }
 
 // FieldName returns the dot field name contributed by this provider.
@@ -201,7 +203,7 @@ func (c *DotAuthzConfig) HandleMeta(routes []xtemplate.RouteInfo) ([]string, err
 			return []string{metaKey}, fmt.Errorf("dotauthz: invalid trusted_proxies entry %q: %w", entry, err)
 		}
 	}
-	if c.DB == nil && ((c.Driver != "") != (c.Connstr != "")) {
+	if c.DB == nil && ((c.Driver != "") != (c.ConnStr != "")) {
 		return []string{metaKey}, fmt.Errorf("dotauthz: both driver and connstr are required when configuring SQL")
 	}
 
@@ -455,12 +457,16 @@ func applyParams(spec *ruleSpec, rest string) error {
 }
 
 func (c *DotAuthzConfig) compileRule(spec *ruleSpec) (*compiledRule, bool, error) {
-	hasAllow := spec.anyAuth || len(spec.allow) > 0 || spec.query != "" || spec.roleQuery != "" || spec.useCheck
+	hasPolicy := len(spec.allow) > 0 || spec.query != "" || spec.roleQuery != "" || spec.useCheck
+	hasAllow := spec.anyAuth || hasPolicy
 	if spec.deny && (spec.public || hasAllow) {
 		return nil, false, fmt.Errorf("dotauthz: rule %q cannot combine \"deny\" with other directives", spec.pattern)
 	}
 	if spec.public && hasAllow {
 		return nil, false, fmt.Errorf("dotauthz: rule %q cannot combine \"public\" with other directives", spec.pattern)
+	}
+	if spec.anyAuth && hasPolicy {
+		return nil, false, fmt.Errorf("dotauthz: rule %q cannot combine \"authenticated\" with other directives", spec.pattern)
 	}
 	if !spec.deny && !spec.public && !hasAllow {
 		return nil, false, fmt.Errorf("dotauthz: rule %q must specify public, authenticated, deny, allow, query, role_query, or check", spec.pattern)
@@ -468,7 +474,7 @@ func (c *DotAuthzConfig) compileRule(spec *ruleSpec) (*compiledRule, bool, error
 	if spec.useCheck && c.Check == nil {
 		return nil, false, fmt.Errorf("dotauthz: rule %q uses \"check\" but DotAuthzConfig.Check is nil", spec.pattern)
 	}
-	if spec.roleQuery != "" && len(spec.allow) == 0 && !spec.anyAuth {
+	if spec.roleQuery != "" && len(spec.allow) == 0 {
 		return nil, false, fmt.Errorf("dotauthz: rule %q sets role_query without allow roles", spec.pattern)
 	}
 
@@ -582,9 +588,9 @@ func (cc coverageChecker) covers(pattern string) bool {
 
 func (cc coverageChecker) probesFor(pattern string) (method, host string, paths []string) {
 	rest := strings.TrimSpace(pattern)
-	if before, after, ok := strings.Cut(rest, " "); ok {
-		method = before
-		rest = strings.TrimSpace(after)
+	if idx := strings.IndexAny(rest, " \t"); idx >= 0 {
+		method = rest[:idx]
+		rest = strings.TrimSpace(rest[idx+1:])
 	} else {
 		method = cc.freshMethod
 	}
@@ -654,12 +660,12 @@ func patternSegmentDepth(pattern string) int {
 }
 
 // Init prepares operational runtime state (trusted proxy prefixes, identity
-// headers) and opens the SQL database if configured via Driver/Connstr.
+// headers) and opens the SQL database if configured via Driver/ConnStr.
 // Rules and roles must already have been compiled by [HandleMeta].
-func (c *DotAuthzConfig) Init(context.Context) error {
+func (c *DotAuthzConfig) Init(ctx context.Context) error {
 	c.ctxKey = &identityCtxKey{}
 	c.trustedPrefixes = nil
-	c.openedDB = false
+	c.closeOnce = nil
 
 	c.userHeader = c.UserHeader
 	if c.userHeader == "" {
@@ -674,20 +680,20 @@ func (c *DotAuthzConfig) Init(context.Context) error {
 		c.trustedPrefixes = append(c.trustedPrefixes, p)
 	}
 
-	if c.DB == nil && (c.Driver != "" || c.Connstr != "") {
-		if c.Driver == "" || c.Connstr == "" {
+	if c.DB == nil && (c.Driver != "" || c.ConnStr != "") {
+		if c.Driver == "" || c.ConnStr == "" {
 			return fmt.Errorf("dotauthz: both driver and connstr are required when configuring SQL")
 		}
-		db, err := sql.Open(c.Driver, c.Connstr)
+		db, err := sql.Open(c.Driver, c.ConnStr)
 		if err != nil {
 			return fmt.Errorf("dotauthz: failed to open database (%s): %w", c.Driver, err)
 		}
-		if err := db.Ping(); err != nil {
+		if err := db.PingContext(ctx); err != nil {
 			_ = db.Close()
 			return fmt.Errorf("dotauthz: failed to ping database: %w", err)
 		}
 		c.DB = db
-		c.openedDB = true
+		c.closeOnce = sync.OnceValue(db.Close)
 	}
 	if c.needsDB && c.DB == nil {
 		return fmt.Errorf("dotauthz: rule uses query/role_query but no SQL database (driver/connstr or DB) is configured")
@@ -698,11 +704,8 @@ func (c *DotAuthzConfig) Init(context.Context) error {
 
 // Close releases the SQL connection if it was opened by Init.
 func (c *DotAuthzConfig) Close() error {
-	if c.openedDB && c.DB != nil {
-		c.openedDB = false
-		err := c.DB.Close()
-		c.DB = nil
-		return err
+	if c.closeOnce != nil {
+		return c.closeOnce()
 	}
 	return nil
 }
@@ -715,7 +718,7 @@ func (c *DotAuthzConfig) Wrap(next http.Handler) http.Handler {
 		id := c.extractIdentity(r)
 		allowed, err := c.authorizeURL(r.Context(), r.Method, r.Host, r.URL, id)
 		if err != nil {
-			xtemplate.GetLogger(r.Context()).Error("dotauthz: authorization check failed",
+			xtemplate.Logger(r.Context()).Error("dotauthz: authorization check failed",
 				slog.String("method", r.Method),
 				slog.String("path", r.URL.Path),
 				slog.Any("error", err),
@@ -769,8 +772,13 @@ func (c *DotAuthzConfig) extractIdentity(r *http.Request) identity {
 
 	var rawRoles []string
 	if c.RolesHeader != "" {
-		for _, hdr := range r.Header.Values(c.RolesHeader) {
-			for _, part := range strings.Split(hdr, ",") {
+		roleVals := r.Header.Values(c.RolesHeader)
+		if len(roleVals) > 1 {
+			// Reject ambiguous multi-line roles headers (fail closed, matching UserHeader).
+			return identity{}
+		}
+		if len(roleVals) == 1 {
+			for _, part := range strings.Split(roleVals[0], ",") {
 				if role := strings.TrimSpace(part); role != "" {
 					rawRoles = append(rawRoles, role)
 				}
@@ -983,22 +991,43 @@ func isTruthy(v any) bool {
 		return false
 	case bool:
 		return x
+	case int:
+		return x != 0
+	case int8:
+		return x != 0
+	case int16:
+		return x != 0
+	case int32:
+		return x != 0
 	case int64:
 		return x != 0
-	case int:
+	case uint:
+		return x != 0
+	case uint8:
+		return x != 0
+	case uint16:
+		return x != 0
+	case uint32:
+		return x != 0
+	case uint64:
+		return x != 0
+	case float32:
 		return x != 0
 	case float64:
 		return x != 0
 	case string:
 		s := strings.TrimSpace(x)
-		if s == "" || s == "0" || strings.EqualFold(s, "false") {
+		if s == "" || strings.EqualFold(s, "false") || strings.EqualFold(s, "f") || strings.EqualFold(s, "no") || strings.EqualFold(s, "off") {
 			return false
+		}
+		if f, err := strconv.ParseFloat(s, 64); err == nil {
+			return f != 0
 		}
 		return true
 	case []byte:
 		return isTruthy(string(x))
 	default:
-		return true
+		return false
 	}
 }
 
@@ -1034,7 +1063,7 @@ func (a *DotAuthz) Can(method, path string) (bool, error) {
 }
 
 // Require verifies that the current user is authorized for method on path.
-// Returns "" on success, or an [xtemplate.ErrorStatus] (401 for anonymous, 403
+// Returns "" on success, or an [xtemplate.StatusError] (401 for anonymous, 403
 // for authenticated) on denial so buffered template handlers emit the right
 // HTTP status code.
 func (a *DotAuthz) Require(method, path string) (string, error) {
@@ -1044,9 +1073,9 @@ func (a *DotAuthz) Require(method, path string) (string, error) {
 	}
 	if !ok {
 		if a == nil || a.User == "" {
-			return "", fmt.Errorf("unauthorized: %w", xtemplate.ErrorStatus(http.StatusUnauthorized))
+			return "", fmt.Errorf("unauthorized: %w", xtemplate.StatusError(http.StatusUnauthorized))
 		}
-		return "", fmt.Errorf("forbidden: %w", xtemplate.ErrorStatus(http.StatusForbidden))
+		return "", fmt.Errorf("forbidden: %w", xtemplate.StatusError(http.StatusForbidden))
 	}
 	return "", nil
 }
@@ -1059,6 +1088,9 @@ func parseProxyPrefix(s string) (netip.Prefix, error) {
 			return netip.Prefix{}, err
 		}
 		if p.Addr().Is4In6() {
+			if p.Bits() < 96 {
+				return netip.Prefix{}, fmt.Errorf("IPv4-mapped IPv6 prefix %q must have prefix length >= 96", s)
+			}
 			return netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96), nil
 		}
 		return p, nil

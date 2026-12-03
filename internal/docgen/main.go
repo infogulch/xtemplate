@@ -52,11 +52,11 @@ func run() error {
 	}
 
 	targets := []providerTarget{
-		{dir: "providers/dotsql", pkg: "dotsql", configType: "DotSqlConfig", valueTypes: []string{"DotSql"}},
-		{dir: "providers/dotfs", pkg: "dotfs", configType: "DotFsConfig", valueTypes: []string{"DotFs", "DotFsRW"}, writable: true},
+		{dir: "providers/dotsql", pkg: "dotsql", configType: "DotSQLConfig", valueTypes: []string{"DotSQL"}},
+		{dir: "providers/dotfs", pkg: "dotfs", configType: "DotFSConfig", valueTypes: []string{"DotFS", "DotFSRW"}, writable: true},
 		{dir: "providers/dotflags", pkg: "dotflags", configType: "DotFlagsConfig", valueTypes: []string{"DotFlags"}},
 		{dir: "providers/dotbus", pkg: "dotbus", configType: "DotBusConfig", valueTypes: []string{"DotBus"}},
-		{dir: "providers/dotnats", pkg: "dotnats", configType: "DotNatsConfig", valueTypes: []string{"DotNats"}},
+		{dir: "providers/dotnats", pkg: "dotnats", configType: "DotNATSConfig", valueTypes: []string{"DotNATS"}},
 		{dir: "providers/dotsmtp", pkg: "dotsmtp", configType: "DotSMTPConfig", valueTypes: []string{"DotSMTP"}},
 		{
 			dir:        "providers/dotauthz",
@@ -66,7 +66,7 @@ func run() error {
 			metaDocs: map[string]memberInfo{
 				"authz": {
 					Signature: `meta "authz" <clause>...`,
-					Doc:       `Declares route or hidden-file authorization policy for dotauthz. Route clauses: "public", "allow <role>...", "authenticated", "deny", "query <SQL>", "params <param>...", "check <name>", "on_deny <status|redirect>". Hidden-file clauses: "role <name> <inherits...>", "subtree <prefix> <clause>...", "user_roles <user> <role>...".`,
+					Doc:       `Declares route or hidden-file authorization policy for dotauthz. Route clauses: "public", "authenticated", "deny", "allow <role>...", "query <SQL>", "role_query <SQL>", "params <param>...", "check". Hidden-file clauses: "role <name> <implied...>", "pattern <mux-pattern>" (followed by route clauses), or standalone "public|authenticated|deny|check <mux-pattern>".`,
 				},
 			},
 		},
@@ -100,7 +100,7 @@ func parsePackage(dir string) (*token.FileSet, *doc.Package, map[string]string, 
 	}
 	// Scan unexported xtemplateFuncs before doc.NewFromFiles prunes unexported decls.
 	funcMapping := scanFuncMap(fileSlice, "xtemplateFuncs")
-	dpkg, err := doc.NewFromFiles(fset, fileSlice, dir, doc.PreserveAST)
+	dpkg, err := doc.NewFromFiles(fset, fileSlice, dir, doc.PreserveAST|doc.AllDecls)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("doc %s: %w", dir, err)
 	}

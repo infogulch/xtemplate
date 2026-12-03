@@ -1,9 +1,8 @@
 // Package caddyfile registers the smtp dot-provider for Caddyfile use.
 // Blank-import this package to enable `provider smtp <field> { }` blocks.
 //
-// Covered: host, port, username, password, auth, tls, from, max_recipients,
-// max_message_bytes, send_timeout. Only the curated JSON subset of
-// DotSMTPConfig is mirrored here — no import of go-mail is needed.
+// Covered: host, port, username, password, auth, tls, from, helo,
+// max_recipients, max_message_bytes, send_timeout.
 package caddyfile
 
 import (

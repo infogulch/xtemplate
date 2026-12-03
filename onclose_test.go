@@ -480,3 +480,55 @@ func TestClose_NoWarnWhenIdle(t *testing.T) {
 		t.Fatalf("idle Close logged %q, want silence", buf.String())
 	}
 }
+
+func TestReload_FailureDoesNotFireStickyOnClose(t *testing.T) {
+	var stickyCalls, ephCalls atomic.Int32
+	srv := buildServer(t, map[string]string{"index.html": "ok"},
+		WithOnClose(func() error {
+			stickyCalls.Add(1)
+			return nil
+		}),
+	)
+
+	// Failed reload build must run ephemeral onClose, NOT sticky onClose.
+	badFS := newMemFS(t, map[string]string{"index.html": "{{if true}}broken"})
+	err := srv.Reload(
+		WithTemplateFS(badFS),
+		WithOnClose(func() error {
+			ephCalls.Add(1)
+			return nil
+		}),
+	)
+	if err == nil {
+		t.Fatal("expected Reload build error")
+	}
+	if stickyCalls.Load() != 0 {
+		t.Fatalf("sticky onClose calls = %d after failed build, want 0", stickyCalls.Load())
+	}
+	if ephCalls.Load() != 1 {
+		t.Fatalf("ephemeral onClose calls = %d after failed build, want 1", ephCalls.Load())
+	}
+
+	// Failed reload option must also run earlier ephemeral onClose, NOT sticky.
+	err = srv.Reload(
+		WithOnClose(func() error {
+			ephCalls.Add(1)
+			return nil
+		}),
+		func(*Config) error { return errors.New("bad option") },
+	)
+	if err == nil {
+		t.Fatal("expected Reload option error")
+	}
+	if stickyCalls.Load() != 0 {
+		t.Fatalf("sticky onClose calls = %d after failed option, want 0", stickyCalls.Load())
+	}
+	if ephCalls.Load() != 2 {
+		t.Fatalf("ephemeral onClose calls = %d after failed option, want 2", ephCalls.Load())
+	}
+
+	srv.Stop()
+	if stickyCalls.Load() != 1 {
+		t.Fatalf("sticky onClose calls = %d after Stop, want 1", stickyCalls.Load())
+	}
+}

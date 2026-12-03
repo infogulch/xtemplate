@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -59,8 +60,11 @@ func (o *overlayFS) Open(name string) (afero.File, error) {
 	}
 	fi, statErr := f.Stat()
 	if statErr == nil && fi.IsDir() {
-		baseEntries, _ := f.Readdir(-1)
+		baseEntries, readErr := f.Readdir(-1)
 		_ = f.Close()
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return nil, readErr
+		}
 		return &overlayDir{name: key, entries: o.dirEntries(key, baseEntries)}, nil
 	}
 	return f, nil
