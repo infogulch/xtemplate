@@ -7,14 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.14.0] - 2026-12-03
+
 ### Added
 
-- Built-in Language Server Protocol server (`xtemplate lsp` / `app.LSP`) and offline `Config.Analyze()` engine providing live diagnostics on unsaved buffers, provider-aware completions (with whitespace-masking recovery for incomplete actions), hover documentation, go-to-definition, references, and document symbols. (#87)
-- Optional `Documenter` provider capability (`MemberDoc`, `ProviderDocs`, `Documenter`) with generated Go doc comments and named-parameter method signatures for all built-in dot types, `xtemplateFuncs`, and core providers (`dotsql`, `dotfs`, `dotflags`, `dotbus`, `dotnats`, `dotsmtp`, `dotauthz`). (#87)
+- Built-in Language Server Protocol server (`xtemplate lsp` / `app.LSP`) backed by an internal offline static analyzer (`internal/analyze`), providing live diagnostics on unsaved buffers, plugin-aware completions (with whitespace-masking recovery for incomplete actions), hover documentation, go-to-definition, references, and document symbols. (#87, #149)
+- Optional `Documenter` plugin capability (`MemberDoc`, `PluginDocs`, `Documenter`) with generated Go doc comments and named-parameter method signatures (`go generate ./...`) for all built-in dot types, `xtemplateFuncs`, and core plugins (`dotsql`, `dotfs`, `dotflags`, `dotbus`, `dotnats`, `dotsmtp`, `dotauthz`). (#87, #149)
+- Pre-1.0 documentation suite: target sweet spot in README/Design, reference pages for all core plugins, authorization how-to, template app testing guide (Hurl + Go `httptest`), dev-environment guide (Tree-sitter highlighting, `xtemplate lsp`, coding-agent workflow), and repository `AGENTS.md`. (#86, #130, #131, #136, #149)
+- Cross-platform native CI test matrix covering Linux (`amd64` + `arm64`), macOS (`arm64`), and Windows (`amd64`). (#75)
 
 ### Changed
 
-- **BREAKING**: Made `providers/dotnats` client-only by removing embedded `nats-server/v2` support (`InProcessServerOptions` / `in_process_server_options`, Caddyfile `in_process_server`, and the `serverOpts` parameter of `dotnats.WithNats`), significantly reducing CLI and Caddy binary sizes. Added `dotnats.WithNatsConn` for Go callers injecting an existing `*nats.Conn` (including caller-managed embedded servers/leafnodes); use `providers/dotbus` for single-binary pub/sub. (#139)
+- **BREAKING**: Renamed the capability-based extension API from `Provider` to `Plugin` (keeping `DotProvider` specifically for the dot-field capability): `Plugin`, `PluginFactory`, `PluginDocs`, `Config.Plugins`, `Config.PluginsRaw`, `WithPlugin`, `RegisterPlugin`, JSON `"plugins"`, Caddyfile `plugin <type> [<field>] { }`, Caddy modules `xtemplate.plugins.*`, and core plugin packages under `plugins/dot*`. (#149)
+- **BREAKING**: Renamed `ServerController` to `Controller`, moved `Analyze` and its types out of the root public API into `internal/analyze`, and normalized pre-1.0 Go API naming across root `xtemplate` (`Route`, `StatusError`, `ID`, `RequestID`, `Logger`, `OSController`, `WithFS`, pointer `DotReq`/`DotResp`, unexported internal helpers), core plugins (Go initialisms `DotSQL`/`DotFS`/`DotNATS`/`DotSMTP`, struct `With*` options, safe `DotNATS` without exposed `Close`/`Drain`, flat NATS JSON, `int64` maxBytes), Caddy (`caddy` package, `Module`, `xtemplate.controllers.*`), and CLI/app (`--log-level`, `app.Serve` returning `error`, `app.Config.SetDefaults` returning `*Config`). (#142, #149)
+- **BREAKING**: Converted `DotFlush.Repeat` to return `iter.Seq[int]` (Go 1.23+ range-over-func) so early `break` stops cleanly without leaking goroutines, and changed `DotFlush.SendSSE` / `dotbus.DotBus.Publish` to return `(string, error)` for idiomatic template error handling. (#142)
+- **BREAKING**: Made `plugins/dotnats` client-only by removing embedded `nats-server/v2` support (`InProcessServerOptions` / `in_process_server_options`, Caddyfile `in_process_server`, and the `serverOpts` parameter of `dotnats.WithNATS`), significantly reducing CLI and Caddy binary sizes. Added `dotnats.WithNATSConn` for Go callers injecting an existing `*nats.Conn`; use `plugins/dotbus` for single-binary pub/sub. (#139, #142)
+
+### Fixed
+
+- Hardened security and runtime correctness across the codebase: `os.OpenRoot` confinement and edge-case fixes in `plugins/dotfs`, intermediate symlink escape protection and command timeouts in `controllers/git`, fail-closed rule validation in `plugins/dotauthz`, CR/LF injection protection in `SendSSE`, multipart cleanup and `MaxBytesError` handling in `DotReq`, header/status validation in `DotResp`, reflect panic guards in `try`, `dotsql` `QueryRow`/`QueryRows` cleanup and context propagation, `WithTemplateFS` controller precedence, and `fs.WalkDir(afero.NewIOFS(...))` for Windows `embed.FS` compatibility. (#142)
+- Fixed concurrency, lifecycle, and resource cleanup issues: closed zstd/gzip readers during static precompression, eliminated `Close()` data races with copy-safe `sync.OnceValue`, wired `dotnats` subscriptions/requests to instance and request contexts, eliminated `dotbus` goroutine/subscription leaks and O(N) unsubscribes, hardened `Server.Reload`/`Shutdown`/`Serve` coordination and `onClose` cleanup, drained Caddy `Cleanup` gracefully, and hardened `internal/lsp` panic recovery and shutdown handling. (#142)
 
 ## [v0.13.0] - 2026-12-02
 
