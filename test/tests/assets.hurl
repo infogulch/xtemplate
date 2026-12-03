@@ -84,7 +84,7 @@ Accept-Encoding: gzip, br
 HTTP 200
 Content-Type: text/css; charset=utf-8
 Content-Encoding: br
-Etag: "sha384-5rcfZgbOPW7qvI7_bo9eNa8hclwmmmzNeyvDzZlqI6vAzNwzbmi7PTS4uA15-fJj"
+Etag: "sha384-5rcfZgbOPW7qvI7_bo9eNa8hclwmmmzNeyvDzZlqI6vAzNwzbmi7PTS4uA15-fJj-br"
 
 
 # CSS file
@@ -94,7 +94,7 @@ Accept-Encoding: gzip
 HTTP 200
 Content-Type: text/css; charset=utf-8
 Content-Encoding: gzip
-Etag: "sha384-5rcfZgbOPW7qvI7_bo9eNa8hclwmmmzNeyvDzZlqI6vAzNwzbmi7PTS4uA15-fJj"
+Etag: "sha384-5rcfZgbOPW7qvI7_bo9eNa8hclwmmmzNeyvDzZlqI6vAzNwzbmi7PTS4uA15-fJj-gzip"
 Cache-Control: public, max-age=31536000, immutable
 
 

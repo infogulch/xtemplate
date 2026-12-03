@@ -166,6 +166,10 @@ func TestFuncTry(t *testing.T) {
 		if err == nil {
 			t.Error("expected an error for nil func")
 		}
+		var typedNil func() error
+		if _, err := funcTry(typedNil); err == nil {
+			t.Error("expected an error for typed-nil func")
+		}
 	})
 
 	t.Run("non-callable without method name errors", func(t *testing.T) {

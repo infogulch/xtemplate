@@ -26,17 +26,19 @@ var bufPool = sync.Pool{
 	},
 }
 
+func putBuf(buf *bytes.Buffer) {
+	if buf.Cap() <= 256<<10 {
+		bufPool.Put(buf)
+	}
+}
+
 func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		log := Logger(r.Context())
 
 		buf := bufPool.Get().(*bytes.Buffer)
 		buf.Reset()
-		defer func() {
-			if buf.Cap() <= 256<<10 {
-				bufPool.Put(buf)
-			}
-		}()
+		defer putBuf(buf)
 		// Finalize calls WriteHeader before buf is written. Attach buf to the
 		// request first so that commit can see the bytes while headers are mutable.
 		r = requestWithRenderBuf(r, buf)
@@ -187,7 +189,11 @@ func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 			}
 		}
 
-		w.Header().Add("Etag", `"`+fileinfo.hash+`"`)
+		etag := fileinfo.hash
+		if encoding.encoding != "identity" {
+			etag += "-" + encoding.encoding
+		}
+		w.Header().Add("Etag", `"`+etag+`"`)
 		w.Header().Add("Content-Type", fileinfo.contentType)
 		if encoding.encoding != "identity" {
 			w.Header().Add("Content-Encoding", encoding.encoding)
@@ -288,14 +294,15 @@ func negotiateEncoding(acceptHeaders []string, encodings []encodingInfo) (*encod
 				continue
 			}
 			parts := strings.Split(tok, ";")
-			coding := strings.TrimSpace(parts[0])
+			coding := strings.ToLower(strings.TrimSpace(parts[0]))
 			if coding == "" {
 				continue
 			}
 			q := 1.0 // default when no q parameter is given
 			for _, p := range parts[1:] {
-				if v, ok := strings.CutPrefix(strings.TrimSpace(p), "q="); ok {
-					if parsed, perr := strconv.ParseFloat(strings.TrimSpace(v), 64); perr == nil {
+				p = strings.TrimSpace(p)
+				if len(p) >= 2 && strings.EqualFold(p[:2], "q=") {
+					if parsed, perr := strconv.ParseFloat(strings.TrimSpace(p[2:]), 64); perr == nil {
 						q = parsed
 						break
 					}

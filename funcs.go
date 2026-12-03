@@ -155,7 +155,7 @@ func funcMarkdown(input any, configName ...string) (MarkdownDoc, error) {
 
 	buf := bufPool.Get().(*bytes.Buffer)
 	buf.Reset()
-	defer bufPool.Put(buf)
+	defer putBuf(buf)
 
 	ctx := parser.NewContext()
 	if err := md.Convert(src, buf, parser.WithContext(ctx)); err != nil {
@@ -301,6 +301,9 @@ func funcTry(fn any, args ...any) (*result, error) {
 		} else {
 			return nil, fmt.Errorf("not callable (method not found)")
 		}
+	}
+	if fnv.IsNil() {
+		return nil, fmt.Errorf("nil func")
 	}
 	n := fnv.Type().NumOut()
 	if n != 1 && n != 2 {

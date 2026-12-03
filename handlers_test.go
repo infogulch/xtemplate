@@ -123,6 +123,7 @@ func TestNegotiateEncoding(t *testing.T) {
 
 		// Multiple header lines are combined.
 		{"split across header lines", tiny, []string{"gzip;q=0.5", "identity;q=0.39"}, "gzip", false},
+		{"case insensitive coding and Q param", tiny, []string{"GZIP;Q=0.9, IDENTITY;Q=0"}, "gzip", false},
 	}
 
 	for _, tt := range tests {
