@@ -114,7 +114,7 @@ func (config Config) Check() error {
 		}
 		if config.TemplateFS == nil {
 			return errors.Join(
-				fmt.Errorf("xtemplate: Check requires a local template FS (pass --templates-dir / WithTemplateDir, or use an os/watchfs controller)"),
+				fmt.Errorf("xtemplate: Check requires a local template FS (pass --template-dir / WithTemplateDir, or use an os/watchfs controller)"),
 				onCloseFunc(&config.onClose)(),
 			)
 		}

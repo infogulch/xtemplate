@@ -36,7 +36,7 @@ type Controller struct {
 
 	// Path is the subdirectory inside the clone that holds templates. Default "templates".
 	// Must be a relative path with no ".." segments (confined to the clone).
-	Path string `json:"path,omitempty" arg:"-t,--template-dir,--templates-dir" default:"templates"`
+	Path string `json:"path,omitempty" arg:"-t,--template-dir" default:"templates"`
 }
 
 // Init validates config. Sticky is nil until the first successful Reload.

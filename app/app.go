@@ -19,7 +19,7 @@ import (
 type Config struct {
 	xtemplate.Config
 	Listen      string   `json:"listen" arg:"-l,--listen"`
-	LogLevel    int      `json:"log_level" arg:"--loglevel" default:"-2"`
+	LogLevel    *int     `json:"log_level" arg:"--loglevel" default:"-2"`
 	Configs     []string `json:"-" arg:"-c,--config,separate"`
 	ConfigFiles []string `json:"-" arg:"-f,--config-file,separate"`
 }
@@ -49,7 +49,8 @@ func (a *Config) UnmarshalJSON(data []byte) error {
 		a.Listen = *raw.Listen
 	}
 	if raw.LogLevel != nil {
-		a.LogLevel = *raw.LogLevel
+		v := *raw.LogLevel
+		a.LogLevel = &v
 	}
 	return nil
 }
@@ -61,10 +62,17 @@ func (a *Config) UnmarshalJSON(data []byte) error {
 // Docker sets listen :80 via -ldflags.
 var defaultListenAddress = "0.0.0.0:8080"
 
+func (a *Config) logLevel() slog.Level {
+	if a.LogLevel == nil {
+		return slog.Level(-2)
+	}
+	return slog.Level(*a.LogLevel)
+}
+
 // SetDefaults sets the default values for this Config.
 func (a *Config) SetDefaults() {
 	a.Listen = defaultListenAddress
-	a.Logger = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.Level(a.LogLevel)}))
+	a.Logger = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: a.logLevel()}))
 	a.Config.SetDefaults()
 }
 
@@ -82,7 +90,7 @@ Examples:
     ❯ %[3]s --listen :80
 
     Specify a template directory (os/watchfs/git path):
-    ❯ %[3]s --templates-dir public
+    ❯ %[3]s --template-dir public
 
     No auto-reload:
     ❯ %[3]s --controller-type os
@@ -331,7 +339,7 @@ func parseCLI(config *Config, controller xtemplate.ServerController, args []stri
 
 // finalize rebuilds the logger after flags/JSON so --loglevel applies.
 func finalize(config *Config, effectiveType string) {
-	config.Logger = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.Level(config.LogLevel)}))
+	config.Logger = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: config.logLevel()}))
 	config.Logger.Debug("loaded configuration", slog.String("controller_type", effectiveType), slog.Any("listen", config.Listen))
 }
 

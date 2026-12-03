@@ -93,9 +93,9 @@ type HandlerRoute struct {
 }
 
 type CrossOriginConfig struct {
-	Disabled               bool     `json:"disabled" arg:"--disable-cors" default:"false"`
-	TrustedOrigins         []string `json:"trusted_origins" arg:"--trusted-origin,separate"`
-	InsecureBypassPatterns []string `json:"insecure_bypass_patterns" arg:"--insecure-bypass-pattern,separate"`
+	Disabled               bool     `json:"disabled"`
+	TrustedOrigins         []string `json:"trusted_origins"`
+	InsecureBypassPatterns []string `json:"insecure_bypass_patterns"`
 }
 
 // SetDefaults fills unset fields. Does not choose a Controller or clone slices.

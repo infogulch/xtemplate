@@ -127,7 +127,7 @@ func (config Config) Analyze() (_ *Analysis, err error) {
 			return nil, err
 		}
 		if config.TemplateFS == nil {
-			return nil, fmt.Errorf("xtemplate: Analyze requires a local template FS (pass --templates-dir / WithTemplateDir, or use an os/watchfs controller)")
+			return nil, fmt.Errorf("xtemplate: Analyze requires a local template FS (pass --template-dir / WithTemplateDir, or use an os/watchfs controller)")
 		}
 	} else {
 		config.Controller = nil

@@ -19,7 +19,7 @@ func init() {
 // Controller watches Path (and optional WatchDirs) and reloads on change.
 type Controller struct {
 	// Path is the templates directory. Default "templates".
-	Path string `json:"path,omitempty" arg:"-t,--template-dir,--templates-dir" default:"templates"`
+	Path string `json:"path,omitempty" arg:"-t,--template-dir" default:"templates"`
 
 	// WatchDirs lists extra directories to watch (in addition to Path).
 	WatchDirs []string `json:"watch_dirs,omitempty" arg:"--watch,separate"`

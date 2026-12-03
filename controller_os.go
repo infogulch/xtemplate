@@ -14,7 +14,7 @@ func init() {
 // OsFsController serves templates from a local directory (JSON type "os").
 type OsFsController struct {
 	// Path is the templates directory. Default "templates".
-	Path string `json:"path,omitempty" arg:"-t,--template-dir,--templates-dir" default:"templates"`
+	Path string `json:"path,omitempty" arg:"-t,--template-dir" default:"templates"`
 }
 
 var _ ServerController = (*OsFsController)(nil)

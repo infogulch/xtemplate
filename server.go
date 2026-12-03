@@ -83,23 +83,25 @@ func (config Config) Server() (*Server, error) {
 // first Instance when TemplateFS is set. No mutex: Server is not published yet.
 // Caller owns serverCancel on error.
 func (server *Server) construct() error {
-	// Materialize when already set, from Raw, or default when no TemplateFS.
-	// Leave Controller nil when TemplateFS is set and no controller was configured
-	// (in-process FS / deferred controllers that only Reload).
-	if server.config.Controller != nil || len(server.config.ControllerRaw) != 0 || server.config.TemplateFS == nil {
+	// When TemplateFS is already set explicitly (e.g. WithTemplateFS / WithTemplateDir
+	// override on app.Main), it takes precedence over any default or configured
+	// controller (matching Check and Analyze).
+	if server.config.TemplateFS != nil {
+		server.config.Controller = nil
+		server.config.ControllerRaw = nil
+	} else {
 		if _, err := server.config.MaterializeController(""); err != nil {
 			return err
 		}
-	}
-
-	if server.config.Controller != nil {
-		log := server.config.Logger.WithGroup("controller")
-		sticky, err := server.config.Controller.Init(server.serverCtx, log)
-		if err != nil {
-			return err
-		}
-		if _, err = server.config.Options(sticky...); err != nil {
-			return err
+		if server.config.Controller != nil {
+			log := server.config.Logger.WithGroup("controller")
+			sticky, err := server.config.Controller.Init(server.serverCtx, log)
+			if err != nil {
+				return err
+			}
+			if _, err = server.config.Options(sticky...); err != nil {
+				return err
+			}
 		}
 	}
 
