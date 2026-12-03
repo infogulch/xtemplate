@@ -177,8 +177,9 @@ func (d *DotNats) Subscribe(subject string) (<-chan *nats.Msg, error) {
 	return ch, nil
 }
 
-func (d *DotNats) Publish(subject, message string) error {
-	return d.Conn.Publish(subject, []byte(message))
+// Publish sends a message to subject on the NATS connection.
+func (d *DotNats) Publish(subject, message string) (string, error) {
+	return "", d.Conn.Publish(subject, []byte(message))
 }
 
 func (d *DotNats) Request(subject, data string, timeout_ ...time.Duration) (*nats.Msg, error) {

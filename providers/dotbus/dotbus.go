@@ -89,8 +89,8 @@ type DotBus struct {
 
 // Publish sends message to all current subscribers of topic. Slow subscribers
 // may drop the message; Publish never blocks on them.
-func (d *DotBus) Publish(topic, message string) error {
-	return d.bus.Publish(topic, message)
+func (d *DotBus) Publish(topic, message string) (string, error) {
+	return "", d.bus.Publish(topic, message)
 }
 
 // Subscribe returns a channel of messages on topic. The channel is closed when

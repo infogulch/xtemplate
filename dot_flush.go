@@ -104,7 +104,7 @@ type DotFlush struct {
 // SendSSE sends an sse message by formatting the provided args as an sse event:
 //
 // Requires 1-4 args: event, data, id, retry
-func (f *DotFlush) SendSSE(args ...string) error {
+func (f *DotFlush) SendSSE(args ...string) (string, error) {
 	var event, data, id, retry string
 	switch len(args) {
 	case 4:
@@ -119,32 +119,52 @@ func (f *DotFlush) SendSSE(args ...string) error {
 	case 1:
 		event = args[0]
 	default:
-		return fmt.Errorf("wrong number of args provided. got %d, need 1-4", len(args))
+		return "", fmt.Errorf("wrong number of args provided. got %d, need 1-4", len(args))
 	}
 	written := false
 	if event != "" {
-		_, _ = fmt.Fprintf(f.flusher, "event: %s\n", strings.SplitN(event, "\n", 2)[0])
+		if _, err := fmt.Fprintf(f.flusher, "event: %s\n", sseFirstLine(event)); err != nil {
+			return "", err
+		}
 		written = true
 	}
 	if data != "" {
-		for _, line := range strings.Split(data, "\n") {
-			_, _ = fmt.Fprintf(f.flusher, "data: %s\n", line)
+		normalized := sseLineNormalizer.Replace(data)
+		for _, line := range strings.Split(normalized, "\n") {
+			if _, err := fmt.Fprintf(f.flusher, "data: %s\n", line); err != nil {
+				return "", err
+			}
 			written = true
 		}
 	}
 	if id != "" {
-		_, _ = fmt.Fprintf(f.flusher, "id: %s\n", strings.SplitN(id, "\n", 2)[0])
+		if _, err := fmt.Fprintf(f.flusher, "id: %s\n", sseFirstLine(id)); err != nil {
+			return "", err
+		}
 		written = true
 	}
 	if retry != "" {
-		_, _ = fmt.Fprintf(f.flusher, "retry: %s\n", strings.SplitN(retry, "\n", 2)[0])
+		if _, err := fmt.Fprintf(f.flusher, "retry: %s\n", sseFirstLine(retry)); err != nil {
+			return "", err
+		}
 		written = true
 	}
 	if written {
-		_, _ = fmt.Fprintf(f.flusher, "\n\n")
+		if _, err := fmt.Fprintf(f.flusher, "\n\n"); err != nil {
+			return "", err
+		}
 		f.flusher.Flush()
 	}
-	return nil
+	return "", nil
+}
+
+var sseLineNormalizer = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+func sseFirstLine(s string) string {
+	if i := strings.IndexAny(s, "\r\n"); i >= 0 {
+		return s[:i]
+	}
+	return s
 }
 
 // Flush flushes any content waiting to be written to the client.
