@@ -44,13 +44,19 @@ func (sqlCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, err
 				return nil, h.ArgErr()
 			}
 			n, err := strconv.Atoi(s)
-			if err != nil {
-				return nil, h.Errf("max_open_conns must be int: %v", err)
+			if err != nil || n < 0 {
+				return nil, h.Errf("max_open_conns must be a non-negative int, got %q", s)
 			}
 			maxOpen = n
 		default:
-			return nil, h.Errf("unknown sql provider option '%s'", h.Val())
+			return nil, h.Errf("unknown sql plugin option '%s'", h.Val())
 		}
+	}
+	if driver == "" {
+		return nil, h.Err("sql plugin: missing required option 'driver'")
+	}
+	if connstr == "" {
+		return nil, h.Err("sql plugin: missing required option 'connstr'")
 	}
 	return json.Marshal(struct {
 		Driver       string `json:"driver"`

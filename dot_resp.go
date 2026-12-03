@@ -8,9 +8,9 @@ import (
 	"html/template"
 	"io"
 	"log/slog"
-	"maps"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 	"time"
 )
@@ -36,12 +36,36 @@ func (dotRespProvider) Prototype() any {
 	return &DotResp{Header: make(http.Header)}
 }
 func (dotRespProvider) Value(w http.ResponseWriter, r *http.Request) (any, error) {
+	var hdr, initial http.Header
+	if w != nil {
+		initial = w.Header().Clone()
+		hdr = w.Header().Clone()
+	} else {
+		hdr = make(http.Header)
+	}
+	var st *renderState
+	if r != nil {
+		st, _ = r.Context().Value(renderStateKey{}).(*renderState)
+	}
 	return &DotResp{
-		Header: make(http.Header),
-		status: http.StatusOK,
-		w:      w, r: r,
+		Header:  hdr,
+		initial: initial,
+		state:   st,
+		status:  http.StatusOK,
+		w:       w, r: r,
 		log: Logger(r.Context()),
 	}, nil
+}
+
+func syncResponseHeaders(dst, current, initial http.Header) {
+	for k := range initial {
+		if _, ok := current[k]; !ok {
+			delete(dst, k)
+		}
+	}
+	for k, vals := range current {
+		dst[k] = slices.Clone(vals)
+	}
 }
 
 func (dotRespProvider) Finalize(v any, err error) error {
@@ -58,7 +82,7 @@ func (dotRespProvider) Finalize(v any, err error) error {
 		if err != nil {
 			return err
 		}
-		maps.Copy(d.w.Header(), d.Header)
+		syncResponseHeaders(d.w.Header(), d.Header, d.initial)
 		if len(d.replaceBody) > 0 && statusAllowsBody(d.status) {
 			if d.w.Header().Get("Content-Type") == "" && d.replaceType != "" {
 				d.w.Header().Set("Content-Type", d.replaceType)
@@ -82,14 +106,14 @@ func (dotRespProvider) Finalize(v any, err error) error {
 		if !validHTTPStatus(status) {
 			status = http.StatusInternalServerError
 		}
-		maps.Copy(d.w.Header(), d.Header)
+		syncResponseHeaders(d.w.Header(), d.Header, d.initial)
 		d.w.WriteHeader(status)
 	} else if err == nil {
 		// WriteHeader commits the header map before the handler writes the
 		// buffer. A Content-Type set afterwards is invisible to httptest's
 		// snapshot, and browsers render a missing type as plain text when
 		// X-Content-Type-Options: nosniff is set. Choose the default now.
-		maps.Copy(d.w.Header(), d.Header)
+		syncResponseHeaders(d.w.Header(), d.Header, d.initial)
 		setDefaultHTMLContentType(d.w.Header(), d.status, renderBufLen(d.r))
 		d.w.WriteHeader(d.status)
 	}
@@ -100,14 +124,35 @@ func validHTTPStatus(status int) bool {
 	return status >= 100 && status <= 999
 }
 
-// renderBufKey carries the handler's render buffer on the request DotResp
-// already stores. Finalize has to read that buffer before WriteHeader, and the
-// dot value is a reflect struct copied by value, so the buffer is not a field
-// the handler can set without reflecting into .Resp.
-type renderBufKey struct{}
+// renderStateKey carries the buffered handler's render buffer and scheduled
+// HTTP status on the request context so Finalize and [ResponseStatus] can
+// inspect them without reflecting into the pooled dot struct.
+type renderStateKey struct{}
 
-func requestWithRenderBuf(r *http.Request, buf *bytes.Buffer) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), renderBufKey{}, buf))
+type renderState struct {
+	buf    *bytes.Buffer
+	status int
+}
+
+func requestWithRenderState(r *http.Request, buf *bytes.Buffer) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), renderStateKey{}, &renderState{
+		buf:    buf,
+		status: http.StatusOK,
+	}))
+}
+
+// ResponseStatus returns the buffered HTTP status code currently scheduled via
+// [DotResp] on ctx, or [http.StatusOK] when unset (such as SSE streams or
+// standalone contexts). [Finalizer] plugins such as dotsql inspect this to roll
+// back uncommitted work by default when a template responds with status >= 400.
+func ResponseStatus(ctx context.Context) int {
+	if ctx == nil {
+		return http.StatusOK
+	}
+	if st, ok := ctx.Value(renderStateKey{}).(*renderState); ok && st != nil && st.status != 0 {
+		return st.status
+	}
+	return http.StatusOK
 }
 
 // renderBufLen is the trimmed size of the buffered page. Whitespace-only
@@ -117,11 +162,11 @@ func renderBufLen(r *http.Request) int {
 	if r == nil {
 		return 0
 	}
-	buf, ok := r.Context().Value(renderBufKey{}).(*bytes.Buffer)
-	if !ok || buf == nil {
+	st, ok := r.Context().Value(renderStateKey{}).(*renderState)
+	if !ok || st == nil || st.buf == nil {
 		return 0
 	}
-	return len(bytes.TrimSpace(buf.Bytes()))
+	return len(bytes.TrimSpace(st.buf.Bytes()))
 }
 
 // statusAllowsBody reports whether status may include a message body.
@@ -159,9 +204,15 @@ var (
 // response writer already set it. Empty and whitespace-only bodies, and
 // statuses that must not include a body (1xx, 204, 304), do not get that
 // default.
+//
+// Setting a status >= 400 via [DotResp.SetStatus], [DotResp.ReturnStatus], or
+// [DotResp.RespondWith] is visible via [ResponseStatus] so [Finalizer] plugins
+// such as dotsql roll back uncommitted transactions by default.
 type DotResp struct {
 	http.Header
-	status int
+	initial http.Header
+	state   *renderState
+	status  int
 	// served is true when ServeContent already wrote the full response to w.
 	served bool
 	// replace is true when RespondWith should commit status+body in Finalize
@@ -173,6 +224,13 @@ type DotResp struct {
 	w           http.ResponseWriter
 	r           *http.Request
 	log         *slog.Logger
+}
+
+func (d *DotResp) setStatus(status int) {
+	d.status = status
+	if d.state != nil {
+		d.state.status = status
+	}
 }
 
 // ServeContent aborts execution of the template and instead responds to the
@@ -194,7 +252,7 @@ func (d *DotResp) ServeContent(filePath string, modtime time.Time, content any) 
 	}
 	filePath = path.Clean(filePath)
 	d.log.Debug("serving content response", slog.String("path", filePath))
-	maps.Copy(d.w.Header(), d.Header)
+	syncResponseHeaders(d.w.Header(), d.Header, d.initial)
 	http.ServeContent(d.w, d.r, filePath, modtime, reader)
 	d.served = true
 	return "", ReturnError{}
@@ -233,7 +291,7 @@ func (d *DotResp) RespondWith(status int, body any) (string, error) {
 	default:
 		return "", fmt.Errorf("RespondWith: unsupported body type %T (want string, template.HTML, or []byte)", body)
 	}
-	d.status = status
+	d.setStatus(status)
 	d.replace = true
 	d.replaceBody = b
 	d.replaceHTML = isHTML
@@ -264,23 +322,26 @@ func (h *DotResp) DelHeader(field string) string {
 	return ""
 }
 
-// SetStatus sets the HTTP response status. It returns an empty string.
+// SetStatus sets the HTTP response status. Statuses >= 400 cause transaction
+// finalizers such as dotsql to roll back uncommitted work by default. It
+// returns an empty string.
 func (h *DotResp) SetStatus(status int) (string, error) {
 	if !validHTTPStatus(status) {
 		return "", fmt.Errorf("SetStatus: invalid HTTP status code %d", status)
 	}
-	h.status = status
+	h.setStatus(status)
 	return "", nil
 }
 
 // ReturnStatus sets the HTTP response status and exits template rendering
 // immediately. Unlike [DotResp.RespondWith], the template buffer is kept and
-// written as the response body.
+// written as the response body. Statuses >= 400 cause transaction finalizers
+// such as dotsql to roll back uncommitted work by default.
 func (h *DotResp) ReturnStatus(status int) (string, error) {
 	if !validHTTPStatus(status) {
 		return "", fmt.Errorf("ReturnStatus: invalid HTTP status code %d", status)
 	}
-	h.status = status
+	h.setStatus(status)
 	return "", ReturnError{}
 }
 

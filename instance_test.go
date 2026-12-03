@@ -528,3 +528,41 @@ func TestStaticFile_SiblingExtensionsAndMIMETypes(t *testing.T) {
 		t.Errorf("identity ETag %q and gzip ETag %q must differ", wId.Header().Get("Etag"), wGz.Header().Get("Etag"))
 	}
 }
+
+type initOrderProvider struct {
+	order *[]string
+}
+
+func (p initOrderProvider) FieldName() string { return "Track" }
+func (p initOrderProvider) Prototype() any    { return p }
+func (p initOrderProvider) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
+	if r.Context() == nil {
+		return nil, strconv.ErrSyntax
+	}
+	return p, nil
+}
+func (p initOrderProvider) Record(step string) string {
+	*p.order = append(*p.order, step)
+	return ""
+}
+
+func TestInitTemplates_DeterministicOrder(t *testing.T) {
+	// Run multiple builds to ensure map iteration cannot reorder INIT templates:
+	// sorted by (file path, declaration offset within file).
+	for range 10 {
+		var order []string
+		_ = buildInstance(t, map[string]string{
+			".01-schema.html": `
+{{define "INIT users"}}{{.Track.Record "1"}}{{end}}
+{{define "INIT posts"}}{{.Track.Record "2"}}{{end}}
+{{define "INIT comments"}}{{.Track.Record "3"}}{{end}}
+`,
+			".02-seed.html": `{{define "INIT aaa-seed"}}{{.Track.Record "4"}}{{end}}`,
+			"index.html":    `{{define "INIT 000-route"}}{{.Track.Record "5"}}{{end}}ok`,
+		}, WithPlugin(func() Plugin { return initOrderProvider{order: &order} }))
+
+		if got := strings.Join(order, ","); got != "1,2,3,4,5" {
+			t.Fatalf("INIT execution order = %q, want 1,2,3,4,5", got)
+		}
+	}
+}

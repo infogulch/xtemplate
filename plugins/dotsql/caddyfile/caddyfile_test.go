@@ -71,8 +71,11 @@ func TestSqlCaddyfile_OmitsMaxOpenConns(t *testing.T) {
 
 func TestSqlCaddyfile_Errors(t *testing.T) {
 	cases := map[string]string{
-		"unknown key":            "\t\tbogus val",
-		"non-int max_open_conns": "\t\tmax_open_conns notanint",
+		"unknown key":             "\t\tbogus val",
+		"non-int max_open_conns":  "\t\tdriver sqlite3\n\t\tconnstr file:x\n\t\tmax_open_conns notanint",
+		"negative max_open_conns": "\t\tdriver sqlite3\n\t\tconnstr file:x\n\t\tmax_open_conns -1",
+		"missing driver":          "\t\tconnstr file:x",
+		"missing connstr":         "\t\tdriver sqlite3",
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {

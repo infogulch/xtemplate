@@ -2,6 +2,7 @@ package xtemplate
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -425,28 +426,56 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 	}
 
 	{
-		// Invoke all initialization templates, aka any template whose name starts
-		// with "INIT ".
+		// Invoke all initialization templates (any template whose name starts
+		// with "INIT ") in deterministic (file path, declaration offset) order,
+		// threading the instance context and logger so slow queries remain
+		// cancellable on Shutdown.
+		var initTmpls []*template.Template
+		for _, tmpl := range build.templates.Templates() {
+			if strings.HasPrefix(tmpl.Name(), "INIT ") {
+				initTmpls = append(initTmpls, tmpl)
+			}
+		}
+		initTemplatePos := func(t *template.Template) (string, int) {
+			if t.Tree == nil {
+				return "", 0
+			}
+			pos := 0
+			if t.Tree.Root != nil {
+				pos = int(t.Tree.Root.Pos)
+			}
+			return t.Tree.ParseName, pos
+		}
+		slices.SortFunc(initTmpls, func(a, b *template.Template) int {
+			aFile, aPos := initTemplatePos(a)
+			bFile, bPos := initTemplatePos(b)
+			return cmp.Or(
+				cmp.Compare(aFile, bFile),
+				cmp.Compare(aPos, bPos),
+				cmp.Compare(a.Name(), b.Name()),
+			)
+		})
+		initCtx := context.WithValue(build.config.Ctx, loggerKey, build.config.Logger)
+		buf := new(bytes.Buffer)
 		makeDot := func() (*reflect.Value, error) {
-			w, r := httptest.NewRecorder(), httptest.NewRequest("", "/", nil)
+			w := httptest.NewRecorder()
+			r := httptest.NewRequestWithContext(initCtx, http.MethodGet, "/", nil)
+			r = requestWithRenderState(r, buf)
 			return build.bufferDot.value(w, r)
 		}
 		cleanup := build.bufferDot.cleanup
-		buf := new(bytes.Buffer)
-		for _, tmpl := range build.templates.Templates() {
+		for _, tmpl := range initTmpls {
 			buf.Reset()
-			if strings.HasPrefix(tmpl.Name(), "INIT ") {
-				val, err := makeDot()
-				if err != nil {
-					return nil, fmt.Errorf("failed to initialize dot value: %w", err)
-				}
-				err = tmpl.Execute(buf, *val)
-				if err = cleanup(val, err); err != nil {
-					return nil, fmt.Errorf("initialization template '%s' failed: %w", tmpl.Name(), err)
-				}
-				build.config.Logger.Debug("executed initialization template", slog.String("template_name", tmpl.Name()), slog.Int("rendered_len", buf.Len()))
-				build.stats.InitializationTemplates += 1
+			val, err := makeDot()
+			if err != nil {
+				return nil, fmt.Errorf("failed to initialize dot value: %w", err)
 			}
+			err = tmpl.Execute(buf, *val)
+			if err = cleanup(val, err); err != nil {
+				return nil, fmt.Errorf("initialization template '%s' failed: %w", tmpl.Name(), err)
+			}
+			build.config.Logger.Debug("executed initialization template", slog.String("template_name", tmpl.Name()), slog.Int("rendered_len", buf.Len()))
+			build.stats.InitializationTemplates += 1
 		}
 	}
 

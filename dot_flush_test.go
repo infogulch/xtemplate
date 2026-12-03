@@ -28,21 +28,22 @@ func TestSendSSE(t *testing.T) {
 		want    string
 		wantErr bool
 	}{
-		{"event only", []string{"hello"}, "event: hello\n\n\n", false},
-		{"event and data", []string{"update", "payload"}, "event: update\ndata: payload\n\n\n", false},
-		{"data only with empty event", []string{"", "line"}, "data: line\n\n\n", false},
-		{"multiline data emits one data line each", []string{"", "a\nb\nc"}, "data: a\ndata: b\ndata: c\n\n\n", false},
-		{"all four fields in order", []string{"ev", "d", "42", "3000"}, "event: ev\ndata: d\nid: 42\nretry: 3000\n\n\n", false},
+		{"event only", []string{"hello"}, "event: hello\ndata:\n\n", false},
+		{"event and empty data emits empty data line", []string{"hello", ""}, "event: hello\ndata:\n\n", false},
+		{"event and data", []string{"update", "payload"}, "event: update\ndata: payload\n\n", false},
+		{"data only with empty event", []string{"", "line"}, "data: line\n\n", false},
+		{"multiline data emits one data line each", []string{"", "a\nb\nc"}, "data: a\ndata: b\ndata: c\n\n", false},
+		{"all four fields in order", []string{"ev", "d", "42", "3000"}, "event: ev\ndata: d\nid: 42\nretry: 3000\n\n", false},
 
 		// Newline-injection guard: event/id/retry keep only their first line, so a
 		// crafted value cannot smuggle in an extra SSE field (both \n and bare \r).
-		{"event newline injection stripped", []string{"ev\ninjected: x"}, "event: ev\n\n\n", false},
-		{"event CR injection stripped", []string{"ev\rinjected: x"}, "event: ev\n\n\n", false},
-		{"id newline injection stripped", []string{"", "", "id1\ninjected: x"}, "id: id1\n\n\n", false},
-		{"id CR injection stripped", []string{"", "", "id1\r\ninjected: x"}, "id: id1\n\n\n", false},
-		{"retry newline injection stripped", []string{"", "", "", "5000\ninjected: x"}, "retry: 5000\n\n\n", false},
-		{"retry CR injection stripped", []string{"", "", "", "5000\rinjected: x"}, "retry: 5000\n\n\n", false},
-		{"data CR and CRLF split into data lines", []string{"", "a\rb\r\nc"}, "data: a\ndata: b\ndata: c\n\n\n", false},
+		{"event newline injection stripped", []string{"ev\ninjected: x"}, "event: ev\ndata:\n\n", false},
+		{"event CR injection stripped", []string{"ev\rinjected: x"}, "event: ev\ndata:\n\n", false},
+		{"id newline injection stripped", []string{"", "", "id1\ninjected: x"}, "id: id1\n\n", false},
+		{"id CR injection stripped", []string{"", "", "id1\r\ninjected: x"}, "id: id1\n\n", false},
+		{"retry newline injection stripped", []string{"", "", "", "5000\ninjected: x"}, "retry: 5000\n\n", false},
+		{"retry CR injection stripped", []string{"", "", "", "5000\rinjected: x"}, "retry: 5000\n\n", false},
+		{"data CR and CRLF split into data lines", []string{"", "a\rb\r\nc"}, "data: a\ndata: b\ndata: c\n\n", false},
 
 		// All-empty args write nothing at all (the `written` guard), so no trailing
 		// blank line and no flush.

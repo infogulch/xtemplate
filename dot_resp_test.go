@@ -574,4 +574,32 @@ func TestDotResp_SecurityAndValidation(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("AddHeader preserves outer middleware headers and DelHeader removes them", func(t *testing.T) {
+		mw := mwPlugin{wrap: func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Add("Set-Cookie", "session=abc")
+				w.Header().Set("X-Remove-Me", "1")
+				next.ServeHTTP(w, r)
+			})
+		}}
+		inst := buildInstance(t, map[string]string{
+			"index.html": `{{.Resp.AddHeader "Set-Cookie" "theme=dark"}}{{.Resp.DelHeader "X-Remove-Me"}}ok`,
+		}, WithPlugin(func() Plugin { return mw }))
+
+		w := doRequest(inst, http.MethodGet, "/")
+		cookies := w.Header().Values("Set-Cookie")
+		if len(cookies) != 2 || cookies[0] != "session=abc" || cookies[1] != "theme=dark" {
+			t.Errorf("Set-Cookie = %v, want [session=abc theme=dark]", cookies)
+		}
+		if got := w.Header().Get("X-Remove-Me"); got != "" {
+			t.Errorf("X-Remove-Me = %q, want deleted", got)
+		}
+	})
 }
+
+type mwPlugin struct {
+	wrap func(http.Handler) http.Handler
+}
+
+func (m mwPlugin) Wrap(next http.Handler) http.Handler { return m.wrap(next) }

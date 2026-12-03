@@ -284,3 +284,63 @@ func TestDotSQL_OwnedDBLifecycleAndManualTx(t *testing.T) {
 		t.Fatalf("GET /count = %d %q, want 200 1", w.Code, w.Body.String())
 	}
 }
+
+func TestDotSQL_RollbackOn4xxAnd5xxStatuses(t *testing.T) {
+	db := newTestDB(t)
+	inst := buildInstance(t,
+		map[string]string{
+			"rw400.html":  `{{$_ := .DB.Exec "INSERT INTO users (name) VALUES ('bad1')"}}{{.Resp.RespondWith 400 "invalid"}}`,
+			"rs422.html":  `{{$_ := .DB.Exec "INSERT INTO users (name) VALUES ('bad2')"}}{{.Resp.ReturnStatus 422}}unprocessable`,
+			"set500.html": `{{$_ := .DB.Exec "INSERT INTO users (name) VALUES ('bad3')"}}{{.Resp.SetStatus 500}}err`,
+			"rw303.html":  `{{$_ := .DB.Exec "INSERT INTO users (name) VALUES ('redirected')"}}{{.Resp.RespondWith 303 ""}}`,
+			"audit.html":  `{{$_ := .DB.Exec "INSERT INTO users (name) VALUES ('audited')"}}{{$_ := .DB.Commit}}{{$_ := .DB.Exec "INSERT INTO users (name) VALUES ('rolled-back')"}}{{.Resp.RespondWith 403 "denied"}}`,
+			"dupcol.html": `{{.DB.QueryVal "SELECT 1, 2"}}`,
+		},
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
+	)
+
+	if w := doRequest(inst, http.MethodGet, "/rw400"); w.Code != 400 || w.Body.String() != "invalid" {
+		t.Fatalf("/rw400 = %d %q, want 400 invalid", w.Code, w.Body.String())
+	}
+	if w := doRequest(inst, http.MethodGet, "/rs422"); w.Code != 422 {
+		t.Fatalf("/rs422 = %d, want 422", w.Code)
+	}
+	if w := doRequest(inst, http.MethodGet, "/set500"); w.Code != 500 {
+		t.Fatalf("/set500 = %d, want 500", w.Code)
+	}
+	if n := countUsers(t, db); n != 2 {
+		t.Fatalf("countUsers after 4xx/5xx responses = %d, want 2 (all rolled back)", n)
+	}
+
+	// < 400 early return still commits by default.
+	if w := doRequest(inst, http.MethodGet, "/rw303"); w.Code != 303 {
+		t.Fatalf("/rw303 = %d, want 303", w.Code)
+	}
+	if n := countUsers(t, db); n != 3 {
+		t.Fatalf("countUsers after 303 = %d, want 3", n)
+	}
+
+	// Explicit .DB.Commit before >= 400 persists the committed tx while rolling back subsequent uncommitted work.
+	if w := doRequest(inst, http.MethodGet, "/audit"); w.Code != 403 {
+		t.Fatalf("/audit = %d, want 403", w.Code)
+	}
+	if n := countUsers(t, db); n != 4 {
+		t.Fatalf("countUsers after explicit Commit + 403 = %d, want 4", n)
+	}
+
+	// Multi-column QueryVal with colliding anonymous column names must fail.
+	if w := doRequest(inst, http.MethodGet, "/dupcol"); w.Code != http.StatusInternalServerError {
+		t.Fatalf("/dupcol = %d, want 500", w.Code)
+	}
+}
+
+func TestDotSQL_InitRejectsEmptyConfig(t *testing.T) {
+	cfg := xtemplate.New()
+	cfg.PluginsRaw = append(cfg.PluginsRaw, []byte(`{"type":"sql","name":"DB","driver":"sqlite3"}`))
+	if _, err := cfg.Options(xtemplate.WithTemplateFS(afero.NewMemMapFs())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.Instance(); err == nil {
+		t.Fatal("expected Init error when connstr is missing")
+	}
+}

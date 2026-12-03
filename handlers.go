@@ -39,9 +39,9 @@ func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.Ha
 		buf := bufPool.Get().(*bytes.Buffer)
 		buf.Reset()
 		defer putBuf(buf)
-		// Finalize calls WriteHeader before buf is written. Attach buf to the
-		// request first so that commit can see the bytes while headers are mutable.
-		r = requestWithRenderBuf(r, buf)
+		// Finalize calls WriteHeader before buf is written. Attach render state to
+		// the request first so commit and Finalizer plugins can inspect buf/status.
+		r = requestWithRenderState(r, buf)
 
 		dot, err := server.bufferDot.value(w, r)
 		if err != nil {

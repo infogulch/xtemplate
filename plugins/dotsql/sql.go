@@ -59,8 +59,14 @@ var (
 func (d *DotSQLConfig) FieldName() string { return d.Name }
 func (d *DotSQLConfig) Prototype() any    { return &DotSQL{} }
 func (d *DotSQLConfig) Init(ctx context.Context) error {
+	if d.MaxOpenConns < 0 {
+		return fmt.Errorf("dotsql: max_open_conns must be >= 0, got %d", d.MaxOpenConns)
+	}
 	if d.DB != nil {
 		return nil
+	}
+	if d.Driver == "" || d.ConnStr == "" {
+		return fmt.Errorf("dotsql: plugin %q requires both driver and connstr", d.Name)
 	}
 	db, err := sql.Open(d.Driver, d.ConnStr)
 	if err != nil {
@@ -80,7 +86,7 @@ func (d *DotSQLConfig) Value(_ http.ResponseWriter, r *http.Request) (any, error
 }
 func (dp *DotSQLConfig) Finalize(v any, err error) error {
 	d := v.(*DotSQL)
-	if err != nil {
+	if err != nil || xtemplate.ResponseStatus(d.ctx) >= 400 {
 		return errors.Join(err, d.rollback())
 	}
 	return errors.Join(err, d.commit())
@@ -93,11 +99,12 @@ func (d *DotSQLConfig) Close() error {
 }
 
 // DotSQL is used to create a dot field value that can query a SQL database. When
-// any of its statement executing methods are called, it creates a new
-// transaction. When template execution finishes, if there were no errors it
-// automatically commits any uncommitted transactions remaining after template
-// execution completes, but if there were errors then it calls rollback on the
-// transaction.
+// any of its statement executing methods are called, it lazily opens a request
+// transaction. When template execution finishes, uncommitted transactions commit
+// automatically if there were no errors and the buffered HTTP status is < 400,
+// or roll back automatically on template errors or HTTP statuses >= 400
+// (SetStatus, ReturnStatus, RespondWith). Call [DotSQL.Commit] explicitly first
+// when a write should persist even on a 4xx/5xx response.
 type DotSQL struct {
 	db       *sql.DB
 	log      *slog.Logger
@@ -130,7 +137,7 @@ func (c *DotSQL) Exec(query string, params ...any) (result sql.Result, err error
 	}
 
 	defer func(start time.Time) {
-		c.log.Debug("Exec", slog.String("query", query), slog.Any("params", params), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
+		c.log.Debug("Exec", slog.String("query", query), slog.Int("param_count", len(params)), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
 	}(time.Now())
 
 	return c.tx.ExecContext(c.ctx, query, params...)
@@ -154,7 +161,7 @@ func (c *DotSQL) QueryRows(query string, params ...any) (iter.Seq[map[string]any
 
 	start := time.Now()
 	log := func(err error) {
-		c.log.Debug("QueryRows", slog.String("query", query), slog.Any("params", params), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
+		c.log.Debug("QueryRows", slog.String("query", query), slog.Int("param_count", len(params)), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
 	}
 
 	result, err := c.tx.QueryContext(c.ctx, query, params...)
@@ -207,52 +214,61 @@ func (c *DotSQL) QueryRows(query string, params ...any) (iter.Seq[map[string]any
 	}, nil
 }
 
-// QueryRow executes a query, which must return one row, and returns it as a
-// map[string]any.
-func (c *DotSQL) QueryRow(query string, params ...any) (row map[string]any, err error) {
+func (c *DotSQL) querySingleRow(op, query string, params ...any) (columns []string, vals []any, err error) {
 	if err = c.makeTx(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	defer func(start time.Time) {
-		c.log.Debug("QueryRow", slog.String("query", query), slog.Any("params", params), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
+		c.log.Debug(op, slog.String("query", query), slog.Int("param_count", len(params)), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
 	}(time.Now())
 
 	result, err := c.tx.QueryContext(c.ctx, query, params...)
 	if err != nil {
-		return nil, fmt.Errorf("failed to execute query: %w", err)
+		return nil, nil, fmt.Errorf("failed to execute query: %w", err)
 	}
 	defer func() { _ = result.Close() }()
 
-	columns, err := result.Columns()
+	columns, err = result.Columns()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if !result.Next() {
 		if err := result.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return nil, fmt.Errorf("query returned 0 rows, expected exactly 1 row")
+		return nil, nil, fmt.Errorf("query returned 0 rows, expected exactly 1 row")
 	}
 
 	n := len(columns)
-	out := make([]any, n)
-	for i := range out {
-		out[i] = new(any)
+	ptrs := make([]any, n)
+	vals = make([]any, n)
+	for i := range ptrs {
+		ptrs[i] = &vals[i]
 	}
-	if err := result.Scan(out...); err != nil {
-		return nil, err
-	}
-	row = make(map[string]any, n)
-	for i, col := range columns {
-		row[col] = *out[i].(*any)
+	if err := result.Scan(ptrs...); err != nil {
+		return nil, nil, err
 	}
 	if result.Next() {
-		return nil, fmt.Errorf("query returned more than 1 row, expected exactly 1 row")
+		return nil, nil, fmt.Errorf("query returned more than 1 row, expected exactly 1 row")
 	}
 	if err := result.Err(); err != nil {
+		return nil, nil, err
+	}
+	return columns, vals, nil
+}
+
+// QueryRow executes a query, which must return one row, and returns it as a
+// map[string]any.
+func (c *DotSQL) QueryRow(query string, params ...any) (row map[string]any, err error) {
+	columns, vals, err := c.querySingleRow("QueryRow", query, params...)
+	if err != nil {
 		return nil, err
+	}
+	row = make(map[string]any, len(columns))
+	for i, col := range columns {
+		row[col] = vals[i]
 	}
 	return row, nil
 }
@@ -260,22 +276,19 @@ func (c *DotSQL) QueryRow(query string, params ...any) (row map[string]any, err 
 // QueryVal executes a query, which must return one row with one column, and
 // returns the value of the column.
 func (c *DotSQL) QueryVal(query string, params ...any) (any, error) {
-	row, err := c.QueryRow(query, params...)
+	columns, vals, err := c.querySingleRow("QueryVal", query, params...)
 	if err != nil {
 		return nil, err
 	}
-	if len(row) != 1 {
-		return nil, fmt.Errorf("query returned %d columns, expected 1", len(row))
+	if len(columns) != 1 {
+		return nil, fmt.Errorf("query returned %d columns, expected 1", len(columns))
 	}
-	for _, v := range row {
-		return v, nil
-	}
-	panic("impossible condition")
+	return vals[0], nil
 }
 
-// Commit manually commits any implicit transactions opened by this DotSQL. This
-// is called automatically if there were no errors at the end of template
-// execution.
+// Commit manually commits any implicit transaction opened by this DotSQL.
+// Uncommitted transactions otherwise commit automatically when template
+// execution succeeds with HTTP status < 400.
 func (c *DotSQL) Commit() (string, error) {
 	return "", c.commit()
 }
@@ -291,9 +304,9 @@ func (c *DotSQL) commit() error {
 	return nil
 }
 
-// Rollback manually rolls back any implicit transactions opened by this DotSql.
-// This is called automatically if there were any errors that occurred during
-// template execution.
+// Rollback manually rolls back any implicit transaction opened by this DotSQL.
+// Uncommitted transactions also roll back automatically on template errors or
+// when the buffered HTTP response status is >= 400.
 func (c *DotSQL) Rollback() (string, error) {
 	return "", c.rollback()
 }
