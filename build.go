@@ -106,17 +106,24 @@ func (b *builder) addStaticFileHandler(path_ string) error {
 	if exists {
 		switch ext {
 		case ".gz":
-			reader, err = gzip.NewReader(seeker)
+			gr, gerr := gzip.NewReader(seeker)
+			if gerr != nil {
+				return fmt.Errorf("failed to create decompressor for file `%s`: %w", path_, gerr)
+			}
+			defer func() { _ = gr.Close() }()
+			reader = gr
 			encoding = "gzip"
 		case ".zst":
-			reader, err = zstd.NewReader(seeker)
+			zr, zerr := zstd.NewReader(seeker, zstd.WithDecoderConcurrency(1))
+			if zerr != nil {
+				return fmt.Errorf("failed to create decompressor for file `%s`: %w", path_, zerr)
+			}
+			defer zr.Close()
+			reader = zr
 			encoding = "zstd"
 		case ".br":
 			reader = brotli.NewReader(seeker)
 			encoding = "br"
-		}
-		if err != nil {
-			return fmt.Errorf("failed to create decompressor for file `%s`: %w", path_, err)
 		}
 	} else {
 		identityPath = path.Clean("/" + path_)
