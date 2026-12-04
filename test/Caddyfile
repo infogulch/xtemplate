@@ -4,25 +4,23 @@
 }
 
 :0 {
-	route {
-		xtemplate {
-			controller os {
-				path templates
-			}
-			minify true
+	xtemplate {
+		controller os {
+			path templates
+		}
+		minify true
 
-			plugin sql DB {
-				driver  sqlite3
-				connstr file:./test.sqlite?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)
-			}
-			plugin fs FS {
-				path data
-			}
-			plugin flags Flags {
-				a     1
-				b     2
-				hello world
-			}
+		plugin sql DB {
+			driver  sqlite3
+			connstr file:./test.sqlite?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)
+		}
+		plugin fs FS {
+			path data
+		}
+		plugin flags Flags {
+			a     1
+			b     2
+			hello world
 		}
 	}
 }

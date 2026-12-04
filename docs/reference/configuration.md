@@ -152,39 +152,39 @@ Multiple plugins of the same type are allowed if their `name` fields differ.
 Default without a `controller` block is **os** with `xtemplate/caddy` alone, or **watchfs** when using `xtemplate/caddy/standard`. In Caddy JSON config, `funcs_modules` lists optional `xtemplate.funcs.*` Caddy module names.
 
 ```Caddyfile
-route {
-	xtemplate {
-		controller os {
-			path templates
-		}
-		# or: controller watchfs { path templates }
-		template_extension .html
-		minify true
-		delimiters {{ }}
-		precompress gzip br
+:8080
 
-		crossorigin {
-			disabled false
-			trusted_origins https://example.com
-		}
+xtemplate {
+	controller os {
+		path templates
+	}
+	# or: controller watchfs { path templates }
+	template_extension .html
+	minify true
+	delimiters {{ }}
+	precompress gzip br
 
-		plugin sql DB {
-			driver  sqlite3
-			connstr file:./app.sqlite
-		}
-		plugin fs FS {
-			path data
-		}
-		plugin flags Flags {
-			env production
-		}
-		plugin authz Authz {
-			user_header     X-Remote-User
-			trusted_proxies 127.0.0.1 ::1
-			user_roles      alice admin
-			driver          sqlite3
-			connstr         file:./app.sqlite
-		}
+	crossorigin {
+		disabled false
+		trusted_origins https://example.com
+	}
+
+	plugin sql DB {
+		driver  sqlite3
+		connstr file:./app.sqlite
+	}
+	plugin fs FS {
+		path data
+	}
+	plugin flags Flags {
+		env production
+	}
+	plugin authz Authz {
+		user_header     X-Remote-User
+		trusted_proxies 127.0.0.1 ::1
+		user_roles      alice admin
+		driver          sqlite3
+		connstr         file:./app.sqlite
 	}
 }
 ```

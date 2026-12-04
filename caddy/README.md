@@ -14,14 +14,12 @@ xtemplate/caddy adapts [xtemplate][xtemplate] for use in the [Caddy][caddy] web 
 
 First, [Download Caddy with `http.handlers.xtemplate` (standard: plugins + controllers + sqlite3)][http.handlers.xtemplate], or [build it yourself](#build).
 
-Write your caddy config and use the xtemplate http handler in a route block. See [Config](#config) for a listing of xtemplate configs. The simplest Caddy config is:
+Write your caddy config with the `xtemplate` directive. See [Config](#config) for a listing of xtemplate configs. The simplest Caddy config is:
 
 ```Caddy
 :8080
 
-route {
-    xtemplate
-}
+xtemplate
 ```
 
 Without a `controller` block, templates are loaded from `./templates` and reloaded on change. Place `.html` files under the path relative to the process working directory.
