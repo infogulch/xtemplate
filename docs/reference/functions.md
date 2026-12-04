@@ -18,6 +18,7 @@ Three sets are present by default: xtemplate, Sprout (with Sprig-compatible name
 | `failf` | Fail execution with a formatted error (not an early return) |
 | `trustHtml` / `trustAttr` / `trustJS` / `trustJSStr` / `trustSrcSet` | Mark a string as trusted for a given context (escapes disabled) |
 | `idx` | Index into a slice/array/string with index first (pipeline-friendly) |
+| `collect` | Drain an `iter.Seq[V]` iterator (such as `.DB.QueryRows`) into a typed slice `[]V` for `len`, indexing, or multi-pass `range` (do not pass infinite streams) |
 | `meta` | Build-time metadata directive (`{{meta "<name>" args...}}`) consumed by `MetaHandler` plugins; no-op at render time |
 
 Editor hover and completion documentation for all built-in xtemplate functions is generated automatically from their Go doc comments (`docs_gen.go`) and exposed via `xtemplate lsp`.
@@ -37,6 +38,10 @@ Editor hover and completion documentation for all built-in xtemplate functions i
 {{/* Human-readable size */}}
 {{humanize "size" "2048000"}}
 
+{{/* Materialize a single-pass iterator when you need len, indexing, or multiple ranges */}}
+{{$rows := .DB.QueryRows `SELECT id, name FROM items` | collect}}
+<p>{{len $rows}} items</p>
+
 {{/* Early success exit */}}
 {{if not .ok}}{{return}}{{end}}
 
@@ -50,21 +55,21 @@ Register extra BlueMonday policies or Goldmark configs globally with `AddBlueMon
 
 [Sprout](https://docs.atom.codes/sprout) supplies string, math, date, list, dict, encoding, path, slice, and regex helpers. xtemplate registers them through Sprout's [`sprigin`](https://pkg.go.dev/github.com/go-sprout/sprout/sprigin) compatibility layer (the same registries Sprig exposed, plus Sprout's aliases), so existing templates keep working.
 
-Examples: `upper`, `default`, `dict`, `list`, `date`, `toJson`, `fromJson` (decode a raw body from [`.Req.ReadBody`](dot-context.md#request-details-in-req)). Full catalog: [Sprout registries](https://docs.atom.codes/sprout/registries).
+Examples: `toUpper`, `default`, `dict`, `list`, `date`, `toJSON`, `fromJSON` (decode a raw body from [`.Req.ReadBody`](dot-context.md#request-details-in-req)). Full catalog: [Sprout registries](https://docs.atom.codes/sprout/registries).
 
-Sprig names and Sprout names both resolve. `upper` is `toUpper`, `atoi` and `int` are `toInt`, `toJson` / `fromJson` are unchanged, and the same pattern holds for string, slice, math, and date helpers (`ago` / `dateAgo`, `b64enc` / `base64Encode`, …). `get`, `set`, `unset`, `hasKey`, `pick`, `omit`, `append`, `prepend`, `slice`, and `without` accept the Sprig argument order (`unset $dict "key"`, `slice $list 1`) and the Sprout pipeline order (`$dict | unset "key"`, `$list | slice 1`).
+Both Sprout and legacy Sprig names resolve, though Sprout's canonical names are preferred: `toUpper` (not `upper`), `toInt` (not `atoi` or `int`), `toJSON` / `fromJSON` (not `toJson` / `fromJson`), `dateAgo` (not `ago`), `base64Encode` (not `b64enc`), and so on. Pipeline-friendly argument order is also preferred for `get`, `set`, `unset`, `hasKey`, `pick`, `omit`, `append`, `prepend`, `slice`, and `without` (`$dict | unset "key"`, `$list | append "x"`), though Sprig's container-first order (`unset $dict "key"`, `append $list "x"`) still works.
 
 ```html
-{{.Req.FormValue "name" | default "World" | upper}}
-{{dict "name" "Ada" | toJson}}
-{{`{"n":1}` | fromJson}}
+{{.Req.FormValue "name" | default "World" | toUpper}}
+{{dict "name" "Ada" | toJSON}}
+{{`{"n":1}` | fromJSON}}
 ```
 
 Differences from Sprig, inherited from `sprigin`:
 
 - Functions that panicked in Sprig (deep copy, some list and random helpers) no longer crash the process.
-- A helper whose name does not start with `must` does not abort the template when it returns an error. `mustFromJson`, `mustToJson`, and the other `must*` forms still do. Use those when bad input should fail the request. Sprig's `fail` is in this non-aborting group; use xtemplate's `failf` to stop rendering.
-- A legacy Sprig name or the old argument order logs a deprecation warning on the instance logger. The call still succeeds.
+- A helper whose name does not start with `must` does not abort the template when it returns an error. `mustFromJSON`, `mustToJSON`, and the other `must*` forms still do. Use those when bad input should fail the request. Sprig's `fail` is in this non-aborting group; use xtemplate's `failf` to stop rendering.
+- Legacy Sprig names and container-first argument order are reported as warnings by `xtemplate check` and `xtemplate lsp` and logged as deprecation warnings at runtime on the instance logger. The calls still succeed.
 - `get` on a missing key still returns `""` (same as Sprig). `.Vars.Get` returns `nil`.
 
 ## Go built-in functions

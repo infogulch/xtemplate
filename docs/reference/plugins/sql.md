@@ -51,7 +51,7 @@ dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}) // injects an existing *
 
 | Method | Signature | Behavior |
 |---|---|---|
-| `QueryRows` | `(query string, params ...any) (iter.Seq[map[string]any], error)` | Lazily streams result rows as `map[string]any` for `{{range}}`; only one row is held in memory at a time. Scan errors abort template execution. |
+| `QueryRows` | `(query string, params ...any) (iter.Seq[map[string]any], error)` | Lazily streams result rows as `map[string]any` for `{{range}}`; only one row is held in memory at a time. Pipe through [`collect`](../functions.md#xtemplate-functions) when you need `len`, indexing, or multiple passes. Scan errors abort template execution. |
 | `QueryRow` | `(query string, params ...any) (map[string]any, error)` | Returns a single row as `map[string]any`. Errors if the query returns 0 or more than 1 row. |
 | `QueryVal` | `(query string, params ...any) (any, error)` | Returns a single scalar cell. Errors unless the query returns exactly 1 row and 1 column. |
 | `Exec` | `(query string, params ...any) (sql.Result, error)` | Executes a statement (`INSERT`, `UPDATE`, `DELETE`, DDL) and returns `sql.Result`. |

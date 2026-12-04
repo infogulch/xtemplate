@@ -71,6 +71,9 @@ hurl --test --connect-to localhost:8080:127.0.0.1:18080 tests/*.hurl
 
 Using `--connect-to` keeps `localhost:8080` hardcoded in `.hurl` files while allowing CI jobs to run suites in parallel on ephemeral ports (`--listen :0`).
 
+> [!TIP]
+> Because `xtemplate` defaults to `--log-level -2` (one `"request served"` access log line per request to stdout), subprocess test harnesses that spawn `xtemplate` with captured pipes should pass `--log-level 0` (or `4`) or redirect stdout/stderr to a file rather than an unread OS pipe so the pipe buffer cannot fill up and stall the server during long test runs.
+
 ## 3. Test in-process with Go `httptest` and in-memory SQLite
 
 When your repo already includes Go (for a custom plugin, embedded binary, or Go test runner), build an `*xtemplate.Instance` directly inside a `*_test.go` file. There are no sockets, no sleeps, and each test gets an isolated in-memory SQLite database.
