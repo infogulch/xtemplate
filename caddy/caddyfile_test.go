@@ -361,6 +361,21 @@ func TestCaddyfile_MiddlewareOnlyAndDualProviders(t *testing.T) {
 	}
 }
 
+func TestCaddyfile_RejectsStrayInlineArgs(t *testing.T) {
+	for name, input := range map[string]string{
+		"xtemplate inline arg":   `xtemplate ./templates`,
+		"controller inline arg":  "xtemplate {\n\tcontroller os ./templates {\n\t}\n}",
+		"crossorigin inline arg": "xtemplate {\n\tcrossorigin extra {\n\t\tdisabled true\n\t}\n}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := httpcaddyfile.Helper{}.WithDispenser(caddyfile.NewTestDispenser(input))
+			if _, err := parseCaddyfile(h); err == nil {
+				t.Fatalf("expected error for %q, got nil", name)
+			}
+		})
+	}
+}
+
 func equalStrings(a, b []string) bool {
 	if len(a) != len(b) {
 		return false

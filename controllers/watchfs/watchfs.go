@@ -4,6 +4,7 @@ package watchfs
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -26,44 +27,48 @@ type Controller struct {
 
 	// Debounce is the fs event debounce interval. Default 200ms.
 	Debounce xtemplate.Duration `json:"debounce,omitempty" arg:"--debounce"`
-
-	path     string
-	debounce time.Duration
-	dirs     []string
-	log      *slog.Logger
 }
 
-// Init returns the directory FS as sticky.
-func (s *Controller) Init(_ context.Context, log *slog.Logger) ([]xtemplate.Option, error) {
-	path := s.Path
+func (s *Controller) effective() (path string, debounce time.Duration, dirs []string, err error) {
+	path = s.Path
 	if path == "" {
 		path = "templates"
 	}
-	debounce := s.Debounce.Duration()
+	debounce = s.Debounce.Duration()
+	if debounce < 0 {
+		return "", 0, nil, fmt.Errorf("xtemplate: watchfs debounce must not be negative, got %s", s.Debounce)
+	}
 	if debounce == 0 {
 		debounce = 200 * time.Millisecond
 	}
-	if log == nil {
-		log = slog.Default()
-	}
-	s.path = path
-	s.debounce = debounce
-	s.log = log
-	s.dirs = append(append([]string{}, s.WatchDirs...), path)
+	dirs = append(append([]string{}, s.WatchDirs...), path)
+	return path, debounce, dirs, nil
+}
 
+// Init returns the directory FS as sticky.
+func (s *Controller) Init(_ context.Context, _ *slog.Logger) ([]xtemplate.Option, error) {
+	path, _, _, err := s.effective()
+	if err != nil {
+		return nil, err
+	}
 	fs := afero.NewBasePathFs(afero.NewOsFs(), path)
 	return []xtemplate.Option{xtemplate.WithTemplateFS(fs)}, nil
 }
 
 // Start watches for changes and reloads from sticky. Stops when server.Context() is cancelled.
 func (s *Controller) Start(server *xtemplate.Server) error {
-	log := s.log
+	_, debounce, dirs, err := s.effective()
+	if err != nil {
+		return err
+	}
+	log := server.Logger()
 	if log == nil {
 		log = slog.Default()
 	}
+	log = log.WithGroup("controller")
 	ctx := server.Context()
 
-	halt, err := watch.Watch(s.dirs, s.debounce, log.WithGroup("fswatch"), func() bool {
+	halt, err := watch.Watch(dirs, debounce, log.WithGroup("fswatch"), func() bool {
 		if ctx.Err() != nil {
 			return false
 		}

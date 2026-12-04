@@ -3,6 +3,7 @@ package app
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/infogulch/xtemplate"
 	_ "github.com/infogulch/xtemplate"
@@ -393,5 +395,50 @@ func TestLSP_AutoDiscoverWorkspaceConfig(t *testing.T) {
 	_ = c2sW.Close()
 	if err := <-done; err != nil {
 		t.Fatalf("LSP() error = %v", err)
+	}
+}
+
+func TestLoadConfig_ShortInlineFlagsAndServe(t *testing.T) {
+	dir := t.TempDir()
+	tplDir := filepath.Join(dir, "templates")
+	if err := os.MkdirAll(tplDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tplDir, "index.html"), []byte("SERVE-OK"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "cfg.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"template_extension":".gohtml"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := LoadConfig([]string{"-f=" + cfgPath, `-c={"listen":"127.0.0.1:0"}`, "-t", tplDir, "--controller-type=os"})
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.TemplateExtension != ".gohtml" || cfg.Listen != "127.0.0.1:0" {
+		t.Fatalf("TemplateExtension=%q Listen=%q", cfg.TemplateExtension, cfg.Listen)
+	}
+
+	// Verify "--" stops flagValues scanning.
+	vals, err := flagValues([]string{"-c=first", "--", "-c=ignored"}, "-c", "--config")
+	if err != nil || len(vals) != 1 || vals[0] != "first" {
+		t.Fatalf("flagValues with '--' = %v, %v; want [first], nil", vals, err)
+	}
+
+	// Exercise app.Serve with context cancel.
+	cfg2, err := LoadConfig([]string{"-l", "127.0.0.1:0", "-t", tplDir, "--controller-type", "os"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- Serve(cfg2, xtemplate.WithContext(ctx))
+	}()
+	time.Sleep(40 * time.Millisecond)
+	cancel()
+	if err := <-errCh; err != nil {
+		t.Fatalf("Serve returned %v, want nil", err)
 	}
 }

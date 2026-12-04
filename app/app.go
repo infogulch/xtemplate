@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/signal"
 	"runtime/debug"
 	"strings"
+	"syscall"
 
 	"github.com/infogulch/xtemplate"
 
@@ -147,6 +149,9 @@ func Main(overrides ...xtemplate.Option) {
 		fmt.Fprintf(os.Stderr, "failed to load configuration: %v\n", err)
 		os.Exit(1)
 	}
+	ctx, stop := signal.NotifyContext(config.Ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	config.Ctx = ctx
 	if err := Serve(config, overrides...); err != nil {
 		config.Logger.Error("server exited with error", slog.Any("error", err))
 		os.Exit(1)
@@ -240,11 +245,14 @@ func scanPass0(args []string) (pass0, error) {
 }
 
 // flagValues collects every occurrence of the named flags from args: separate
-// form (name value) or, for long names, inline form (name=value). Left-to-right.
+// form (name value) or inline form (name=value). Stops at "--". Left-to-right.
 func flagValues(args []string, names ...string) ([]string, error) {
 	var out []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if a == "--" {
+			break
+		}
 		for _, name := range names {
 			if a == name {
 				if i+1 >= len(args) {
@@ -254,7 +262,7 @@ func flagValues(args []string, names ...string) ([]string, error) {
 				out = append(out, args[i])
 				break
 			}
-			if strings.HasPrefix(name, "--") && strings.HasPrefix(a, name+"=") {
+			if strings.HasPrefix(a, name+"=") {
 				out = append(out, strings.TrimPrefix(a, name+"="))
 				break
 			}

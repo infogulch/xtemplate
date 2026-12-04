@@ -3,6 +3,7 @@ package caddyfile
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
@@ -43,6 +44,10 @@ func (gitCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, err
 		case "interval":
 			if !h.AllArgs(&interval) {
 				return nil, h.ArgErr()
+			}
+			dur, err := time.ParseDuration(interval)
+			if err != nil || dur < 0 {
+				return nil, h.Errf("interval must be a non-negative duration, got %q", interval)
 			}
 		case "path":
 			if !h.AllArgs(&path) {

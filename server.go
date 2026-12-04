@@ -31,9 +31,10 @@ type Server struct {
 	instance atomic.Pointer[Instance]
 	cancel   context.CancelFunc // cancels current instance ctx
 
-	mutex    sync.Mutex
-	retireWG sync.WaitGroup
-	config   Config
+	mutex       sync.Mutex
+	adoptedOnce bool
+	retireWG    sync.WaitGroup
+	config      Config
 
 	serverCtx    context.Context
 	serverCancel context.CancelFunc
@@ -73,11 +74,7 @@ func (config Config) Server() (*Server, error) {
 
 	if server.config.Controller != nil {
 		if err := server.config.Controller.Start(server); err != nil {
-			hadInstance := server.Instance() != nil
 			server.Stop()
-			if !hadInstance {
-				err = errors.Join(err, onCloseFunc(&server.config.onClose)())
-			}
 			return nil, err
 		}
 	}
@@ -112,7 +109,10 @@ func (server *Server) construct() error {
 	}
 
 	if server.config.TemplateFS != nil {
-		return server.Reload()
+		if err := server.Reload(); err != nil {
+			return errors.Join(err, onCloseFunc(&server.config.onClose)())
+		}
+		return nil
 	}
 	server.config.Logger.Info("TemplateFS not set, server will respond with 503 until the first successful reload")
 	return nil
@@ -158,10 +158,11 @@ func (server *Server) Reload(options ...Option) error {
 			onCloseFunc(&ephemeral)(),
 		)
 	}
-	// When replacing a live instance, do not fire server sticky onClose on a
-	// failed reload build; prepend sticky callbacks once the build succeeds.
+	// Never fire server sticky onClose on a failed Reload build (even when
+	// prev == nil under a deferred controller); prepend sticky callbacks only
+	// once the build succeeds.
 	var stickyOnClose []func() error
-	if prev != nil && stickyLen > 0 {
+	if stickyLen > 0 {
 		stickyOnClose = slices.Clone(config.onClose[:stickyLen])
 		config.onClose = slices.Clone(config.onClose[stickyLen:])
 	}
@@ -181,6 +182,7 @@ func (server *Server) Reload(options ...Option) error {
 	old := server.instance.Swap(new_)
 	oldCancel := server.cancel
 	server.cancel = newcancel
+	server.adoptedOnce = true
 	if old != nil {
 		server.retireWG.Add(1)
 	}
@@ -231,12 +233,16 @@ func (server *Server) Serve(addr string) error {
 		defer close(shutdownDone)
 		select {
 		case <-server.serverCtx.Done():
-			drainCtx, cancel := context.WithTimeout(context.Background(), defaultGrace)
-			defer cancel()
-			// Retire instance first (serverCtx already cancelled → SSE unblocks),
-			// then drain this Serve-local http.Server. Server does not own *http.Server.
-			_ = server.Shutdown(drainCtx)
-			_ = srv.Shutdown(drainCtx)
+			// serverCtx is already cancelled (cascading into instance.config.Ctx
+			// so SSE handlers unblock). Shut down srv first to close ln immediately
+			// (avoiding spurious 503s on new connections) and flush in-flight HTTP
+			// responses before closing instance providers.
+			httpCtx, httpCancel := context.WithTimeout(context.Background(), defaultGrace)
+			_ = srv.Shutdown(httpCtx)
+			httpCancel()
+			instCtx, instCancel := context.WithTimeout(context.Background(), defaultGrace)
+			_ = server.Shutdown(instCtx)
+			instCancel()
 		case <-serveDone:
 		}
 	}()
@@ -293,6 +299,11 @@ func (server *Server) Shutdown(ctx context.Context) error {
 	old := server.instance.Swap(nil)
 	oldCancel := server.cancel
 	server.cancel = nil
+	var unownedSticky []func() error
+	if !server.adoptedOnce && len(server.config.onClose) > 0 {
+		unownedSticky = slices.Clone(server.config.onClose)
+		server.adoptedOnce = true
+	}
 	server.mutex.Unlock()
 
 	// Cancel instance explicitly as well (no-op if already cancelled via serverCtx).
@@ -305,6 +316,11 @@ func (server *Server) Shutdown(ctx context.Context) error {
 		old.waitInFlight(ctx)
 		if err := old.Close(); err != nil {
 			server.config.Logger.Warn("error closing instance providers on shutdown", slog.Any("error", err))
+			closeErr = err
+		}
+	} else if len(unownedSticky) > 0 {
+		if err := onCloseFunc(&unownedSticky)(); err != nil {
+			server.config.Logger.Warn("error running server onClose on shutdown", slog.Any("error", err))
 			closeErr = err
 		}
 	}

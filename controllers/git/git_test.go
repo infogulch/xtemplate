@@ -67,7 +67,7 @@ func TestRedactSecrets(t *testing.T) {
 	if strings.Contains(out, "s3cret") {
 		t.Errorf("password still present: %q", out)
 	}
-	if !strings.Contains(out, "user:***@") {
+	if !strings.Contains(out, "//***@") {
 		t.Errorf("expected redacted userinfo, got %q", out)
 	}
 }
@@ -340,4 +340,42 @@ func TestController_FailedBuild_RetrySucceeds(t *testing.T) {
 	git("add", ".")
 	git("commit", "-q", "-m", "ok2")
 	waitBody("OK2", 15*time.Second)
+}
+
+func TestRedactSecretsAndValidation(t *testing.T) {
+	cases := []struct {
+		in       string
+		mustHide string
+	}{
+		{"fatal: 'https://user:s3cr3t@github.com/org/repo.git/' not found", "s3cr3t"},
+		{"fatal: 'https://ghp_tok12345:x-oauth-basic@github.com/org/repo.git/' not found", "ghp_tok12345"},
+		{"fatal: 'https://ghp_tok12345:@github.com/org/repo.git/' not found", "ghp_tok12345"},
+		{"fatal: 'https://ghp_tok12345@github.com/org/repo.git/' not found", "ghp_tok12345"},
+		{"fatal: 'https://:glpat_abc999@gitlab.com/org/repo.git/' not found", "glpat_abc999"},
+		{"https://example.com/repo.git?access_token=mysecret&x=1", "mysecret"},
+	}
+	for _, tc := range cases {
+		got := redactSecrets(tc.in)
+		if strings.Contains(got, tc.mustHide) {
+			t.Errorf("redactSecrets(%q) = %q, leaked %q", tc.in, got, tc.mustHide)
+		}
+	}
+
+	c := &Controller{Repo: "https://example.com/r.git", Interval: xtemplate.Duration(-time.Second)}
+	if _, err := c.Init(t.Context(), nil); err == nil {
+		t.Fatal("expected error for negative Interval")
+	}
+
+	// parseLsRemote prefers exact branch match over archive/main suffix match.
+	out := "111111\trefs/heads/archive/main\n222222\trefs/heads/main\n"
+	sha, err := parseLsRemote(out, "main")
+	if err != nil || sha != "222222" {
+		t.Fatalf("parseLsRemote = %q, %v; want 222222", sha, err)
+	}
+	if b := normalizeCloneBranch("refs/heads/main"); b != "main" {
+		t.Errorf("normalizeCloneBranch(refs/heads/main) = %q, want main", b)
+	}
+	if b := normalizeCloneBranch("HEAD"); b != "" {
+		t.Errorf("normalizeCloneBranch(HEAD) = %q, want empty", b)
+	}
 }

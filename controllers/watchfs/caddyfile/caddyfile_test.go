@@ -50,6 +50,8 @@ func TestWatchfsCaddyfile_Errors(t *testing.T) {
 		"unknown key":          "\t\tbogus val",
 		"missing path arg":     "\t\tpath",
 		"missing debounce arg": "\t\tdebounce",
+		"negative debounce":    "\t\tdebounce -10ms",
+		"bad debounce":         "\t\tdebounce bad",
 		"missing watch args":   "\t\twatch_dirs",
 	}
 	for name, body := range cases {

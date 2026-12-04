@@ -94,6 +94,9 @@ func parseControllerBlock(h httpcaddyfile.Helper, t *Module) error {
 		return h.Errf("controller requires a type")
 	}
 	typeName := h.Val()
+	if h.NextArg() {
+		return h.ArgErr()
+	}
 
 	if len(t.ControllerRaw) > 0 {
 		return h.Errf("only one controller block is allowed")
