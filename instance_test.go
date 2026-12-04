@@ -1,6 +1,10 @@
 package xtemplate
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -564,5 +568,66 @@ func TestInitTemplates_DeterministicOrder(t *testing.T) {
 		if got := strings.Join(order, ","); got != "1,2,3,4,5" {
 			t.Fatalf("INIT execution order = %q, want 1,2,3,4,5", got)
 		}
+	}
+}
+
+func TestRequestIDAndLogger_LazySemantics(t *testing.T) {
+	var logBuf bytes.Buffer
+	baseLog := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	var gotRID1, gotRID2 string
+	inst := buildInstance(t, map[string]string{"index.html": "ok"},
+		WithLogger(baseLog),
+		WithHandler("GET /probe", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := r.Context()
+			Logger(ctx).WithGroup("sub").Info("hello", "k", "v")
+			gotRID1 = RequestID(ctx)
+			gotRID2 = RequestID(ctx)
+			_, _ = w.Write([]byte("ok"))
+		})),
+	)
+
+	// 1. Fresh request generates one consistent UUID and emits serve.requestid
+	// as a sibling of sub (not nested under sub).
+	logBuf.Reset()
+	w := doRequest(inst, http.MethodGet, "/probe")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", w.Code)
+	}
+	if gotRID1 == "" || gotRID1 != gotRID2 {
+		t.Fatalf("RequestID = %q / %q, want non-empty identical ID", gotRID1, gotRID2)
+	}
+	var rec map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(logBuf.Bytes()), &rec); err != nil {
+		t.Fatalf("unmarshal log %q: %v", logBuf.String(), err)
+	}
+	serve, ok := rec["serve"].(map[string]any)
+	if !ok || serve["requestid"] != gotRID1 {
+		t.Fatalf("log serve.requestid = %#v, want %q (full: %s)", rec["serve"], gotRID1, logBuf.String())
+	}
+	sub, ok := rec["sub"].(map[string]any)
+	if !ok || sub["k"] != "v" {
+		t.Fatalf("log sub = %#v, want k=v", rec["sub"])
+	}
+	if _, nested := sub["serve"]; nested {
+		t.Fatalf("serve group unexpectedly nested under sub: %s", logBuf.String())
+	}
+
+	// 2. Upstream Caddy request ID is preserved in both RequestID and Logger.
+	logBuf.Reset()
+	const upstreamID = "caddy-req-123"
+	ctx := context.WithValue(context.Background(), "vars", map[string]any{"uuid": upstreamID}) //nolint:staticcheck // matches Caddy context key
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/probe", nil)
+	w = httptest.NewRecorder()
+	inst.ServeHTTP(w, r)
+	if gotRID1 != upstreamID {
+		t.Fatalf("RequestID with upstream = %q, want %q", gotRID1, upstreamID)
+	}
+	rec = nil
+	if err := json.Unmarshal(bytes.TrimSpace(logBuf.Bytes()), &rec); err != nil {
+		t.Fatalf("unmarshal log %q: %v", logBuf.String(), err)
+	}
+	if serve, _ := rec["serve"].(map[string]any); serve["requestid"] != upstreamID {
+		t.Fatalf("log serve.requestid with upstream = %#v, want %q", serve["requestid"], upstreamID)
 	}
 }

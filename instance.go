@@ -465,7 +465,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 		makeDot := func() (*reflect.Value, error) {
 			w := httptest.NewRecorder()
 			r := httptest.NewRequestWithContext(initCtx, http.MethodGet, "/", nil)
-			r = requestWithRenderState(r, buf)
+			r, _ = attachRenderBuf(r, buf)
 			return build.bufferDot.value(w, r)
 		}
 		cleanup := build.bufferDot.cleanup
@@ -562,38 +562,33 @@ func (instance *Instance) tryServeHTTP(w http.ResponseWriter, r *http.Request) b
 	defer instance.inflight.Add(-1)
 
 	ctx := r.Context()
-	rid := RequestID(ctx)
-	if rid == "" {
-		id, err := uuid.NewV7()
-		if err != nil {
-			instance.config.Logger.Error("failed to generate request id", slog.String("method", r.Method), slog.String("path", r.URL.Path), slog.Any("error", err))
-			http.Error(w, "failed to generate request id", http.StatusInternalServerError)
-			return true
-		}
-		rid = id.String()
-		ctx = context.WithValue(ctx, requestIdKey, rid)
+	state := &requestState{
+		baseLog:      instance.config.Logger,
+		baseCtx:      ctx,
+		renderStatus: http.StatusOK,
+	}
+	r = r.WithContext(state)
+
+	if instance.config.Logger.Enabled(state, slog.LevelDebug) {
+		state.logger().LogAttrs(state, slog.LevelDebug, "serving request",
+			slog.String("user-agent", r.Header.Get("User-Agent")),
+			slog.String("method", r.Method),
+			slog.String("requestPath", r.URL.Path),
+		)
 	}
 
-	log := instance.config.Logger.With(slog.Group("serve",
-		slog.String("requestid", rid),
-	))
-	log.LogAttrs(ctx, slog.LevelDebug, "serving request",
-		slog.String("user-agent", r.Header.Get("User-Agent")),
-		slog.String("method", r.Method),
-		slog.String("requestPath", r.URL.Path),
-	)
-	ctx = context.WithValue(ctx, loggerKey, log)
-
-	r = r.WithContext(ctx)
-	metrics := httpsnoop.CaptureMetrics(instance.handler, w, r)
-
-	log.LogAttrs(ctx, levelDebug2, "request served",
-		slog.Group("response",
-			slog.Duration("duration", metrics.Duration),
-			slog.Int("statusCode", metrics.Code),
-			slog.Int64("bytes", metrics.Written),
-			slog.String("pattern", r.Pattern),
-		))
+	if instance.config.Logger.Enabled(state, levelDebug2) {
+		metrics := httpsnoop.CaptureMetrics(instance.handler, w, r)
+		state.logger().LogAttrs(state, levelDebug2, "request served",
+			slog.Group("response",
+				slog.Duration("duration", metrics.Duration),
+				slog.Int("statusCode", metrics.Code),
+				slog.Int64("bytes", metrics.Written),
+				slog.String("pattern", r.Pattern),
+			))
+	} else {
+		instance.handler.ServeHTTP(w, r)
+	}
 	return true
 }
 
@@ -622,11 +617,108 @@ func (instance *Instance) waitInFlight(ctx context.Context) {
 	}
 }
 
+type requestStateKey struct{}
+
+// requestState carries per-request metadata (lazy request ID, lazy request-scoped
+// logger, and buffered render state) in a single context value so the hot path
+// avoids UUID generation, slog.Logger cloning, and extra Request.WithContext
+// copies unless actually needed.
+type requestState struct {
+	baseLog *slog.Logger
+	baseCtx context.Context
+
+	ridOnce sync.Once
+	rid     string
+
+	handlerOnce sync.Once
+	reqHandler  slog.Handler
+
+	lazyLogOnce sync.Once
+	lazyLog     *slog.Logger
+
+	renderBuf    *bytes.Buffer
+	renderStatus int
+}
+
+// context.Context implementation on *requestState avoids an extra
+// context.WithValue allocation per request while delegating everything else
+// to baseCtx.
+func (s *requestState) Deadline() (time.Time, bool) { return s.baseCtx.Deadline() }
+func (s *requestState) Done() <-chan struct{}       { return s.baseCtx.Done() }
+func (s *requestState) Err() error                  { return s.baseCtx.Err() }
+func (s *requestState) Value(key any) any {
+	if key == (requestStateKey{}) {
+		return s
+	}
+	return s.baseCtx.Value(key)
+}
+
+func (s *requestState) requestID() string {
+	s.ridOnce.Do(func() {
+		if rid := requestIDFromContext(s.baseCtx); rid != "" {
+			s.rid = rid
+			return
+		}
+		if id, err := uuid.NewV7(); err == nil {
+			s.rid = id.String()
+		}
+	})
+	return s.rid
+}
+
+func (s *requestState) resolvedHandler() slog.Handler {
+	s.handlerOnce.Do(func() {
+		base := s.baseLog
+		if base == nil {
+			base = slog.Default()
+		}
+		s.reqHandler = base.Handler().WithAttrs([]slog.Attr{
+			slog.Group("serve", slog.String("requestid", s.requestID())),
+		})
+	})
+	return s.reqHandler
+}
+
+func (s *requestState) logger() *slog.Logger {
+	if s.baseLog == nil {
+		return slog.Default()
+	}
+	s.lazyLogOnce.Do(func() {
+		s.lazyLog = slog.New(s)
+	})
+	return s.lazyLog
+}
+
+// slog.Handler implementation on *requestState: Enabled delegates directly to
+// baseLog without generating a request ID; Handle/WithAttrs/WithGroup resolve
+// the request-scoped handler lazily on first real log emission or derivation.
+func (s *requestState) Enabled(ctx context.Context, level slog.Level) bool {
+	return s.baseLog.Handler().Enabled(ctx, level)
+}
+
+func (s *requestState) Handle(ctx context.Context, r slog.Record) error {
+	return s.resolvedHandler().Handle(ctx, r)
+}
+
+func (s *requestState) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return s.resolvedHandler().WithAttrs(attrs)
+}
+
+func (s *requestState) WithGroup(name string) slog.Handler {
+	return s.resolvedHandler().WithGroup(name)
+}
+
 type requestIdType struct{}
 
 var requestIdKey = requestIdType{}
 
-func RequestID(ctx context.Context) string {
+func requestIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	if st, ok := ctx.Value(requestStateKey{}).(*requestState); ok && st != nil {
+		return st.requestID()
+	}
 	// xtemplate request id
 	if av := ctx.Value(requestIdKey); av != nil {
 		if v, ok := av.(string); ok {
@@ -646,16 +738,24 @@ func RequestID(ctx context.Context) string {
 	return ""
 }
 
+func RequestID(ctx context.Context) string {
+	return requestIDFromContext(ctx)
+}
+
 type loggerType struct{}
 
 var loggerKey = loggerType{}
 
 func Logger(ctx context.Context) *slog.Logger {
-	log, ok := ctx.Value(loggerKey).(*slog.Logger)
-	if !ok {
-		return slog.Default()
+	if ctx != nil {
+		if st, ok := ctx.Value(requestStateKey{}).(*requestState); ok && st != nil && st.baseLog != nil {
+			return st.logger()
+		}
+		if log, ok := ctx.Value(loggerKey).(*slog.Logger); ok && log != nil {
+			return log
+		}
 	}
-	return log
+	return slog.Default()
 }
 
 func cloneRouteInfos(src []RouteInfo) []RouteInfo {
