@@ -64,6 +64,7 @@ func (*dotFlushProvider) Docs() PluginDocs {
 
 func init() {
 	xtemplateFuncDocs = map[string]MemberDoc{
+		"collect":      {Signature: "collect(seq any) (any, error)", Doc: "collect drains an iter.Seq[V] iterator (such as .DB.QueryRows) into a typed\nslice []V so templates can check len, index elements, or range over the\nresults more than once. Do not pass infinite streams (such as .Bus.Subscribe\nor .Flush.Repeat 0)."},
 		"failf":        {Signature: "failf(format string, args ...any) (string, error)", Doc: "failf aborts template execution with a formatted error message."},
 		"humanize":     {Signature: "humanize(formatType, data string) (string, error)", Doc: "humanize transforms size and time inputs to a human readable format using\nthe go-humanize library.\n\nCall with two parameters: format type and value to format. Supported format\ntypes are:\n\n\"size\" which turns an integer amount of bytes into a string like \"2.3 MB\",\nfor example:\n\n\t{{humanize \"size\" \"2048000\"}}\n\n\"time\" which turns a time string into a relative time string like \"2 weeks\nago\", for example:\n\n\t{{humanize \"time\" \"Fri, 05 May 2022 15:04:05 +0200\"}}"},
 		"idx":          {Signature: "idx(idx int, arr any) (any, error)", Doc: "idx gets an item from a list, similar to the built-in index, but with\nreversed args: index first, then array. This is useful to use index in a\npipeline, for example:\n\n\t{{generate-list | idx 5}}\n\nReturns an error if the value is not indexable or the index is out of range."},
