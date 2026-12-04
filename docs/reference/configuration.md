@@ -31,7 +31,7 @@ App-only (not on `xtemplate.Config` itself):
 | JSON key | CLI | Default | Description |
 |---|---|---|---|
 | `listen` | `-l` / `--listen` | `0.0.0.0:8080` | HTTP listen address |
-| `log_level` | `--log-level` | `-2` | slog level |
+| `log_level` | `--log-level` | `-2` | Numeric `slog` level (`-4` debug, `-2` request access log, `0` lifecycle only, `4` warn, `8` error; see [CLI reference](cli.md#log-levels)) |
 
 Go-only options (not in JSON): `Controller`, `FuncMaps`, `Handlers`, `Ctx`, `Logger`, and plugins via `WithPlugin` factories (or package helpers like `dotbus.WithBus`). Template root helpers: `WithFS`, `WithTemplateFS`, `WithTemplateDir`.
 
@@ -152,39 +152,39 @@ Multiple plugins of the same type are allowed if their `name` fields differ.
 Default without a `controller` block is **os** with `xtemplate/caddy` alone, or **watchfs** when using `xtemplate/caddy/standard`. In Caddy JSON config, `funcs_modules` lists optional `xtemplate.funcs.*` Caddy module names.
 
 ```Caddyfile
-route {
-	xtemplate {
-		controller os {
-			path templates
-		}
-		# or: controller watchfs { path templates }
-		template_extension .html
-		minify true
-		delimiters {{ }}
-		precompress gzip br
+:8080
 
-		crossorigin {
-			disabled false
-			trusted_origins https://example.com
-		}
+xtemplate {
+	controller os {
+		path templates
+	}
+	# or: controller watchfs { path templates }
+	template_extension .html
+	minify true
+	delimiters {{ }}
+	precompress gzip br
 
-		plugin sql DB {
-			driver  sqlite3
-			connstr file:./app.sqlite
-		}
-		plugin fs FS {
-			path data
-		}
-		plugin flags Flags {
-			env production
-		}
-		plugin authz Authz {
-			user_header     X-Remote-User
-			trusted_proxies 127.0.0.1 ::1
-			user_roles      alice admin
-			driver          sqlite3
-			connstr         file:./app.sqlite
-		}
+	crossorigin {
+		disabled false
+		trusted_origins https://example.com
+	}
+
+	plugin sql DB {
+		driver  sqlite3
+		connstr file:./app.sqlite
+	}
+	plugin fs FS {
+		path data
+	}
+	plugin flags Flags {
+		env production
+	}
+	plugin authz Authz {
+		user_header     X-Remote-User
+		trusted_proxies 127.0.0.1 ::1
+		user_roles      alice admin
+		driver          sqlite3
+		connstr         file:./app.sqlite
 	}
 }
 ```

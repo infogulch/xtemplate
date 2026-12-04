@@ -52,7 +52,7 @@ Call `.Req.ParseForm` before relying on `.Req.Form` / `.Req.PostForm` if you are
 
 ```html
 {{define "POST /hooks/example"}}
-  {{with .Req.ReadBody | fromJson}}{{.event}}{{end}}
+  {{with .Req.ReadBody | fromJSON}}{{.event}}{{end}}
 {{end}}
 ```
 

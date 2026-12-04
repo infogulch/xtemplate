@@ -2,6 +2,8 @@ package xtemplate
 
 import (
 	"fmt"
+	"iter"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -244,4 +246,61 @@ func TestFuncIdx(t *testing.T) {
 	if _, err := funcIdx(0, 42); err == nil {
 		t.Errorf("funcIdx(0, 42) expected a non-indexable error, got nil")
 	}
+}
+
+func TestFuncCollect(t *testing.T) {
+	t.Run("typed int sequence", func(t *testing.T) {
+		seq := iter.Seq[int](func(yield func(int) bool) {
+			for _, n := range []int{10, 20, 30} {
+				if !yield(n) {
+					return
+				}
+			}
+		})
+		got, err := funcCollect(seq)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		ints, ok := got.([]int)
+		if !ok {
+			t.Fatalf("got type %T, want []int", got)
+		}
+		if !slices.Equal(ints, []int{10, 20, 30}) {
+			t.Errorf("got %v, want [10 20 30]", ints)
+		}
+	})
+
+	t.Run("empty and typed-nil sequences return empty typed slice", func(t *testing.T) {
+		empty := iter.Seq[string](func(func(string) bool) {})
+		got, err := funcCollect(empty)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if ss, ok := got.([]string); !ok || len(ss) != 0 {
+			t.Errorf("empty seq: got %#v, want empty []string", got)
+		}
+
+		var nilSeq iter.Seq[string]
+		got, err = funcCollect(nilSeq)
+		if err != nil {
+			t.Fatalf("unexpected error for typed nil seq: %v", err)
+		}
+		if ss, ok := got.([]string); !ok || len(ss) != 0 {
+			t.Errorf("typed nil seq: got %#v, want empty []string", got)
+		}
+	})
+
+	t.Run("rejects nil and non-iter.Seq values", func(t *testing.T) {
+		for _, bad := range []any{
+			nil,
+			42,
+			[]string{"a"},
+			func() {},
+			iter.Seq2[int, string](func(func(int, string) bool) {}),
+		} {
+			if _, err := funcCollect(bad); err == nil {
+				t.Errorf("funcCollect(%T): expected error, got nil", bad)
+			}
+		}
+	})
 }

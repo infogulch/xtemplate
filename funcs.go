@@ -34,6 +34,7 @@ var xtemplateFuncs template.FuncMap = template.FuncMap{
 	"trustJSStr":   funcTrustJSStr,
 	"trustSrcSet":  funcTrustSrcSet,
 	"idx":          funcIdx,
+	"collect":      funcCollect,
 	"try":          funcTry,
 	"meta":         funcMeta,
 }
@@ -229,6 +230,35 @@ func funcIdx(idx int, arr any) (any, error) {
 		return nil, fmt.Errorf("idx: index %d out of range (length %d)", idx, v.Len())
 	}
 	return v.Index(idx).Interface(), nil
+}
+
+// collect drains an iter.Seq[V] iterator (such as .DB.QueryRows) into a typed
+// slice []V so templates can check len, index elements, or range over the
+// results more than once. Do not pass infinite streams (such as .Bus.Subscribe
+// or .Flush.Repeat 0).
+func funcCollect(seq any) (any, error) {
+	if seq == nil {
+		return nil, fmt.Errorf("collect: expected iter.Seq, got nil")
+	}
+	v := reflect.ValueOf(seq)
+	t := v.Type()
+	if t.Kind() != reflect.Func || t.NumIn() != 1 || t.NumOut() != 0 {
+		return nil, fmt.Errorf("collect: expected iter.Seq (func(func(V) bool)), got %T", seq)
+	}
+	yieldType := t.In(0)
+	if yieldType.Kind() != reflect.Func || yieldType.NumIn() != 1 || yieldType.NumOut() != 1 || yieldType.Out(0).Kind() != reflect.Bool {
+		return nil, fmt.Errorf("collect: expected iter.Seq (func(func(V) bool)), got %T", seq)
+	}
+	out := reflect.MakeSlice(reflect.SliceOf(yieldType.In(0)), 0, 0)
+	if v.IsNil() {
+		return out.Interface(), nil
+	}
+	yield := reflect.MakeFunc(yieldType, func(args []reflect.Value) []reflect.Value {
+		out = reflect.Append(out, args[0])
+		return []reflect.Value{reflect.ValueOf(true)}
+	})
+	v.Call([]reflect.Value{yield})
+	return out.Interface(), nil
 }
 
 // humanize transforms size and time inputs to a human readable format using

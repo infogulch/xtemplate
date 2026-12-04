@@ -344,3 +344,39 @@ func TestDotSQL_InitRejectsEmptyConfig(t *testing.T) {
 		t.Fatal("expected Init error when connstr is missing")
 	}
 }
+
+// TestDotSQL_QueryRowsCollect verifies that collecting .DB.QueryRows into a
+// slice supports len, indexing, and multi-pass iteration with no map or BLOB
+// byte-slice aliasing across rows.
+func TestDotSQL_QueryRowsCollect(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatalf("failed to open sqlite: %v", err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+
+	if _, err := db.Exec(`CREATE TABLE items (id INTEGER, name TEXT, raw BLOB, opt TEXT)`); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO items (id, name, raw, opt) VALUES (1, 'alpha', X'6161', NULL), (2, 'beta', X'626262', 'set'), (3, 'gamma', X'6363', NULL)`); err != nil {
+		t.Fatalf("seed items: %v", err)
+	}
+
+	inst := buildInstance(t,
+		map[string]string{
+			"collect.html": `{{- $rows := .DB.QueryRows "SELECT id, name, raw, opt FROM items ORDER BY id" | collect -}}
+len={{len $rows}};first={{(index $rows 0).name}};last={{(index $rows 2).name}};pass1={{range $rows}}{{.id}}:{{.name}}:{{printf "%s" .raw}}:{{.opt}}|{{end}};pass2={{range $rows}}{{.name}},{{end}}`,
+		},
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
+	)
+
+	w := doRequest(inst, http.MethodGet, "/collect")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%q", w.Code, w.Body.String())
+	}
+	want := "len=3;first=alpha;last=gamma;pass1=1:alpha:aa:|2:beta:bbb:set|3:gamma:cc:|;pass2=alpha,beta,gamma,"
+	if got := w.Body.String(); got != want {
+		t.Errorf("body =\n  %q\nwant:\n  %q", got, want)
+	}
+}

@@ -296,8 +296,12 @@ func (s *Server) analyzeAndPublish() {
 	for _, d := range analysis.Diagnostics {
 		if d.File == "" {
 			s.logger.Warn("workspace diagnostic", slog.String("message", d.Message))
+			msgType := MessageTypeError
+			if d.Severity == analyze.SeverityWarning {
+				msgType = MessageTypeWarning
+			}
 			_ = s.conn.notify("window/logMessage", LogMessageParams{
-				Type:    MessageTypeError,
+				Type:    msgType,
 				Message: d.Message,
 			})
 			continue
@@ -310,9 +314,13 @@ func (s *Server) analyzeAndPublish() {
 		if fa := analysis.Files[d.File]; fa != nil {
 			rng = newLineIndex(fa.Content).spanToRange(d.StartOffset, d.EndOffset)
 		}
+		sev := SeverityError
+		if d.Severity == analyze.SeverityWarning {
+			sev = SeverityWarning
+		}
 		byURI[uri] = append(byURI[uri], Diagnostic{
 			Range:    rng,
-			Severity: SeverityError,
+			Severity: sev,
 			Source:   "xtemplate",
 			Message:  d.Message,
 		})

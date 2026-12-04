@@ -99,17 +99,16 @@ Use an explicit block when you care:
 
 ```Caddyfile
 :8080
-route {
-	xtemplate {
-		# No auto-reload:
-		controller os {
-			path templates
-		}
-		# Live reload (also the caddy/standard default when omitted):
-		# controller watchfs {
-		# 	path templates
-		# }
+
+xtemplate {
+	# No auto-reload:
+	controller os {
+		path templates
 	}
+	# Live reload (also the caddy/standard default when omitted):
+	# controller watchfs {
+	# 	path templates
+	# }
 }
 ```
 

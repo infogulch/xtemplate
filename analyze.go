@@ -9,10 +9,27 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"sync"
 
+	"github.com/go-sprout/sprout"
 	"github.com/go-sprout/sprout/sprigin"
 	"github.com/infogulch/xtemplate/internal/analyze"
 )
+
+var sproutDeprecatedFuncs = sync.OnceValue(func() map[string]string {
+	sh := sprigin.NewSprigHandler()
+	_ = sh.Build()
+	out := make(map[string]string)
+	for _, n := range sh.Notices() {
+		if n.Kind != sprout.NoticeKindDeprecated {
+			continue
+		}
+		for _, name := range n.FunctionNames {
+			out[name] = n.Message
+		}
+	}
+	return out
+})
 
 // xtemplateFuncDocs is populated by docs_gen.go with doc comments and named
 // parameter signatures for built-in xtemplateFuncs.
@@ -98,8 +115,15 @@ func analyzeConfig(raw any) (_ *analyze.Analysis, err error) {
 	funcs := template.FuncMap{}
 	maps.Copy(funcs, xtemplateFuncs)
 	maps.Copy(funcs, sprigin.HtmlFuncMapWith(sprigin.WithLogger(config.Logger)))
+	deprecatedFuncs := maps.Clone(sproutDeprecatedFuncs())
+	for name := range xtemplateFuncs {
+		delete(deprecatedFuncs, name)
+	}
 	for _, extra := range config.FuncMaps {
 		maps.Copy(funcs, extra)
+		for name := range extra {
+			delete(deprecatedFuncs, name)
+		}
 	}
 
 	// Resolve plugins and collect documentation before walking templates so
@@ -208,6 +232,7 @@ func analyzeConfig(raw any) (_ *analyze.Analysis, err error) {
 		FieldDocs:         fieldDocs,
 		MetaDocs:          metaDocs,
 		FuncDocs:          funcDocs,
+		DeprecatedFuncs:   deprecatedFuncs,
 		HandleMeta: func(routes []analyze.RouteInfo) (map[string]bool, []error) {
 			xtRoutes := fromAnalyzeRoutes(routes)
 			claimed := make(map[string]bool)

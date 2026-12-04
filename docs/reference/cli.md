@@ -35,12 +35,24 @@ When both JSON `"controller"."type"` and `--controller-type` are set, **CLI wins
 | Flag | Default | Meaning |
 |---|---|---|
 | `-l`, `--listen` | `0.0.0.0:8080` | Listen address (Docker often `:80` via ldflag) |
-| `--log-level` | `-2` | `slog` level (numeric; lower is more verbose) |
+| `--log-level` | `-2` | Numeric `slog` level (lower is more verbose; see [Log levels](#log-levels)) |
 | `-c`, `--config` | | Inline JSON (repeatable); later wins |
 | `-f`, `--config-file` | | JSON config file (repeatable); later wins |
 | `--controller-type` | `DefaultControllerType` | Active controller type; CLI wins over JSON `controller.type` when both set |
 | `-h`, `--help` | | Help (lists registered controller types and the effective default) |
 | `--version` | | Version string |
+
+### Log levels
+
+`--log-level` (or JSON `"log_level"`) sets the minimum numeric [`slog.Level`](https://pkg.go.dev/log/slog#Level) written to stdout:
+
+| Value | `slog` level | What is logged |
+|---|---|---|
+| `-4` | `Debug` | Everything: incoming request headers, SQL queries and durations, template/static internals |
+| `-2` *(default)* | `Debug+2` | Per-request `"request served"` access log (status, duration, bytes, pattern) plus lifecycle logs |
+| `0` | `Info` | Instance load, reload, and shutdown lifecycle only (quiet during normal requests) |
+| `4` | `Warn` | Warnings (deprecated Sprig calls, template execution errors) and errors |
+| `8` | `Error` | Errors only |
 
 ### Core / shared template options
 
@@ -64,7 +76,7 @@ When both JSON `"controller"."type"` and `--controller-type` are set, **CLI wins
 
 ## Validation (`xtemplate check`)
 
-`xtemplate check` validates templates, routes, and plugin references offline (without starting a server, calling plugin `Initializer`s, or executing `INIT` templates) and exits non-zero on error. It forces `minify=false` so errors report exact file and line numbers.
+`xtemplate check` validates templates, routes, and plugin references offline (without starting a server, calling plugin `Initializer`s, or executing `INIT` templates) and exits non-zero on error. Non-fatal warnings (such as deprecated Sprig aliases or container-first argument order) are printed to stderr without failing the exit code. It forces `minify=false` so diagnostics report exact file and line numbers.
 
 Accepts all standard config flags (`-f`, `-c`, `-t`, `--template-ext`, `--ldelim`, `--rdelim`) plus an optional leading template directory path:
 

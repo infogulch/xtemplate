@@ -255,6 +255,21 @@ func TestCheck_CLI(t *testing.T) {
 			t.Fatalf("Check(-f) = %v, want undefined template error", err)
 		}
 	})
+
+	t.Run("deprecated Sprig alias warns without failing check", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("line1\n{{dict \"a\" 1 | toJson}}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var warnBuf bytes.Buffer
+		if err := check([]string{dir}, &warnBuf); err != nil {
+			t.Fatalf("check(%s) = %v, want nil on warning-only template", dir, err)
+		}
+		got := warnBuf.String()
+		if !strings.Contains(got, "warning: /index.html:2:") || !strings.Contains(got, `"toJson"`) {
+			t.Errorf("warning output = %q, want warning at /index.html:2 for toJson", got)
+		}
+	})
 }
 
 func TestLoadConfig_LogLevelZeroPreserved(t *testing.T) {

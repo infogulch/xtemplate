@@ -2,6 +2,8 @@ package analyze_test
 
 import (
 	"context"
+	"html/template"
+	"iter"
 	"net/http"
 	"strings"
 	"testing"
@@ -25,15 +27,20 @@ func memFS(t *testing.T, files map[string]string) afero.Fs {
 
 type customKey string
 
+type sampleItem struct {
+	Title string
+}
+
 type sampleDocVal struct {
 	AnyMap  map[any]string
 	TypedK  map[customKey]string
 	Ch      chan string
 }
 
-func (*sampleDocVal) Greet(name string) string { return "hi " + name }
-func (*sampleDocVal) NoOut()                   {}
-func (*sampleDocVal) ErrOnly() error           { return nil }
+func (*sampleDocVal) Greet(name string) string         { return "hi " + name }
+func (*sampleDocVal) Items() iter.Seq[sampleItem]      { return nil }
+func (*sampleDocVal) NoOut()                           {}
+func (*sampleDocVal) ErrOnly() error                   { return nil }
 
 type sampleDocPlugin struct {
 	initCalled bool
@@ -233,5 +240,106 @@ func TestAnalyze_ScopingCallablesStaticSiblingsAndRouteLocation(t *testing.T) {
 	if !sawSecretUncovered || !sawVoidMethod || !sawTypedMapKey {
 		t.Fatalf("expected secret uncovered (%v), void NoOut (%v), and typed map key (%v) diagnostics; got %+v",
 			sawSecretUncovered, sawVoidMethod, sawTypedMapKey, a.Diagnostics)
+	}
+}
+
+func TestAnalyze_CollectInfersSliceElementType(t *testing.T) {
+	plug := &sampleDocPlugin{}
+	fs := memFS(t, map[string]string{
+		"ok.html": `{{$items := .Sample.Items | collect}}{{range $items}}{{.Title}}{{end}}
+{{$direct := collect .Sample.Items}}{{range $direct}}{{.Title}}{{end}}`,
+		"bad.html": `{{$items := .Sample.Items | collect}}{{range $items}}{{.NoSuchField}}{{end}}`,
+	})
+	cfg, err := xtemplate.New().Options(
+		xtemplate.WithTemplateFS(fs),
+		xtemplate.WithPlugin(func() xtemplate.Plugin { return plug }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := analyze.Config(cfg)
+	if err != nil {
+		t.Fatalf("analyze.Config() error = %v", err)
+	}
+	if len(a.Diagnostics) != 1 || a.Diagnostics[0].File != "/bad.html" || !strings.Contains(a.Diagnostics[0].Message, `no field or method "NoSuchField"`) {
+		t.Fatalf("expected single NoSuchField diagnostic on /bad.html, got %+v", a.Diagnostics)
+	}
+}
+
+func TestAnalyze_DeprecatedSprigWarnings(t *testing.T) {
+	fs := memFS(t, map[string]string{
+		"clean.html": `{{dict "a" 1 | toJSON}}
+{{"{}" | fromJSON}}
+{{"hi" | toUpper}}
+{{"42" | toInt}}
+{{$l := list "a"}}{{$l = $l | append "b"}}
+{{$d := dict "k" "v"}}{{$d | get "k"}}`,
+		"warn.html": `{{dict "a" 1 | toJson}}
+{{"{}" | fromJson}}
+{{"hi" | upper}}
+{{"42" | atoi}}
+{{$l := list "a"}}{{$l = append $l "b"}}
+{{$d := dict "k" "v"}}{{get $d "k"}}`,
+	})
+	cfg, err := xtemplate.New().Options(xtemplate.WithTemplateFS(fs))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Warnings must not fail Config.Check().
+	if err := cfg.Check(); err != nil {
+		t.Fatalf("cfg.Check() failed on warning-only templates: %v", err)
+	}
+
+	a, err := analyze.Config(cfg)
+	if err != nil {
+		t.Fatalf("analyze.Config() error = %v", err)
+	}
+
+	var gotMsgs []string
+	for _, d := range a.Diagnostics {
+		if d.File == "/clean.html" {
+			t.Errorf("unexpected diagnostic on /clean.html: %+v", d)
+		}
+		if d.Severity != analyze.SeverityWarning {
+			t.Errorf("expected SeverityWarning, got %v for %+v", d.Severity, d)
+		}
+		gotMsgs = append(gotMsgs, d.Message)
+	}
+
+	for _, want := range []string{
+		`"toJson"`,
+		`"fromJson"`,
+		`"upper"`,
+		`"atoi"`,
+		`Sprig argument order for "append"`,
+		`Sprig argument order for "get"`,
+	} {
+		found := false
+		for _, m := range gotMsgs {
+			if strings.Contains(m, want) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("missing warning containing %q; got: %v", want, gotMsgs)
+		}
+	}
+
+	// Custom FuncMap overriding a deprecated Sprig alias suppresses its warning.
+	cfgOverride, err := xtemplate.New().Options(
+		xtemplate.WithTemplateFS(memFS(t, map[string]string{"index.html": `{{upper "hi"}}`})),
+		xtemplate.WithFuncMaps(template.FuncMap{"upper": strings.ToUpper}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aOverride, err := analyze.Config(cfgOverride)
+	if err != nil {
+		t.Fatalf("analyze.Config(override) error = %v", err)
+	}
+	if len(aOverride.Diagnostics) != 0 {
+		t.Errorf("expected zero diagnostics when custom FuncMap overrides alias, got %+v", aOverride.Diagnostics)
 	}
 }
