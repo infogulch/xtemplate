@@ -479,7 +479,7 @@ func TestLSP_WhitespaceMaskingWithScopeAndWritableFS(t *testing.T) {
 func TestLSP_LocalVarRelativeTemplateAndFuncCompletions(t *testing.T) {
 	tc, tplDir := startTestServer(t,
 		map[string]string{
-			"sub/page.html": "{{$db := .DB}}\n{{$db.QueryVal \"SELECT 1\"}}\n{{.X.Template \"./.chip.html\" .}}\n{{upper \"hi\"}}\n",
+			"sub/page.html":  "{{$db := .DB}}\n{{$db.QueryVal \"SELECT 1\"}}\n{{.X.Template \"./.chip.html\" .}}\n{{toUpper \"hi\"}}\n",
 			"sub/.chip.html": "<b>chip</b>",
 		},
 		xtemplate.WithPlugin(func() xtemplate.Plugin { return &dotsql.DotSQLConfig{Name: "DB"} }),
@@ -496,14 +496,14 @@ func TestLSP_LocalVarRelativeTemplateAndFuncCompletions(t *testing.T) {
 		t.Fatalf("hover on $db = %+v, want DotSQL", hov)
 	}
 
-	// Hover on Sprout func `upper` shows its reflect signature.
+	// Hover on Sprout func `toUpper` shows its reflect signature.
 	hov = nil
 	tc.call("textDocument/hover", lsp.TextDocumentPositionParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: pageURI},
 		Position:     lsp.Position{Line: 3, Character: 4},
 	}, &hov)
-	if hov == nil || !strings.Contains(hov.Contents.Value, "upper(") {
-		t.Fatalf("hover on upper = %+v, want upper(...)", hov)
+	if hov == nil || !strings.Contains(hov.Contents.Value, "toUpper(") {
+		t.Fatalf("hover on toUpper = %+v, want toUpper(...)", hov)
 	}
 
 	// Relative template completion inside `.X.Template "./`
@@ -710,6 +710,36 @@ func TestLSP_RecursiveStructPartialsParseErrorAndStringDelims(t *testing.T) {
 	}, &hov)
 	if hov == nil || !strings.Contains(hov.Contents.Value, "QueryVal") {
 		t.Fatalf("expected QueryVal hover inside .part.html, got %+v", hov)
+	}
+
+	tc.call("shutdown", nil, nil)
+	tc.notify("exit", nil)
+}
+
+func TestLSP_DeprecatedSprigAliasesPublishWarnings(t *testing.T) {
+	tc, tplDir := startTestServer(t, map[string]string{
+		"index.html": "{{dict \"a\" 1 | toJson}}\n{{.Req.Bogus}}\n",
+	})
+	uri := fileURI(filepath.Join(tplDir, "index.html"))
+
+	// Trigger a request so initial publishDiagnostics has been processed.
+	var syms []lsp.DocumentSymbol
+	tc.call("textDocument/documentSymbol", struct {
+		TextDocument lsp.TextDocumentIdentifier `json:"textDocument"`
+	}{TextDocument: lsp.TextDocumentIdentifier{URI: uri}}, &syms)
+
+	var sawWarn, sawErr bool
+	for _, d := range tc.diags[uri] {
+		if d.Severity == lsp.SeverityWarning && strings.Contains(d.Message, `"toJson"`) {
+			sawWarn = true
+		}
+		if d.Severity == lsp.SeverityError && strings.Contains(d.Message, "Bogus") {
+			sawErr = true
+		}
+	}
+	if !sawWarn || !sawErr {
+		t.Fatalf("expected SeverityWarning for toJson (%v) and SeverityError for Bogus (%v); got %+v",
+			sawWarn, sawErr, tc.diags[uri])
 	}
 
 	tc.call("shutdown", nil, nil)

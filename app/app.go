@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/infogulch/xtemplate"
+	"github.com/infogulch/xtemplate/internal/analyze"
 
 	"github.com/alexflint/go-arg"
 )
@@ -166,9 +167,15 @@ func Main(overrides ...xtemplate.Option) {
 
 // Check loads configuration from args, applies overrides, and validates
 // templates, routes, and plugins offline (without running plugin
-// Initializers or INIT templates). Accepts the same flags as Serve plus an
-// optional leading template directory path (e.g. `xtemplate check ./templates`).
+// Initializers or INIT templates). Non-fatal warnings (such as deprecated
+// Sprig aliases) are written to stderr without failing the exit code. Accepts
+// the same flags as Serve plus an optional leading template directory path
+// (e.g. `xtemplate check ./templates`).
 func Check(args []string, overrides ...xtemplate.Option) error {
+	return check(args, os.Stderr, overrides...)
+}
+
+func check(args []string, warnOut io.Writer, overrides ...xtemplate.Option) error {
 	var extra []xtemplate.Option
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		extra = append(extra, xtemplate.WithTemplateDir(args[0]))
@@ -182,7 +189,29 @@ func Check(args []string, overrides ...xtemplate.Option) error {
 		return err
 	}
 	config.Logger = slog.New(slog.DiscardHandler)
-	return config.Check()
+	analysis, err := analyze.Config(config.Config)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, d := range analysis.Diagnostics {
+		loc := d.File
+		if line := analysis.LineOf(d.File, d.StartOffset); line > 0 {
+			loc = fmt.Sprintf("%s:%d", d.File, line)
+		}
+		msg := d.Message
+		if loc != "" {
+			msg = loc + ": " + msg
+		}
+		if d.Severity == analyze.SeverityWarning {
+			if warnOut != nil {
+				_, _ = fmt.Fprintf(warnOut, "warning: %s\n", msg)
+			}
+			continue
+		}
+		errs = append(errs, errors.New(msg))
+	}
+	return errors.Join(errs...)
 }
 
 var errHelpOrVersion = errors.New("help or version printed")

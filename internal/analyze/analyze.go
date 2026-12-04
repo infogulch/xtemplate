@@ -42,13 +42,24 @@ type RouteInfo struct {
 	Meta    []Meta
 }
 
-// Diagnostic is a structured static analysis error located by UTF-8 byte
+// Severity classifies a Diagnostic as a hard error or a non-fatal warning.
+type Severity uint8
+
+const (
+	// SeverityError is the default diagnostic severity; errors fail `xtemplate check`.
+	SeverityError Severity = iota
+	// SeverityWarning reports non-fatal issues such as deprecated template functions.
+	SeverityWarning
+)
+
+// Diagnostic is a structured static analysis finding located by UTF-8 byte
 // offsets within File (a clean root-relative template path such as
-// "/index.html", or "" for config/workspace-level errors).
+// "/index.html", or "" for config/workspace-level findings).
 type Diagnostic struct {
 	File        string
 	StartOffset int
 	EndOffset   int
+	Severity    Severity
 	Message     string
 }
 
@@ -126,7 +137,24 @@ type WorkspaceInput struct {
 	FieldDocs         map[string]PluginDocs
 	MetaDocs          map[string]MemberDoc
 	FuncDocs          map[string]MemberDoc
+	DeprecatedFuncs   map[string]string
 	HandleMeta        func(routes []RouteInfo) (claimed map[string]bool, errs []error)
+}
+
+// LineOf returns the 1-based line number for a UTF-8 byte offset within file,
+// or 0 if file is not present in the analysis.
+func (a *Analysis) LineOf(file string, offset int) int {
+	fa := a.Files[file]
+	if fa == nil {
+		return 0
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > len(fa.Content) {
+		offset = len(fa.Content)
+	}
+	return strings.Count(fa.Content[:offset], "\n") + 1
 }
 
 var configAnalyzer func(cfg any) (*Analysis, error)
@@ -416,9 +444,10 @@ func Workspace(in WorkspaceInput) (*Analysis, error) {
 
 	// Run static AST validation and collect scopes & references across all parsed files.
 	v := &astValidator{
-		templates:   tmplSet,
-		funcs:       in.Funcs,
-		collectInfo: true,
+		templates:       tmplSet,
+		funcs:           in.Funcs,
+		deprecatedFuncs: in.DeprecatedFuncs,
+		collectInfo:     true,
 	}
 	for _, cleanPath := range slices.Sorted(maps.Keys(res.Files)) {
 		fa := res.Files[cleanPath]

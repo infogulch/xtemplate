@@ -104,7 +104,8 @@ const (
 	SeverityError   = 1
 	SeverityWarning = 2
 
-	MessageTypeError = 1
+	MessageTypeError   = 1
+	MessageTypeWarning = 2
 )
 
 type LogMessageParams struct {

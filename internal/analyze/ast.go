@@ -403,17 +403,18 @@ func ValidateTemplates(tmplSet *template.Template, funcs template.FuncMap, kinds
 }
 
 type astValidator struct {
-	templates   *template.Template
-	funcs       template.FuncMap
-	tree        *parse.Tree
-	file        string
-	tmplName    string
-	content     string
-	errs        []error
-	diagnostics []Diagnostic
-	refs        []TemplateRef
-	scopes      []Scope
-	collectInfo bool
+	templates       *template.Template
+	funcs           template.FuncMap
+	deprecatedFuncs map[string]string
+	tree            *parse.Tree
+	file            string
+	tmplName        string
+	content         string
+	errs            []error
+	diagnostics     []Diagnostic
+	refs            []TemplateRef
+	scopes          []Scope
+	collectInfo     bool
 }
 
 func (v *astValidator) errorf(node parse.Node, format string, args ...any) {
@@ -426,9 +427,25 @@ func (v *astValidator) errorf(node parse.Node, format string, args ...any) {
 			File:        v.file,
 			StartOffset: start,
 			EndOffset:   end,
+			Severity:    SeverityError,
 			Message:     msg,
 		})
 	}
+}
+
+func (v *astValidator) warnf(node parse.Node, format string, args ...any) {
+	if !v.collectInfo {
+		return
+	}
+	msg := fmt.Sprintf(format, args...)
+	start, end := v.spanOf(node)
+	v.diagnostics = append(v.diagnostics, Diagnostic{
+		File:        v.file,
+		StartOffset: start,
+		EndOffset:   end,
+		Severity:    SeverityWarning,
+		Message:     msg,
+	})
 }
 
 func (v *astValidator) spanOf(node parse.Node) (int, int) {
@@ -608,7 +625,7 @@ func (v *astValidator) validateNode(node parse.Node, rootType, dotType reflect.T
 	case *parse.PipeNode:
 		return v.validatePipe(n, rootType, dotType, vars, true)
 	case *parse.CommandNode:
-		v.validateCommand(n, rootType, dotType, vars)
+		v.validateCommand(n, false, rootType, dotType, vars)
 	case *parse.FieldNode:
 		if _, err := resolveChain(dotType, n.Ident); err != nil {
 			v.errorf(n, "%v", err)
@@ -770,8 +787,8 @@ func (v *astValidator) validatePipe(p *parse.PipeNode, rootType, dotType reflect
 	if p == nil {
 		return false
 	}
-	for _, cmd := range p.Cmds {
-		v.validateCommand(cmd, rootType, dotType, vars)
+	for i, cmd := range p.Cmds {
+		v.validateCommand(cmd, i > 0, rootType, dotType, vars)
 	}
 	if bindInOuter && len(p.Decl) == 1 && len(p.Decl[0].Ident) == 1 && vars != nil {
 		name := p.Decl[0].Ident[0]
@@ -783,7 +800,7 @@ func (v *astValidator) validatePipe(p *parse.PipeNode, rootType, dotType reflect
 	return false
 }
 
-func (v *astValidator) validateCommand(n *parse.CommandNode, rootType, dotType reflect.Type, vars map[string]reflect.Type) {
+func (v *astValidator) validateCommand(n *parse.CommandNode, piped bool, rootType, dotType reflect.Type, vars map[string]reflect.Type) {
 	if len(n.Args) == 0 {
 		return
 	}
@@ -803,6 +820,15 @@ func (v *astValidator) validateCommand(n *parse.CommandNode, rootType, dotType r
 		return
 	}
 
+	if id, ok := n.Args[0].(*parse.IdentifierNode); ok {
+		if msg, deprecated := v.deprecatedFuncs[id.Ident]; deprecated {
+			v.warnf(id, "deprecated template function %q: %s", id.Ident, msg)
+		}
+		if !piped && len(v.deprecatedFuncs) > 0 && len(n.Args) >= 3 {
+			v.checkSprigArgOrder(id, n.Args[1:], rootType, dotType, vars)
+		}
+	}
+
 	// Validate method name in `try <recv> "Method" ...` when receiver type is known.
 	if id, ok := n.Args[0].(*parse.IdentifierNode); ok && id.Ident == "try" && len(n.Args) >= 3 {
 		if methodLit, ok := n.Args[2].(*parse.StringNode); ok {
@@ -814,6 +840,70 @@ func (v *astValidator) validateCommand(n *parse.CommandNode, rootType, dotType r
 			}
 		}
 	}
+}
+
+var (
+	sprigSliceOrderFuncs = map[string]bool{
+		"append": true, "prepend": true, "without": true, "slice": true,
+	}
+	sprigMapOrderFuncs = map[string]bool{
+		"get": true, "set": true, "unset": true, "hasKey": true, "pick": true, "omit": true,
+	}
+)
+
+func (v *astValidator) checkSprigArgOrder(id *parse.IdentifierNode, args []parse.Node, rootType, dotType reflect.Type, vars map[string]reflect.Type) {
+	var wantKind reflect.Kind
+	var noun string
+	switch {
+	case sprigSliceOrderFuncs[id.Ident]:
+		wantKind = reflect.Slice
+		noun = "slice"
+	case sprigMapOrderFuncs[id.Ident]:
+		wantKind = reflect.Map
+		noun = "map"
+	default:
+		return
+	}
+	firstType := v.inferNodeType(args[0], rootType, dotType, vars)
+	if !isContainerKind(firstType, wantKind) {
+		return
+	}
+	last := args[len(args)-1]
+	lastType := v.inferNodeType(last, rootType, dotType, vars)
+	if !isDefinitelyNotKind(last, lastType, wantKind) {
+		return
+	}
+	v.warnf(id, "Sprig argument order for %q is deprecated: pass the %s last (e.g. $%s | %s ...)", id.Ident, noun, noun, id.Ident)
+}
+
+func isContainerKind(t reflect.Type, want reflect.Kind) bool {
+	if t == nil {
+		return false
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if want == reflect.Slice {
+		return t.Kind() == reflect.Slice || t.Kind() == reflect.Array
+	}
+	return t.Kind() == want
+}
+
+func isDefinitelyNotKind(node parse.Node, t reflect.Type, want reflect.Kind) bool {
+	switch node.(type) {
+	case *parse.StringNode, *parse.NumberNode, *parse.BoolNode:
+		return true
+	}
+	if t == nil {
+		return false
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() == reflect.Interface {
+		return false
+	}
+	return !isContainerKind(t, want)
 }
 
 func (v *astValidator) checkLiteralTemplateRef(errNode, baseArg, nameArg parse.Node) {
@@ -850,12 +940,37 @@ func (v *astValidator) inferPipeType(p *parse.PipeNode, rootType, dotType reflec
 	if p == nil || len(p.Cmds) == 0 {
 		return nil
 	}
-	return v.inferCommandType(p.Cmds[len(p.Cmds)-1], rootType, dotType, vars)
+	var piped reflect.Type
+	for _, cmd := range p.Cmds {
+		piped = v.inferCommandType(cmd, piped, rootType, dotType, vars)
+	}
+	return piped
 }
 
-func (v *astValidator) inferCommandType(cmd *parse.CommandNode, rootType, dotType reflect.Type, vars map[string]reflect.Type) reflect.Type {
+func (v *astValidator) inferCommandType(cmd *parse.CommandNode, piped, rootType, dotType reflect.Type, vars map[string]reflect.Type) reflect.Type {
 	if cmd == nil || len(cmd.Args) == 0 {
 		return nil
+	}
+	if id, ok := cmd.Args[0].(*parse.IdentifierNode); ok {
+		switch id.Ident {
+		case "collect":
+			seqType := piped
+			if len(cmd.Args) == 2 {
+				seqType = v.inferNodeType(cmd.Args[1], rootType, dotType, vars)
+			}
+			if elem := iterSeqElemType(seqType); elem != nil {
+				return reflect.SliceOf(elem)
+			}
+			return nil
+		case "dict":
+			if t := v.inferNodeType(id, rootType, dotType, vars); t != nil && t.Kind() == reflect.Interface {
+				return reflect.TypeFor[map[string]any]()
+			}
+		case "list":
+			if t := v.inferNodeType(id, rootType, dotType, vars); t != nil && t.Kind() == reflect.Interface {
+				return reflect.TypeFor[[]any]()
+			}
+		}
 	}
 	return v.inferNodeType(cmd.Args[0], rootType, dotType, vars)
 }
@@ -999,6 +1114,24 @@ func funcReturnType(ft reflect.Type) (reflect.Type, bool) {
 	default:
 		return nil, false
 	}
+}
+
+// iterSeqElemType returns V when t is iter.Seq[V] (func(func(V) bool)).
+func iterSeqElemType(t reflect.Type) reflect.Type {
+	if t == nil {
+		return nil
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Func || t.NumIn() != 1 || t.NumOut() != 0 {
+		return nil
+	}
+	yield := t.In(0)
+	if yield.Kind() == reflect.Func && yield.NumIn() == 1 && yield.NumOut() == 1 && yield.Out(0).Kind() == reflect.Bool {
+		return yield.In(0)
+	}
+	return nil
 }
 
 // rangeElemType returns the element type bound to `.` inside `{{range x}}`.
