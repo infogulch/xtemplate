@@ -72,7 +72,7 @@ func (authzCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, e
 				return nil, h.ArgErr()
 			}
 		default:
-			return nil, h.Errf("unknown authz provider option %q", h.Val())
+			return nil, h.Errf("unknown authz plugin option %q", h.Val())
 		}
 	}
 	return json.Marshal(cfg)

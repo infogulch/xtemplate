@@ -13,7 +13,7 @@
 // Go: [WithFS]. Caddyfile: writable true inside
 // plugin fs … { }.
 //
-// When writable is true, [DotFSConfig.Init] probes that the provider root can
+// When writable is true, [DotFSConfig.Init] probes that the plugin root can
 // create and delete a file; instance load fails otherwise. The root itself must
 // be writable (not only a subdirectory). Put auth in front of open upload routes.
 //
@@ -38,7 +38,7 @@
 //     debugging and may themselves be sensitive.
 //   - Stored extension: path.Ext of the original basename; body length 1–20 and
 //     charset [a-zA-Z0-9], lowercased; otherwise .upload.
-//   - dir must be a relative path without ".." under the provider root.
+//   - dir must be a relative path without ".." under the plugin root.
 //   - On failure after mkdir, the request directory is removed best-effort.
 //
 // Success and failure are logged at debug on the request logger.
@@ -107,7 +107,7 @@ func WithFS(cfg DotFSConfig) xtemplate.Option {
 // When Writable is false (default), the template field is a [DotFS] with
 // read-only methods and the backing FS is wrapped with [afero.NewReadOnlyFs].
 // When Writable is true, the field is a [DotFSRW] that includes [DotFSRW.ReceiveFiles],
-// and Init probes that the root can create and delete files. The provider root
+// and Init probes that the root can create and delete files. The plugin root
 // must be writable when Writable is true (not only a subdirectory).
 type DotFSConfig struct {
 	Name     string   `json:"name"`
@@ -183,16 +183,16 @@ func (p *DotFSConfig) rootHint() string {
 }
 
 // probeWritable verifies the backing FS can create and delete a file under the
-// provider root. Called only from Init when writable is true.
+// plugin root. Called only from Init when writable is true.
 func probeWritable(afs afero.Fs, pathHint string) error {
 	if _, ok := afs.(*afero.ReadOnlyFs); ok {
-		return fmt.Errorf("fs provider root %q is wrapped with ReadOnlyFs; writable: true requires a writable filesystem", pathHint)
+		return fmt.Errorf("fs plugin root %q is wrapped with ReadOnlyFs; writable: true requires a writable filesystem", pathHint)
 	}
 
 	name := ".xtemplate-write-probe-" + uuid.NewString()
 	f, err := afs.Create(name)
 	if err != nil {
-		return fmt.Errorf("fs provider root %q is not writable (create probe failed): %w", pathHint, err)
+		return fmt.Errorf("fs plugin root %q is not writable (create probe failed): %w", pathHint, err)
 	}
 	// Best-effort remove on any exit path (including panic) so the probe file
 	// does not linger when possible.
@@ -203,10 +203,10 @@ func probeWritable(afs afero.Fs, pathHint string) error {
 		}
 	}()
 	if err := f.Close(); err != nil {
-		return fmt.Errorf("fs provider root %q is not writable (close probe failed): %w", pathHint, err)
+		return fmt.Errorf("fs plugin root %q is not writable (close probe failed): %w", pathHint, err)
 	}
 	if err := afs.Remove(name); err != nil {
-		return fmt.Errorf("fs provider root %q is not writable (remove probe failed): %w", pathHint, err)
+		return fmt.Errorf("fs plugin root %q is not writable (remove probe failed): %w", pathHint, err)
 	}
 	removed = true
 	return nil
@@ -271,7 +271,7 @@ type DotFS struct {
 }
 
 // DotFSRW embeds [DotFS] for the shared read method set and adds request-scoped
-// state for [DotFSRW.ReceiveFiles]. Returned when the fs provider is configured
+// state for [DotFSRW.ReceiveFiles]. Returned when the fs plugin is configured
 // with writable: true.
 type DotFSRW struct {
 	DotFS

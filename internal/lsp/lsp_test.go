@@ -613,11 +613,11 @@ type recNode struct {
 	Leaf string
 }
 
-type recProvider struct{}
+type recPlugin struct{}
 
-func (recProvider) FieldName() string                                     { return "Rec" }
-func (recProvider) Prototype() any                                        { return &recNode{} }
-func (recProvider) Value(http.ResponseWriter, *http.Request) (any, error) { return &recNode{}, nil }
+func (recPlugin) FieldName() string                                     { return "Rec" }
+func (recPlugin) Prototype() any                                        { return &recNode{} }
+func (recPlugin) Value(http.ResponseWriter, *http.Request) (any, error) { return &recNode{}, nil }
 
 func TestLSP_RecursiveStructPartialsParseErrorAndStringDelims(t *testing.T) {
 	tc, tplDir := startTestServer(t,
@@ -627,7 +627,7 @@ func TestLSP_RecursiveStructPartialsParseErrorAndStringDelims(t *testing.T) {
 			".part.html": `{{.DB.QueryVal "SELECT 1"}}`,
 		},
 		xtemplate.WithPlugin(func() xtemplate.Plugin { return &dotsql.DotSQLConfig{Name: "DB"} }),
-		xtemplate.WithPlugin(func() xtemplate.Plugin { return recProvider{} }),
+		xtemplate.WithPlugin(func() xtemplate.Plugin { return recPlugin{} }),
 	)
 	indexURI := fileURI(filepath.Join(tplDir, "index.html"))
 	partURI := fileURI(filepath.Join(tplDir, ".part.html"))

@@ -88,7 +88,7 @@ func (m *Module) ServeHTTP(w http.ResponseWriter, r *http.Request, _ caddyhttp.H
 
 // Cleanup discards resources held by t. Implements caddy.CleanerUpper.
 // Drains and shuts down the xtemplate Server so in-flight requests and
-// instance providers tear down cleanly even though Caddy never calls Serve.
+// instance plugins tear down cleanly even though Caddy never calls Serve.
 func (m *Module) Cleanup() error {
 	var err error
 	if m.handler != nil {

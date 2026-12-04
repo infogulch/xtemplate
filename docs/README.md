@@ -10,7 +10,7 @@ See [glossary](reference/glossary.md) for terminology used throughout.
 
 ### How-to guides
 
-- [Custom build](how-to/custom-build.md) - drivers, embed, FuncMaps, providers
+- [Custom build](how-to/custom-build.md) - drivers, embed, FuncMaps, plugins
 - [Create a custom plugin](how-to/create-a-plugin.md)
 - [Add authentication with caddy-security](how-to/auth-caddy-security.md)
 - [Add ReBAC authorization with `dotauthz`](how-to/authorization.md)

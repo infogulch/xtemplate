@@ -52,7 +52,7 @@ func doRequest(inst *xtemplate.Instance, method, target string) *httptest.Respon
 	return w
 }
 
-func TestDirProvider(t *testing.T) {
+func TestFSPlugin(t *testing.T) {
 	dataFS := newMemFS(t, map[string]string{
 		"message.txt": "FILE-CONTENT",
 	})

@@ -102,8 +102,8 @@ func analyzeConfig(raw any) (_ *analyze.Analysis, err error) {
 		maps.Copy(funcs, extra)
 	}
 
-	// Resolve providers and collect documentation before walking templates so
-	// even broken workspaces still expose provider completions and hover docs.
+	// Resolve plugins and collect documentation before walking templates so
+	// even broken workspaces still expose plugin completions and hover docs.
 	instStub := &Instance{config: config, funcs: funcs}
 	dcInstance := dotXProvider{instStub}
 	dcReq := dotReqProvider{}
@@ -111,15 +111,15 @@ func analyzeConfig(raw any) (_ *analyze.Analysis, err error) {
 	dcResp := dotRespProvider{}
 	dcFlush := &dotFlushProvider{}
 
-	rawProviders, err := resolvePlugins(config.PluginsRaw)
+	rawPlugins, err := resolvePlugins(config.PluginsRaw)
 	if err != nil {
 		return nil, err
 	}
-	goProviders, err := materializeFactories(config.Plugins)
+	goPlugins, err := materializeFactories(config.Plugins)
 	if err != nil {
 		return nil, err
 	}
-	userProviders := append(rawProviders, goProviders...)
+	userPlugins := append(rawPlugins, goPlugins...)
 
 	var dotProviders []DotProvider
 	var metaHandlers []MetaHandler
@@ -151,7 +151,7 @@ func analyzeConfig(raw any) (_ *analyze.Analysis, err error) {
 		dcResp.FieldName():     true,
 		dcFlush.FieldName():    true,
 	}
-	for _, p := range userProviders {
+	for _, p := range userPlugins {
 		dp, isDot := p.(DotProvider)
 		_, isMW := p.(Middleware)
 		mh, isMeta := p.(MetaHandler)

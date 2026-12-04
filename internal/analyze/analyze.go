@@ -27,7 +27,7 @@ type MemberDoc struct {
 	Doc       string
 }
 
-// PluginDocs holds documentation for a provider's dot value, members, and
+// PluginDocs holds documentation for a plugin's dot value, members, and
 // {{meta}} directives.
 type PluginDocs struct {
 	Doc     string
@@ -137,9 +137,9 @@ func RegisterConfigAnalyzer(fn func(cfg any) (*Analysis, error)) {
 	configAnalyzer = fn
 }
 
-// Config parses and validates all templates, routes, and configured providers
+// Config parses and validates all templates, routes, and configured plugins
 // offline for an xtemplate.Config (or *xtemplate.Config) without running
-// provider Initializers or INIT templates.
+// plugin Initializers or INIT templates.
 func Config(cfg any) (*Analysis, error) {
 	if configAnalyzer == nil {
 		return nil, fmt.Errorf("analyze: xtemplate config analyzer not registered")
@@ -401,9 +401,9 @@ func Workspace(in WorkspaceInput) (*Analysis, error) {
 
 	for _, mo := range allMetas {
 		if !claimedMeta[mo.meta.Name] {
-			msg := fmt.Sprintf("unhandled meta %q in %s: no configured provider claims it", mo.meta.Name, mo.file)
+			msg := fmt.Sprintf("unhandled meta %q in %s: no configured plugin claims it", mo.meta.Name, mo.file)
 			if mo.route != "" {
-				msg = fmt.Sprintf("unhandled meta %q on route %q (%s): no configured provider claims it", mo.meta.Name, mo.route, mo.file)
+				msg = fmt.Sprintf("unhandled meta %q on route %q (%s): no configured plugin claims it", mo.meta.Name, mo.route, mo.file)
 			}
 			res.Diagnostics = append(res.Diagnostics, Diagnostic{
 				File:        mo.file,

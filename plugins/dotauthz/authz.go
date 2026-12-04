@@ -1,5 +1,5 @@
 // Package dotauthz implements a lightweight, native ReBAC authorization
-// provider for xtemplate. It implements [xtemplate.MetaHandler] (parsing
+// plugin for xtemplate. It implements [xtemplate.MetaHandler] (parsing
 // {{meta "authz" ...}} template directives and verifying full route coverage at
 // build / check time), [xtemplate.Middleware] (fail-closed HTTP enforcement
 // before templates, SSE, static files, or custom handlers run), and
@@ -41,7 +41,7 @@ func init() {
 	xtemplate.RegisterPlugin("authz", func() xtemplate.Plugin { return &DotAuthzConfig{} })
 }
 
-// WithAuthz creates an [xtemplate.Option] that adds an authz provider to the
+// WithAuthz creates an [xtemplate.Option] that adds an authz plugin to the
 // config. cfg is copied by value when WithAuthz is called; each Instance/Reload
 // build receives a fresh copy with runtime state cleared. Injected DB handles
 // are shared intentionally and are not closed by [DotAuthzConfig.Close].
@@ -74,10 +74,10 @@ type CheckRequest struct {
 type CheckFunc func(ctx context.Context, req CheckRequest) (bool, error)
 
 // DotAuthzConfig configures the operational settings of the native ReBAC
-// authorization provider. Route authorization rules, public paths, and role
+// authorization plugin. Route authorization rules, public paths, and role
 // hierarchy are declared in templates via {{meta "authz" ...}}.
 type DotAuthzConfig struct {
-	// Name is the dot field name contributed by this provider (e.g. "Authz" -> {{.Authz}}).
+	// Name is the dot field name contributed by this plugin (e.g. "Authz" -> {{.Authz}}).
 	Name string `json:"name"`
 
 	// UserHeader is the header carrying the authenticated user ID.
@@ -142,7 +142,7 @@ func (c *DotAuthzConfig) clearAllRuntime() {
 	c.closeOnce = nil
 }
 
-// FieldName returns the dot field name contributed by this provider.
+// FieldName returns the dot field name contributed by this plugin.
 func (c *DotAuthzConfig) FieldName() string { return c.Name }
 
 // Prototype returns the per-request dot field type.
@@ -888,7 +888,7 @@ func hasEncodedSeparator(raw string) bool {
 
 func (c *DotAuthzConfig) authorizeURL(ctx context.Context, method, host string, u *url.URL, id identity) (bool, error) {
 	if c.mux == nil {
-		return false, fmt.Errorf("dotauthz: provider not initialized")
+		return false, fmt.Errorf("dotauthz: plugin not initialized")
 	}
 	if !isCanonicalAuthzURL(u) {
 		return false, nil

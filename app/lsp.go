@@ -134,7 +134,7 @@ func loadLSPConfig(workspaceRoot, leadingDir string, flagArgs []string, override
 		hasExplicitTpl = true
 	}
 
-	// Resolve templateDir without starting watchers or provider Initializers.
+	// Resolve templateDir without starting watchers or plugin Initializers.
 	tplDir := ""
 	if cfg.TemplateFS == nil && cfg.Controller != nil {
 		opts, err := cfg.Controller.Init(context.Background(), slog.New(slog.DiscardHandler))

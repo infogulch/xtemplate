@@ -48,7 +48,7 @@ func (busCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, err
 			}
 			cfg.Buffer = n
 		default:
-			return nil, h.Errf("unknown bus provider option '%s'", h.Val())
+			return nil, h.Errf("unknown bus plugin option '%s'", h.Val())
 		}
 	}
 	return json.Marshal(cfg)

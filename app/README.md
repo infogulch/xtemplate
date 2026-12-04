@@ -10,11 +10,11 @@ One package (`app`) and one main (`cmd/xtemplate`) cover all built-in template c
 | `watchfs` | `controllers/watchfs` | Reload when the template root (and `--watch` dirs) change. |
 | `git` | `controllers/git` | Load/reload templates from a Git remote |
 
-`cmd/xtemplate` blank-imports providers, drivers, and optional controllers, sets `DefaultControllerType` to `watchfs`, then calls `app.Main` — so the release binary defaults to live reload.
+`cmd/xtemplate` blank-imports plugins, drivers, and optional controllers, sets `DefaultControllerType` to `watchfs`, then calls `app.Main` — so the release binary defaults to live reload.
 
 ## Customize a binary
 
-Copy `cmd/xtemplate` into your own module when you need different drivers, FuncMaps, providers, or defaults. Pass `xtemplate.Option`s into `Main`:
+Copy `cmd/xtemplate` into your own module when you need different drivers, FuncMaps, plugins, or defaults. Pass `xtemplate.Option`s into `Main`:
 
 ```go
 package main
@@ -31,7 +31,7 @@ import (
 func main() {
 	xtemplate.DefaultControllerType = "watchfs"
 	app.Main(
-		// xtemplate.WithPlugin(func() xtemplate.Plugin { return myProvider{} }),
+		// xtemplate.WithPlugin(func() xtemplate.Plugin { return myPlugin{} }),
 		// xtemplate.WithFuncMaps(...),
 	)
 }
@@ -42,4 +42,4 @@ func main() {
 - [CLI reference](../docs/reference/cli.md) - flags, controller types
 - [Configuration](../docs/reference/configuration.md) - field catalog, JSON, Caddyfile
 - [Deployment modes](../docs/reference/deployment-modes.md) - install, Docker, Caddy
-- [Custom build](../docs/how-to/custom-build.md) - drivers, embed, providers
+- [Custom build](../docs/how-to/custom-build.md) - drivers, embed, plugins

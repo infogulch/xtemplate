@@ -515,7 +515,7 @@ func completeMemberChain(a *analyze.Analysis, scope analyze.Scope, root string, 
 	}
 
 	// Track whether we are completing directly on the root dot struct or one
-	// level inside a documented provider field (e.g. `.DB.<member>`).
+	// level inside a documented plugin field (e.g. `.DB.<member>`).
 	onRootDot := (root == "$" || (root == "." && effDot == effRoot)) && len(chain) == 0
 	if (root == "$" || (root == "." && effDot == effRoot)) && len(chain) == 1 {
 		rootField = chain[0]
@@ -526,10 +526,10 @@ func completeMemberChain(a *analyze.Analysis, scope analyze.Scope, root string, 
 		return nil
 	}
 
-	var providerDoc analyze.PluginDocs
-	hasProviderDoc := false
+	var pluginDoc analyze.PluginDocs
+	hasPluginDoc := false
 	if rootField != "" {
-		providerDoc, hasProviderDoc = a.FieldDocs[rootField]
+		pluginDoc, hasPluginDoc = a.FieldDocs[rootField]
 	}
 
 	members := enumerateTypeMembers(curType)
@@ -548,8 +548,8 @@ func completeMemberChain(a *analyze.Analysis, scope analyze.Scope, root string, 
 			if pd, ok := a.FieldDocs[m.name]; ok && pd.Doc != "" {
 				item.Documentation = &MarkupContent{Kind: "markdown", Value: pd.Doc}
 			}
-		} else if hasProviderDoc {
-			if md, ok := providerDoc.Members[m.name]; ok {
+		} else if hasPluginDoc {
+			if md, ok := pluginDoc.Members[m.name]; ok {
 				if md.Signature != "" {
 					item.Detail = md.Signature
 				}
@@ -794,7 +794,7 @@ func hoverChain(a *analyze.Analysis, scope analyze.Scope, tok string, cursorInTo
 	}
 
 	onRootDot := root == "$" || (root == "." && effDot == effRoot)
-	// Hovering a top-level provider field (e.g. `.DB`, `$.Authz`, `.Req`).
+	// Hovering a top-level plugin field (e.g. `.DB`, `$.Authz`, `.Req`).
 	if onRootDot && len(idents) == 1 {
 		memberType := resolveTypeMember(parentType, targetName)
 		sig := targetName
@@ -808,7 +808,7 @@ func hoverChain(a *analyze.Analysis, scope analyze.Scope, tok string, cursorInTo
 		return &Hover{Contents: MarkupContent{Kind: "markdown", Value: formatMemberMarkdown(sig, doc)}, Range: r}
 	}
 
-	// Hovering a member directly on a documented provider (e.g. `.DB.QueryRows`).
+	// Hovering a member directly on a documented plugin (e.g. `.DB.QueryRows`).
 	if onRootDot && len(idents) == 2 {
 		if pd, ok := a.FieldDocs[idents[0]]; ok {
 			if md, ok := pd.Members[targetName]; ok {

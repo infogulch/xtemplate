@@ -6,7 +6,7 @@ This guide adds fail-closed route and row-level authorization to an xtemplate ap
 
 ## 1. Configure operational settings
 
-Add the `"authz"` provider to `config.json` (or Caddyfile) with your trusted proxy IPs/CIDRs, header names, any per-deployment bootstrap roles, and the SQLite/SQL database used for row-level checks.
+Add the `"authz"` plugin to `config.json` (or Caddyfile) with your trusted proxy IPs/CIDRs, header names, any per-deployment bootstrap roles, and the SQLite/SQL database used for row-level checks.
 
 ```json
 {

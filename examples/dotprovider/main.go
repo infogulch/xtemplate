@@ -1,4 +1,4 @@
-// Custom dot provider example: the "repository pattern". A custom provider
+// Custom dot provider example: the "repository pattern". A custom plugin
 // exposes hardcoded in-memory data to templates as {{.Shop}}, which can range
 // over products and look one up by id.
 //

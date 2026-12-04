@@ -2,7 +2,7 @@
 
 Package: [`plugins/dotsmtp`](https://pkg.go.dev/github.com/infogulch/xtemplate/plugins/dotsmtp) · Plugin type: `"smtp"` · Caddyfile module: `xtemplate.plugins.smtp`
 
-Exposes synchronous, send-only SMTP email delivery to templates. Body rendering stays with `.X.Template`; this provider only delivers rendered strings. There is no built-in queue — compose with [`nats`](nats.md) / JetStream if you need durable asynchronous delivery.
+Exposes synchronous, send-only SMTP email delivery to templates. Body rendering stays with `.X.Template`; this plugin only delivers rendered strings. There is no built-in queue — compose with [`nats`](nats.md) / JetStream if you need durable asynchronous delivery.
 
 ## Capabilities
 

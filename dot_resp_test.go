@@ -79,7 +79,7 @@ func TestDotResp_ServeContent_NoTrailingBuffer(t *testing.T) {
 }
 
 func TestDotResp_ServeContent_Bytes(t *testing.T) {
-	// Drive via provider that calls ServeContent with []byte — template string
+	// Drive via plugin that calls ServeContent with []byte — template string
 	// path is covered above; unit-test the type switch for []byte / bad types.
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/", nil)

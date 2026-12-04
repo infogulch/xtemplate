@@ -61,7 +61,7 @@ func (natsCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, er
 				return nil, h.Err("conn_options requires a 'url' option")
 			}
 		default:
-			return nil, h.Errf("unknown nats provider option '%s'", h.Val())
+			return nil, h.Errf("unknown nats plugin option '%s'", h.Val())
 		}
 	}
 	return json.Marshal(cfg)

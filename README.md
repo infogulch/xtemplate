@@ -5,7 +5,7 @@
 xtemplate is a Go server that treats templates as handlers: file-based routing, a request-scoped dot context, and first-class static files; no separate application layer.
 
 ```html
-<!-- contacts.html  →  GET /contacts (SQL provider configured as .DB) -->
+<!-- contacts.html  →  GET /contacts (SQL plugin configured as .DB) -->
 <ul>
   {{range .DB.QueryRows `SELECT id, name FROM contacts`}}
   <li><a href="/contacts/{{.id}}">{{.name}}</a></li>
@@ -68,7 +68,7 @@ More complete apps: [`examples/`](examples/).
 
 xtemplate is built for internal tools, admin dashboards, SQLite-backed hypermedia apps (HTMX, Datastar, or plain HTML forms + SSE), and rapid git-synced prototypes where a single binary with zero build step and live reload beats full-stack ceremony.
 
-It is not trying to replace rich client-side SPAs or large multi-team Go services with heavy domain logic—use a JS framework or compiled `net/http` + `templ` handlers for those (or move complex logic into a [custom Go provider](docs/how-to/create-a-plugin.md)). See [Design → When to use xtemplate](docs/explanation/design.md#when-to-use-xtemplate) for the full tradeoffs.
+It is not trying to replace rich client-side SPAs or large multi-team Go services with heavy domain logic—use a JS framework or compiled `net/http` + `templ` handlers for those (or move complex logic into a [custom Go plugin](docs/how-to/create-a-plugin.md)). See [Design → When to use xtemplate](docs/explanation/design.md#when-to-use-xtemplate) for the full tradeoffs.
 
 ## Quick start
 | If you want… | Start here |

@@ -84,7 +84,7 @@ Examples:
     Parse template files matching a custom extension; enable minify:
     ❯ %[3]s --template-ext ".go.html" --minify
 
-    Validate templates, routes, and provider references without starting a server:
+    Validate templates, routes, and plugin references without starting a server:
     ❯ %[3]s check -f config.json
 
     Start the Language Server Protocol server over stdio for editor tooling:
@@ -165,7 +165,7 @@ func Main(overrides ...xtemplate.Option) {
 }
 
 // Check loads configuration from args, applies overrides, and validates
-// templates, routes, and providers offline (without running provider
+// templates, routes, and plugins offline (without running plugin
 // Initializers or INIT templates). Accepts the same flags as Serve plus an
 // optional leading template directory path (e.g. `xtemplate check ./templates`).
 func Check(args []string, overrides ...xtemplate.Option) error {

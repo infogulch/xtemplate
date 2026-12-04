@@ -236,7 +236,7 @@ func (server *Server) Serve(addr string) error {
 			// serverCtx is already cancelled (cascading into instance.config.Ctx
 			// so SSE handlers unblock). Shut down srv first to close ln immediately
 			// (avoiding spurious 503s on new connections) and flush in-flight HTTP
-			// responses before closing instance providers.
+			// responses before closing instance plugins.
 			httpCtx, httpCancel := context.WithTimeout(context.Background(), defaultGrace)
 			_ = srv.Shutdown(httpCtx)
 			httpCancel()
@@ -277,7 +277,7 @@ func (server *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 //  1. Cancels serverCtx immediately (aborts any in-progress Reload build and
 //     cascades into the instance context so SSE/Flush observe stop), then nils
 //     the current instance (new requests get 503).
-//  2. Waits for in-flight instance requests up to ctx, Closes providers, and
+//  2. Waits for in-flight instance requests up to ctx, Closes plugins, and
 //     waits for any concurrent Reload retirement to finish.
 //
 // When [Server.Serve] is running, cancelling serverCtx also causes Serve to
@@ -315,7 +315,7 @@ func (server *Server) Shutdown(ctx context.Context) error {
 	if old != nil {
 		old.waitInFlight(ctx)
 		if err := old.Close(); err != nil {
-			server.config.Logger.Warn("error closing instance providers on shutdown", slog.Any("error", err))
+			server.config.Logger.Warn("error closing instance plugins on shutdown", slog.Any("error", err))
 			closeErr = err
 		}
 	} else if len(unownedSticky) > 0 {
@@ -347,6 +347,6 @@ func (server *Server) retire(old *Instance, oldCancel context.CancelFunc, graceC
 	}
 	old.waitInFlight(graceCtx)
 	if err := old.Close(); err != nil {
-		server.config.Logger.Warn("error closing previous instance providers", slog.Any("error", err))
+		server.config.Logger.Warn("error closing previous instance plugins", slog.Any("error", err))
 	}
 }

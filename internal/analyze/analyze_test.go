@@ -35,25 +35,25 @@ func (*sampleDocVal) Greet(name string) string { return "hi " + name }
 func (*sampleDocVal) NoOut()                   {}
 func (*sampleDocVal) ErrOnly() error           { return nil }
 
-type sampleDocProvider struct {
+type sampleDocPlugin struct {
 	initCalled bool
 }
 
-func (*sampleDocProvider) FieldName() string { return "Sample" }
-func (*sampleDocProvider) Prototype() any    { return &sampleDocVal{} }
-func (p *sampleDocProvider) Init(context.Context) error {
+func (*sampleDocPlugin) FieldName() string { return "Sample" }
+func (*sampleDocPlugin) Prototype() any    { return &sampleDocVal{} }
+func (p *sampleDocPlugin) Init(context.Context) error {
 	p.initCalled = true
 	return nil
 }
-func (*sampleDocProvider) Value(http.ResponseWriter, *http.Request) (any, error) {
+func (*sampleDocPlugin) Value(http.ResponseWriter, *http.Request) (any, error) {
 	return &sampleDocVal{}, nil
 }
-func (*sampleDocProvider) HandleMeta([]xtemplate.RouteInfo) ([]string, error) {
+func (*sampleDocPlugin) HandleMeta([]xtemplate.RouteInfo) ([]string, error) {
 	return []string{"sample"}, nil
 }
-func (*sampleDocProvider) Docs() xtemplate.PluginDocs {
+func (*sampleDocPlugin) Docs() xtemplate.PluginDocs {
 	return xtemplate.PluginDocs{
-		Doc: "Sample provider docs.",
+		Doc: "Sample plugin docs.",
 		Members: map[string]xtemplate.MemberDoc{
 			"Greet": {Signature: "Greet(name string) string", Doc: "Returns a greeting."},
 		},
@@ -64,7 +64,7 @@ func (*sampleDocProvider) Docs() xtemplate.PluginDocs {
 }
 
 func TestAnalyze_DefsRefsScopesAndDocs(t *testing.T) {
-	prov := &sampleDocProvider{}
+	plug := &sampleDocPlugin{}
 	fs := memFS(t, map[string]string{
 		"index.html": `{{meta "sample" "ok"}}
 {{template "greeting" .}}
@@ -78,7 +78,7 @@ func TestAnalyze_DefsRefsScopesAndDocs(t *testing.T) {
 
 	cfg, err := xtemplate.New().Options(
 		xtemplate.WithTemplateFS(fs),
-		xtemplate.WithPlugin(func() xtemplate.Plugin { return prov }),
+		xtemplate.WithPlugin(func() xtemplate.Plugin { return plug }),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +88,7 @@ func TestAnalyze_DefsRefsScopesAndDocs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("analyze.Config() error = %v", err)
 	}
-	if prov.initCalled {
+	if plug.initCalled {
 		t.Fatal("analyze.Config() called Initializer.Init; must remain offline")
 	}
 	if len(a.Diagnostics) != 0 {
@@ -113,7 +113,7 @@ func TestAnalyze_DefsRefsScopesAndDocs(t *testing.T) {
 }
 
 func TestAnalyze_ContinuesPastParseErrorAndValidatesLocalVars(t *testing.T) {
-	prov := &sampleDocProvider{}
+	plug := &sampleDocPlugin{}
 	fs := memFS(t, map[string]string{
 		"broken.html": `<h1>{{.Sample.</h1>`,
 		"good.html": `{{define "helper"}}ok{{end}}
@@ -124,7 +124,7 @@ func TestAnalyze_ContinuesPastParseErrorAndValidatesLocalVars(t *testing.T) {
 
 	cfg, err := xtemplate.New().Options(
 		xtemplate.WithTemplateFS(fs),
-		xtemplate.WithPlugin(func() xtemplate.Plugin { return prov }),
+		xtemplate.WithPlugin(func() xtemplate.Plugin { return plug }),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +159,7 @@ func TestAnalyze_ContinuesPastParseErrorAndValidatesLocalVars(t *testing.T) {
 }
 
 func TestAnalyze_ScopingCallablesStaticSiblingsAndRouteLocation(t *testing.T) {
-	prov := &sampleDocProvider{}
+	plug := &sampleDocPlugin{}
 	fs := memFS(t, map[string]string{
 		"app.js":      "console.log(1);",
 		"app.js.gz":   "fake-gzip-bytes",
@@ -181,7 +181,7 @@ func TestAnalyze_ScopingCallablesStaticSiblingsAndRouteLocation(t *testing.T) {
 
 	cfg, err := xtemplate.New().Options(
 		xtemplate.WithTemplateFS(fs),
-		xtemplate.WithPlugin(func() xtemplate.Plugin { return prov }),
+		xtemplate.WithPlugin(func() xtemplate.Plugin { return plug }),
 		dotauthz.WithAuthz(dotauthz.DotAuthzConfig{Name: "Authz"}),
 	)
 	if err != nil {

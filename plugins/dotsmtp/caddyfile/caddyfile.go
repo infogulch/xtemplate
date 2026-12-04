@@ -108,15 +108,15 @@ func (smtpCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, er
 			}
 			cfg.SendTimeout = s
 		default:
-			return nil, h.Errf("unknown smtp provider option '%s'", key)
+			return nil, h.Errf("unknown smtp plugin option '%s'", key)
 		}
 	}
 
 	if cfg.Host == "" {
-		return nil, h.Errf("smtp provider requires a 'host' key")
+		return nil, h.Errf("smtp plugin requires a 'host' key")
 	}
 	if cfg.From == "" {
-		return nil, h.Errf("smtp provider requires a 'from' key")
+		return nil, h.Errf("smtp plugin requires a 'from' key")
 	}
 	out, err := json.Marshal(cfg)
 	if err != nil {

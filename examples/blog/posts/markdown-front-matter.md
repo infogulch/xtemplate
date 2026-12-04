@@ -24,7 +24,7 @@ body is rendered as CommonMark, GitHub-flavored, with syntax highlighting. Its
 input can be a string or an `io.Reader`.
 
 The whole blog runs on one template, `posts/{slug}.html`, which reads
-`posts/<slug>.md` through the `Posts` directory provider and uses the front
+`posts/<slug>.md` through the `Posts` filesystem plugin and uses the front
 matter for the `<title>` and heading alongside the rendered body:
 
 ```html

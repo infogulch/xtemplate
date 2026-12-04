@@ -62,7 +62,7 @@ dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}) // injects an existing *
 
 - A request transaction (`BeginTx`) is opened lazily on the first `Query*` or `Exec` call, not on requests that never touch `.DB`.
 - When template execution finishes without error and the buffered HTTP status is `< 400`, `Finalizer` commits any open transaction automatically. On template error **or** when a buffered handler responds with HTTP status `>= 400` (via `.Resp.SetStatus`, `.Resp.ReturnStatus`, or `.Resp.RespondWith`), `Finalizer` rolls back any uncommitted transaction automatically. Call `{{$_ := .DB.Commit}}` explicitly before setting a `>= 400` status if you intentionally want writes (such as audit log rows) to persist on an error response.
-- If a handler inserts or updates a row via `.DB` and another provider on a separate connection (such as [`authz`](authz.md) `.Authz.Can`) must read that row later in the same template, call `{{$_ := .DB.Commit}}` first.
+- If a handler inserts or updates a row via `.DB` and another plugin on a separate connection (such as [`authz`](authz.md) `.Authz.Can`) must read that row later in the same template, call `{{$_ := .DB.Commit}}` first.
 - Use `try .DB "QueryRow" ...` when a missing row should render a `404` via `.Resp.RespondWith` instead of aborting with `500`.
 - `Init` calls `db.PingContext(ctx)` and fails instance load if the database is unreachable. `Close` closes pools opened via `driver`/`connstr` but leaves Go-injected `DB` handles open.
 

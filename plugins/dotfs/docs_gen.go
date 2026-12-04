@@ -10,7 +10,7 @@ var _ xtemplate.Documenter = (*DotFSConfig)(nil)
 func (p *DotFSConfig) Docs() xtemplate.PluginDocs {
 	if p.Writable {
 		return xtemplate.PluginDocs{
-			Doc: "DotFSRW embeds [DotFS] for the shared read method set and adds request-scoped\nstate for [DotFSRW.ReceiveFiles]. Returned when the fs provider is configured\nwith writable: true.",
+			Doc: "DotFSRW embeds [DotFS] for the shared read method set and adds request-scoped\nstate for [DotFSRW.ReceiveFiles]. Returned when the fs plugin is configured\nwith writable: true.",
 			Members: map[string]xtemplate.MemberDoc{
 				"Chroot":       {Signature: "Chroot(dir string) (DotFSRW, error)", Doc: "Chroot returns a copy of the filesystem with root changed to path. The\nresult remains writable under the chroot and shares upload request state\nwith the parent."},
 				"Exists":       {Signature: "Exists(filename string) bool", Doc: "Exists returns true if filename can be opened successfully."},

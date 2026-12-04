@@ -16,7 +16,7 @@ import (
 )
 
 // buildInstance mirrors the dotnats test helper: it builds an xtemplate
-// instance backed by an in-memory fs and the given provider options.
+// instance backed by an in-memory fs and the given plugin options.
 func buildInstance(t *testing.T, files map[string]string, opts ...xtemplate.Option) *xtemplate.Instance {
 	t.Helper()
 	fs := afero.NewMemMapFs()

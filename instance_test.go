@@ -529,19 +529,19 @@ func TestStaticFile_SiblingExtensionsAndMIMETypes(t *testing.T) {
 	}
 }
 
-type initOrderProvider struct {
+type initOrderPlugin struct {
 	order *[]string
 }
 
-func (p initOrderProvider) FieldName() string { return "Track" }
-func (p initOrderProvider) Prototype() any    { return p }
-func (p initOrderProvider) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
+func (p initOrderPlugin) FieldName() string { return "Track" }
+func (p initOrderPlugin) Prototype() any    { return p }
+func (p initOrderPlugin) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if r.Context() == nil {
 		return nil, strconv.ErrSyntax
 	}
 	return p, nil
 }
-func (p initOrderProvider) Record(step string) string {
+func (p initOrderPlugin) Record(step string) string {
 	*p.order = append(*p.order, step)
 	return ""
 }
@@ -559,7 +559,7 @@ func TestInitTemplates_DeterministicOrder(t *testing.T) {
 `,
 			".02-seed.html": `{{define "INIT aaa-seed"}}{{.Track.Record "4"}}{{end}}`,
 			"index.html":    `{{define "INIT 000-route"}}{{.Track.Record "5"}}{{end}}ok`,
-		}, WithPlugin(func() Plugin { return initOrderProvider{order: &order} }))
+		}, WithPlugin(func() Plugin { return initOrderPlugin{order: &order} }))
 
 		if got := strings.Join(order, ","); got != "1,2,3,4,5" {
 			t.Fatalf("INIT execution order = %q, want 1,2,3,4,5", got)

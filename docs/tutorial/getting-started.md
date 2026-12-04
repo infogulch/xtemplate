@@ -128,7 +128,7 @@ Add to `index.html`:
 <p>User agent: {{.Req.UserAgent}}</p>
 ```
 
-Save and refresh. Request data is on `.Req` (builtin provider); response control is on `.Resp` for buffered handlers. More: [Dot context](../reference/dot-context.md).
+Save and refresh. Request data is on `.Req` (builtin dot provider); response control is on `.Resp` for buffered handlers. More: [Dot context](../reference/dot-context.md).
 
 ## 6. What's next?
 

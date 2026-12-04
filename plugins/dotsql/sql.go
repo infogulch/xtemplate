@@ -27,7 +27,7 @@ func init() {
 func WithSQL(cfg DotSQLConfig) xtemplate.Option {
 	return func(c *xtemplate.Config) error {
 		if cfg.DB == nil && (cfg.Driver == "" || cfg.ConnStr == "") {
-			return fmt.Errorf("dotsql: provider %q requires either DB or both Driver and ConnStr", cfg.Name)
+			return fmt.Errorf("dotsql: plugin %q requires either DB or both Driver and ConnStr", cfg.Name)
 		}
 		return xtemplate.WithPlugin(func() xtemplate.Plugin {
 			cp := cfg

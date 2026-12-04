@@ -4,7 +4,7 @@ The dot context is the value of `.` on every template execution for a request. I
 
 It is the sole channel for request data, response control, and backing data sources. Stateless helpers are template functions ([FuncMap](functions.md)), not request-scoped.
 
-## Builtin providers
+## Builtin dot providers
 
 | Field | Available on | Go docs |
 |---|---|---|
@@ -14,7 +14,7 @@ It is the sole channel for request data, response control, and backing data sour
 | `.Resp` | buffered handlers | [DotResp](https://pkg.go.dev/github.com/infogulch/xtemplate#DotResp) |
 | `.Flush` | flushing / SSE handlers | [DotFlush](https://pkg.go.dev/github.com/infogulch/xtemplate#DotFlush) |
 
-Field assembly order is `{X, Req, Vars}` + configured providers + `{Resp | Flush}`. The names `X`, `Req`, `Vars`, `Resp`, and `Flush` are reserved.
+Field assembly order is `{X, Req, Vars}` + configured dot providers + `{Resp | Flush}`. The names `X`, `Req`, `Vars`, `Resp`, and `Flush` are reserved.
 
 ### Instance data in `.X`
 
@@ -69,7 +69,7 @@ Primary API:
 | `Has key` | Whether the key is present |
 | `Delete key` | Remove a key; returns `""` |
 
-Keys must be non-empty strings. Prefer short noun keys (`list`, `todo`, `owner`) and set-then-get in the same handler tree. If a helper needs more than a few keys or real domain logic, use a custom provider or FuncMap instead.
+Keys must be non-empty strings. Prefer short noun keys (`list`, `todo`, `owner`) and set-then-get in the same handler tree. If a helper needs more than a few keys or real domain logic, use a custom plugin or FuncMap instead.
 
 ```html
 {{define "require-list"}}

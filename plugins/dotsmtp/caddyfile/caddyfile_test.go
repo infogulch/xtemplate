@@ -14,10 +14,10 @@ import (
 
 func parse(t *testing.T, body string) (json.RawMessage, error) {
 	t.Helper()
-	input := "outer {\n\tprovider smtp Email {\n" + body + "\n\t}\n}"
+	input := "outer {\n\tplugin smtp Email {\n" + body + "\n\t}\n}"
 	h := httpcaddyfile.Helper{}.WithDispenser(caddyfile.NewTestDispenser(input))
 	h.Next()       // "outer"
-	h.NextBlock(0) // → "provider"
+	h.NextBlock(0) // → "plugin"
 	h.NextArg()    // "smtp"
 	h.NextArg()    // "Email"
 	mi, err := caddy.GetModule("xtemplate.plugins.smtp")

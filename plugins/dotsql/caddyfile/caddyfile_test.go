@@ -14,13 +14,13 @@ import (
 
 // parse simulates the nesting depth that ParseCaddyfile receives at the real
 // call site: cursor is after the field name at depth 1, next token is the
-// opening brace of the provider block.
+// opening brace of the plugin block.
 func parse(t *testing.T, body string) (json.RawMessage, error) {
 	t.Helper()
-	input := "outer {\n\tprovider sql DB {\n" + body + "\n\t}\n}"
+	input := "outer {\n\tplugin sql DB {\n" + body + "\n\t}\n}"
 	h := httpcaddyfile.Helper{}.WithDispenser(caddyfile.NewTestDispenser(input))
 	h.Next()       // "outer" depth 0
-	h.NextBlock(0) // → "provider" depth 1
+	h.NextBlock(0) // → "plugin" depth 1
 	h.NextArg()    // "sql"
 	h.NextArg()    // "DB" - cursor now matches real call site
 	mi, err := caddy.GetModule("xtemplate.plugins.sql")

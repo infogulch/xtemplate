@@ -90,8 +90,8 @@ func (config Config) Instance() (_ *Instance, err error) {
 	return config.buildInstance()
 }
 
-// Check validates templates, routes, providers, and config without running
-// provider Initializers or INIT templates (safe for offline CI and editors).
+// Check validates templates, routes, plugins, and config without running
+// plugin Initializers or INIT templates (safe for offline CI and editors).
 // Forces Minify to false so diagnostics report original file and line numbers.
 func (config Config) Check() error {
 	config.SetDefaults()
@@ -160,7 +160,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 		config: *config,
 		id:     nextInstanceIdentity.Add(1),
 	}
-	// Clone onClose so provider Closer appends during this build stay on this instance.
+	// Clone onClose so plugin Closer appends during this build stay on this instance.
 	inst.config.onClose = slices.Clone(inst.config.onClose)
 	inst.closeOnce = sync.OnceValue(onCloseFunc(&inst.config.onClose))
 	defer func() {
@@ -279,15 +279,15 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 	var metaHandlers []MetaHandler
 
 	{
-		rawProviders, err := resolvePlugins(build.config.PluginsRaw)
+		rawPlugins, err := resolvePlugins(build.config.PluginsRaw)
 		if err != nil {
 			return nil, err
 		}
-		goProviders, err := materializeFactories(build.config.Plugins)
+		goPlugins, err := materializeFactories(build.config.Plugins)
 		if err != nil {
 			return nil, err
 		}
-		userProviders := append(rawProviders, goProviders...)
+		userPlugins := append(rawPlugins, goPlugins...)
 
 		seen := map[string]bool{
 			dcInstance.FieldName(): true,
@@ -296,7 +296,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 			dcResp.FieldName():     true,
 			dcFlush.FieldName():    true,
 		}
-		for _, p := range userProviders {
+		for _, p := range userPlugins {
 			dp, isDot := p.(DotProvider)
 			mw, isMW := p.(Middleware)
 			mh, isMeta := p.(MetaHandler)
@@ -331,7 +331,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 		for _, mh := range metaHandlers {
 			handled, err := mh.HandleMeta(cloneRouteInfos(build.routeInfos))
 			if err != nil {
-				return nil, fmt.Errorf("failed to handle meta for provider %s: %w", providerName(mh), err)
+				return nil, fmt.Errorf("failed to handle meta for plugin %s: %w", pluginName(mh), err)
 			}
 			for _, name := range handled {
 				claimedMeta[name] = true
@@ -341,31 +341,31 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 			for _, m := range ri.Meta {
 				if !claimedMeta[m.Name] {
 					if ri.Pattern != "" {
-						return nil, fmt.Errorf("xtemplate: unhandled meta %q on route %q (%s): no configured provider claims it", m.Name, ri.Pattern, ri.Path)
+						return nil, fmt.Errorf("xtemplate: unhandled meta %q on route %q (%s): no configured plugin claims it", m.Name, ri.Pattern, ri.Path)
 					}
-					return nil, fmt.Errorf("xtemplate: unhandled meta %q in %s: no configured provider claims it", m.Name, ri.Path)
+					return nil, fmt.Errorf("xtemplate: unhandled meta %q in %s: no configured plugin claims it", m.Name, ri.Path)
 				}
 			}
 		}
 
 		if !checkOnly {
-			// Process all providers for initialization and closing.
-			allProviders := slices.Concat([]Plugin{dcInstance, dcReq, dcVars, dcResp, dcFlush}, userProviders)
-			for _, p := range allProviders {
+			// Process all plugins for initialization and closing.
+			allPlugins := slices.Concat([]Plugin{dcInstance, dcReq, dcVars, dcResp, dcFlush}, userPlugins)
+			for _, p := range allPlugins {
 				if di, ok := p.(Initializer); ok {
 					start := time.Now()
 					err := di.Init(build.config.Ctx)
-					build.config.Logger.Debug("initialized provider", "name", providerName(p), "type", reflect.TypeOf(p).String(), "duration", time.Since(start))
+					build.config.Logger.Debug("initialized plugin", "name", pluginName(p), "type", reflect.TypeOf(p).String(), "duration", time.Since(start))
 					if err != nil {
-						return nil, fmt.Errorf("failed to initialize provider %s: %w", providerName(p), err)
+						return nil, fmt.Errorf("failed to initialize plugin %s: %w", pluginName(p), err)
 					}
 				}
-				// Any provider that implements Closer is added to the close list after initialization.
+				// Any plugin that implements Closer is added to the close list after initialization.
 				if dc, ok := p.(Closer); ok {
 					inst.config.onClose = append(inst.config.onClose, func() error {
 						err := dc.Close()
 						if err != nil {
-							err = fmt.Errorf("failed to close provider %s (%T): %w", providerName(p), p, err)
+							err = fmt.Errorf("failed to close plugin %s (%T): %w", pluginName(p), p, err)
 						}
 						return err
 					})
@@ -399,12 +399,12 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 	// Validate CrossOrigin config (and wrap router when not checkOnly).
 	var h http.Handler = build.router
 	if !checkOnly {
-		// Wrap router with Middleware providers in config slice order (first = outermost),
-		// keeping CrossOriginProtection at the outer edge outside the provider list.
+		// Wrap router with Middleware plugins in config slice order (first = outermost),
+		// keeping CrossOriginProtection at the outer edge outside the plugin list.
 		for _, mw := range slices.Backward(middlewares) {
 			wrapped := mw.Wrap(h)
 			if wrapped == nil {
-				return nil, fmt.Errorf("xtemplate: middleware provider %T Wrap returned nil handler", mw)
+				return nil, fmt.Errorf("xtemplate: middleware plugin %T Wrap returned nil handler", mw)
 			}
 			h = wrapped
 		}
@@ -498,7 +498,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 	return build.Instance, nil
 }
 
-func providerName(p Plugin) string {
+func pluginName(p Plugin) string {
 	if dp, ok := p.(DotProvider); ok {
 		return dp.FieldName()
 	}
@@ -518,7 +518,7 @@ func (x *Instance) ID() int64 {
 	return x.id
 }
 
-// Close releases instance-scoped provider resources ([Closer]), then runs
+// Close releases instance-scoped plugin resources ([Closer]), then runs
 // [WithOnClose] callbacks. Invocations after the first return a memoized result
 // and do not call [Closer.Close] or [WithOnClose] callbacks again.
 //

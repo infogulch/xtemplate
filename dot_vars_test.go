@@ -94,7 +94,7 @@ func TestDotVars_NonNilEmptyMapEachRequest(t *testing.T) {
 		t.Errorf("body = %q, want 1 (Set on fresh .Vars must work)", body)
 	}
 
-	// Direct provider check: non-nil, empty, distinct per Value call.
+	// Direct dot provider check: non-nil, empty, distinct per Value call.
 	p := dotVarsProvider{}
 	a, err := p.Value(nil, httptest.NewRequest(http.MethodGet, "/", nil))
 	if err != nil {

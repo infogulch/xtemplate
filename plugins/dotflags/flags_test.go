@@ -37,7 +37,7 @@ func doRequest(inst *xtemplate.Instance, method, target string) *httptest.Respon
 	return w
 }
 
-func TestFlagsProvider(t *testing.T) {
+func TestFlagsPlugin(t *testing.T) {
 	callerMap := map[string]string{"greeting": "hi"}
 	inst := buildInstance(t,
 		map[string]string{

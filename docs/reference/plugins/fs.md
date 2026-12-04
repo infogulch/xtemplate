@@ -70,7 +70,7 @@ dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: afs, Writable: true}) // writable
 
 - `ReceiveFiles` streams via `MultipartReader` (bounded by `http.MaxBytesReader` at `maxBytes`) rather than buffering the full upload in memory.
 - File parts are stored under `{dir}/{request-id}/` with sequential basenames (`00.jpg`, `01.upload`, …) — client paths are never used as filenames. Extensions are kept only when 1–20 alphanumeric ASCII characters (lowercased); otherwise `.upload` is used.
-- `dir` must be a relative path without `..` under the provider root. On failure after directory creation, the request directory is removed best-effort.
+- `dir` must be a relative path without `..` under the plugin root. On failure after directory creation, the request directory is removed best-effort.
 - Non-file form parts are seeded onto the request so `{{.Req.FormValue}}` works **after** `ReceiveFiles`. Always call `ReceiveFiles` **before** `.Req.FormValue` or `.Req.ParseMultipartForm`; a second call on the same request errors.
 - `upload.json` is written last containing file metadata only (text form fields are omitted so secrets are not written to disk).
 - Protect upload routes with [`authz`](authz.md) or an upstream auth layer; when `writable: true`, the plugin root itself (not only a subdirectory) must be writable for the `Init` probe to pass. Never serve untrusted uploaded files inline from your main app origin without `Content-Disposition: attachment` or strict content-type allowlisting.

@@ -77,7 +77,7 @@ Go's template builtins: `and`, `or`, `not`, `eq`, `lt`, `index`, `printf`, `len`
 |---|---|---|
 | Call style | `{{markdown x}}` | `{{.DB.QueryRow …}}` |
 | Request access | No | Yes |
-| Configuration | `FuncMaps` at load | Provider config / `WithPlugin` / registry |
+| Configuration | `FuncMaps` at load | Plugin config / `WithPlugin` / registry |
 | Best for | Pure transforms | I/O and response control |
 
 See also [Template semantics](template-semantics.md).

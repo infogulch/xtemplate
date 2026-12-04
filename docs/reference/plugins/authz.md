@@ -2,7 +2,7 @@
 
 Package: [`plugins/dotauthz`](https://pkg.go.dev/github.com/infogulch/xtemplate/plugins/dotauthz) · Plugin type: `"authz"` · Caddyfile module: `xtemplate.plugins.authz` · Meta key: `"authz"`
 
-Zero-dependency, fail-closed ReBAC authorization provider. Combines HTTP middleware enforcement (before templates, SSE, static files, or custom handlers run), build-time `{{meta "authz" ...}}` policy parsing and route coverage verification, and `.Authz` template helpers that share one compiled Go 1.22+ `http.ServeMux` rule table.
+Zero-dependency, fail-closed ReBAC authorization plugin. Combines HTTP middleware enforcement (before templates, SSE, static files, or custom handlers run), build-time `{{meta "authz" ...}}` policy parsing and route coverage verification, and `.Authz` template helpers that share one compiled Go 1.22+ `http.ServeMux` rule table.
 
 For a task-oriented setup walkthrough, see [How to add ReBAC authorization](../../how-to/authorization.md).
 

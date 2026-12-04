@@ -45,7 +45,7 @@ func (fsCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, erro
 			}
 			writable = b
 		default:
-			return nil, h.Errf("unknown fs provider option '%s'", h.Val())
+			return nil, h.Errf("unknown fs plugin option '%s'", h.Val())
 		}
 	}
 	return json.Marshal(struct {

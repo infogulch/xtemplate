@@ -74,7 +74,7 @@ type Config struct {
 	// Re-registered when a new instance is built, so they survive reloads.
 	Handlers []Route `json:"-" arg:"-"`
 
-	// The instance context that is threaded through dot providers and can
+	// The instance context that is threaded through plugins and can
 	// cancel the server. Defaults to `context.Background()`.
 	Ctx context.Context `json:"-" arg:"-"`
 
@@ -256,7 +256,7 @@ func WithHandler(pattern string, h http.Handler) Option {
 func WithPlugin(f PluginFactory) Option {
 	return func(c *Config) error {
 		if f == nil {
-			return fmt.Errorf("nil provider factory")
+			return fmt.Errorf("nil plugin factory")
 		}
 		c.Plugins = append(c.Plugins, f)
 		return nil

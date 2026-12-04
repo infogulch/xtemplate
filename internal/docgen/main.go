@@ -1,5 +1,5 @@
 // Command docgen extracts Go doc comments and named-parameter method signatures
-// from xtemplate's built-in dot types, template functions, and core provider
+// from xtemplate's built-in dot types, template functions, and core plugin
 // packages, writing docs_gen.go files that implement xtemplate.Documenter.
 package main
 
@@ -30,7 +30,7 @@ type typeInfo struct {
 	Members map[string]memberInfo
 }
 
-type providerTarget struct {
+type pluginTarget struct {
 	dir        string
 	pkg        string
 	configType string
@@ -57,7 +57,7 @@ func runWith(repoRoot string, writeSink func(path string, src []byte) error) err
 		return err
 	}
 
-	targets := []providerTarget{
+	targets := []pluginTarget{
 		{dir: "plugins/dotsql", pkg: "dotsql", configType: "DotSQLConfig", valueTypes: []string{"DotSQL"}},
 		{dir: "plugins/dotfs", pkg: "dotfs", configType: "DotFSConfig", valueTypes: []string{"DotFS", "DotFSRW"}, writable: true},
 		{dir: "plugins/dotflags", pkg: "dotflags", configType: "DotFlagsConfig", valueTypes: []string{"DotFlags"}},
@@ -79,7 +79,7 @@ func runWith(repoRoot string, writeSink func(path string, src []byte) error) err
 	}
 
 	for _, t := range targets {
-		if err := generateProvider(repoRoot, t, writeSink); err != nil {
+		if err := generatePlugin(repoRoot, t, writeSink); err != nil {
 			return err
 		}
 	}
@@ -285,7 +285,7 @@ func generateRoot(repoRoot string, writeSink func(path string, src []byte) error
 	return writeFormatted(filepath.Join(repoRoot, "docs_gen.go"), buf.Bytes(), writeSink)
 }
 
-func generateProvider(repoRoot string, t providerTarget, writeSink func(path string, src []byte) error) error {
+func generatePlugin(repoRoot string, t pluginTarget, writeSink func(path string, src []byte) error) error {
 	pkgDir := filepath.Join(repoRoot, filepath.FromSlash(t.dir))
 	fset, dpkg, _, err := parsePackage(pkgDir)
 	if err != nil {

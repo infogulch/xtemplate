@@ -141,11 +141,11 @@ Watchfs / git examples:
 | `smtp` | `plugins/dotsmtp` | [`smtp`](plugins/smtp.md) | `name`, `host`, `from`, `port`, …, `send_timeout` |
 | `authz` | `plugins/dotauthz` | [`authz`](plugins/authz.md) | `name`, `user_header`, `roles_header`, `trusted_proxies`, `user_roles`, `driver`, `connstr` |
 
-Unknown `type` values error at load with a hint to import the registering package. The standard CLI blank-imports all core providers.
+Unknown `type` values error at load with a hint to import the registering package. The standard CLI blank-imports all core plugins.
 
 Duration fields (`send_timeout`, controller `interval` / `debounce`, etc.) accept a JSON **string** only (e.g. `"30s"`, `"1m"`). Numeric nanosecond integers are rejected. (Exception: `nats` `conn_options` decodes directly into `nats.Options`, whose `time.Duration` fields use Go's default nanosecond integer encoding and PascalCase field names.)
 
-Multiple providers of the same type are allowed if their `name` fields differ.
+Multiple plugins of the same type are allowed if their `name` fields differ.
 
 ## Caddyfile
 

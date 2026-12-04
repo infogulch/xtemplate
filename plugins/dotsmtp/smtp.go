@@ -1,7 +1,7 @@
 // Package dotsmtp implements the smtp core dot provider, which exposes
 // synchronous send-only SMTP mail delivery to templates via a dot field.
 //
-// Body rendering stays with the existing .X.Template; this provider only
+// Body rendering stays with the existing .X.Template; this plugin only
 // transports rendered strings. Sending is synchronous and bounded by
 // send_timeout; there is no built-in queue. Applications that want durable
 // async delivery should compose this with dotnats/JetStream.
@@ -25,7 +25,7 @@ func init() {
 
 // WithSMTP creates an [xtemplate.Option] that adds an smtp dot provider to the
 // config. It is a thin convenience over [xtemplate.WithPlugin] for Go-API
-// users; Caddyfile/JSON users configure the provider via its struct fields.
+// users; Caddyfile/JSON users configure the plugin via its struct fields.
 //
 // cfg is copied by value when WithSMTP is called (frozen at option construction).
 // Each Instance / Reload build gets another field-copy with the runtime client
@@ -41,7 +41,7 @@ func WithSMTP(cfg DotSMTPConfig) xtemplate.Option {
 // DotSMTPConfig configures an xtemplate dot field that provides SMTP mail
 // sending to templates.
 type DotSMTPConfig struct {
-	// Name is the dot field name the provider contributes (required).
+	// Name is the dot field name the plugin contributes (required).
 	Name string `json:"name"`
 	// Host is the SMTP server hostname (required).
 	Host string `json:"host"`
@@ -87,7 +87,7 @@ var (
 	_ xtemplate.Initializer = &DotSMTPConfig{}
 )
 
-// FieldName returns the dot field name contributed by this provider.
+// FieldName returns the dot field name contributed by this plugin.
 func (d *DotSMTPConfig) FieldName() string { return d.Name }
 
 // Prototype returns the per-request field type.

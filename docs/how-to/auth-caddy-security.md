@@ -49,7 +49,7 @@ xcaddy build \
 After a successful authorize step, identity often appears in headers or Caddy placeholders. Forward what you need into templates via:
 
 - request headers (read with `.Req.Header.Get`), or
-- a small [custom provider](create-a-plugin.md) that parses the auth context
+- a small [custom plugin](create-a-plugin.md) that parses the auth context
 
 Keep secrets and token validation in Caddy (or your IdP); templates should only consume already-verified identity claims.
 

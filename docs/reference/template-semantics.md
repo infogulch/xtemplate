@@ -97,12 +97,12 @@ A path template is associated with a `GET` route derived from its file path (ext
 
 ## Build-time metadata (`{{meta}}`)
 
-`{{meta "<name>" args...}}` attaches static, provider-consumed metadata directly to a route template (file-based or `{{define "METHOD /path"}}`) or to a hidden template file root (e.g. `.authz.html`).
+`{{meta "<name>" args...}}` attaches static, plugin-consumed metadata directly to a route template (file-based or `{{define "METHOD /path"}}`) or to a hidden template file root (e.g. `.authz.html`).
 
 - Must appear as a top-level action with string literal arguments (no nesting inside `if`/`range`/`with`, no pipelines, no variable assignment, and disallowed inside partials or `INIT` defines).
 - Multiple `{{meta}}` calls of the same name are allowed and preserved in source order.
 - Evaluates to `""` (no-op) at render time and is preserved untouched even when `minify` is enabled.
-- Dispatched at build time (and during `xtemplate check`, before `Initializer.Init`) to configured [`MetaHandler`](../how-to/create-a-plugin.md#metahandler-inspect-routes-and-meta) providers. Any `meta` name not claimed by a configured provider fails the build closed.
+- Dispatched at build time (and during `xtemplate check`, before `Initializer.Init`) to configured [`MetaHandler`](../how-to/create-a-plugin.md#metahandler-inspect-routes-and-meta) plugins. Any `meta` name not claimed by a configured plugin fails the build closed.
 
 ## Early return
 

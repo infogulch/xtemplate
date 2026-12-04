@@ -113,7 +113,7 @@ route {
 }
 ```
 
-Build with standard providers + controllers:
+Build with standard plugins + controllers:
 
 ```shell
 xcaddy build --with github.com/infogulch/xtemplate/caddy/standard

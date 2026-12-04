@@ -346,7 +346,7 @@ func (h *DotResp) ReturnStatus(status int) (string, error) {
 }
 
 // StatusError carries an HTTP status code when wrapped in an error returned
-// from a template method or provider, telling buffered handlers to respond
+// from a template method or plugin, telling buffered handlers to respond
 // with that status instead of 500.
 type StatusError int
 
