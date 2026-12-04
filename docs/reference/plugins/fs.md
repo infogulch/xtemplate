@@ -13,8 +13,9 @@ Exposes a rooted filesystem to templates (read-only by default, with opt-in stre
 | JSON field | Caddyfile key | Type | Default | Notes |
 |---|---|---|---|---|
 | `name` | `<field>` token | `string` | *(required)* | Exported dot field name (e.g. `"FS"` → `.FS`). |
-| `path` | `path` | `string` | `""` | Root directory on disk (ignored when Go `FS` is injected). `Init` stats `.` and fails if missing. |
-| `writable` | `writable` | `bool` | `false` | When `false`, wraps the store in `ReadOnlyFs` and exposes `DotFS` (read-only). When `true`, exposes `DotFSRW` (adds `ReceiveFiles`) and probes create + delete on the provider root during `Init`. |
+| `path` | `path` | `string` | `""` | Root directory on disk, confined against symlink escape via `os.OpenRoot` (ignored when Go `FS` is injected). `Init` stats `.` and fails if missing. |
+| `writable` | `writable` | `bool` | `false` | When `false`, wraps the store in `ReadOnlyFs` and exposes `DotFS` (read-only). When `true`, exposes `DotFSRW` (adds `ReceiveFiles`) and probes create + delete on the plugin root during `Init`. |
+| *(Go only)* `FS` | — | `afero.Fs` | `nil` | Injected filesystem (takes precedence over `path`). |
 
 ### JSON
 
@@ -49,7 +50,7 @@ dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: afs, Writable: true}) // writable
 
 | Method | Signature | Behavior |
 |---|---|---|
-| `Read` | `(name string) (string, error)` | Reads the entire file relative to the provider root as a string. |
+| `Read` | `(name string, maxBytes ...int64) (string, error)` | Reads `name` relative to the plugin root as a string (bounded to 16 MiB `DefaultMaxReadBytes` by default; pass a positive `maxBytes` to override). |
 | `ReadDir` | `(path string) ([]fs.FileInfo, error)` | Lists directory entries sorted by filename. |
 | `Open` | `(filename string) (afero.File, error)` | Opens a file (usable with `.Resp.ServeContent`) and tracks it so `Finalizer` closes it at end of request. |
 | `Stat` | `(filename string) (fs.FileInfo, error)` | Returns `fs.FileInfo` for a path. |
@@ -72,7 +73,7 @@ dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", FS: afs, Writable: true}) // writable
 - `dir` must be a relative path without `..` under the provider root. On failure after directory creation, the request directory is removed best-effort.
 - Non-file form parts are seeded onto the request so `{{.Req.FormValue}}` works **after** `ReceiveFiles`. Always call `ReceiveFiles` **before** `.Req.FormValue` or `.Req.ParseMultipartForm`; a second call on the same request errors.
 - `upload.json` is written last containing file metadata only (text form fields are omitted so secrets are not written to disk).
-- Protect upload routes with [`authz`](authz.md) or an upstream auth layer; when `writable: true`, the provider root itself (not only a subdirectory) must be writable for the `Init` probe to pass.
+- Protect upload routes with [`authz`](authz.md) or an upstream auth layer; when `writable: true`, the plugin root itself (not only a subdirectory) must be writable for the `Init` probe to pass. Never serve untrusted uploaded files inline from your main app origin without `Content-Disposition: attachment` or strict content-type allowlisting.
 
 ## Example
 

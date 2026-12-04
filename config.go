@@ -251,7 +251,7 @@ func WithHandler(pattern string, h http.Handler) Option {
 	}
 }
 
-// WithPlugin appends a factory that produces a provider on each Instance
+// WithPlugin appends a factory that produces a plugin on each Instance
 // build. The factory must not return nil. Rejects a nil factory.
 func WithPlugin(f PluginFactory) Option {
 	return func(c *Config) error {
@@ -265,7 +265,7 @@ func WithPlugin(f PluginFactory) Option {
 
 // WithOnClose registers fn to run when the [Instance] built with this option
 // is [Instance.Close]d (reload retire or stop). Multiple callbacks append; they
-// run after provider [Closer]s, reverse registration order. Nil fns ignored.
+// run after plugin [Closer]s, reverse registration order. Nil fns ignored.
 //
 // Per instance, not once per Server: on the sticky base, fn runs for every
 // retired instance. Use sync.Once for process-wide cleanup, or pass WithOnClose

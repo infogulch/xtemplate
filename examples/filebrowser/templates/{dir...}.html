@@ -9,7 +9,7 @@
 {{end}}
 {{if and (not (eq $dir "")) (not (hasSuffix "/" $dir))}}
     {{.Resp.SetHeader "Location" (print "/" $dir "/")}}
-    {{.Resp.ReturnStatus 307}}
+    {{.Resp.RespondWith 307 ""}}
 {{end}}
 <h1>Files in {{or $dir "/"}}</h1>
 {{if ne $dir ""}}<p><a href="javascript:history.back()">&larr; back</a></p>{{end}}

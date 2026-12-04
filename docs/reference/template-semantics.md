@@ -17,8 +17,8 @@ Two extension mechanisms:
 | Template functions (`{{myFunc x}}`) | Set when the instance is built; no request state | Formatting, strings, pure computation |
 | Dot fields (`{{.DB.QueryRows ...}}`) | From dot providers, built per request | DB, FS, request/response, I/O |
 
-> [!note]
-> Dot fields are initialized on every request with access to the underlying `http.Request` and `http.ResponseWriter`, the request-scoped logger, and the server context. Prefer template functions for simple computational work; dot fields for network, database, and filesystem access.
+> [!NOTE]
+> Dot fields are materialized on every request via `DotProvider.Value(w, r)` with access to the request (`r.Context()`), response writer, and request-scoped logger (`xtemplate.Logger(r.Context())`); plugins that also need the instance lifecycle context receive it once in `Initializer.Init(ctx)`. Prefer template functions for stateless computation and dot fields for network, database, and filesystem I/O.
 
 - [Template functions](functions.md)
 - [Dot context](dot-context.md)

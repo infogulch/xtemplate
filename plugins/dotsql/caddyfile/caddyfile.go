@@ -1,5 +1,5 @@
-// Package caddyfile registers the sql dot-provider for Caddyfile use.
-// Blank-import this package to enable `provider sql <field> { }` blocks.
+// Package caddyfile registers the sql plugin for Caddyfile use.
+// Blank-import this package to enable `plugin sql <field> { }` blocks.
 package caddyfile
 
 import (

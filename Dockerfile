@@ -57,7 +57,6 @@ FROM dist AS test
 
 COPY --chown=$USER:$USER ./test/templates /app/templates/
 COPY --chown=$USER:$USER ./test/data /app/data/
-COPY --chown=$USER:$USER ./test/migrations /app/migrations/
 COPY --chown=$USER:$USER ./test/config.json /app/
 
 USER root:root

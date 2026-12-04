@@ -35,6 +35,9 @@ Add the `"authz"` provider to `config.json` (or Caddyfile) with your trusted pro
 
 If your reverse proxy also asserts roles (for example, OIDC groups in `X-Remote-Roles`), set `"roles_header": "X-Remote-Roles"` instead of or alongside `user_roles`. Leave `trusted_proxies` scoped tightly to your proxy's IP or subnet—requests from any other `RemoteAddr` are treated as anonymous so clients cannot spoof headers.
 
+> [!WARNING]
+> Configure your upstream reverse proxy to overwrite or strip incoming `user_header` and `roles_header` headers from external clients on every request (including unauthenticated requests) so clients reaching `xtemplate` through a trusted proxy cannot spoof identity headers.
+
 ## 2. Declare shared roles and static-asset rules in `.authz.html`
 
 Create a hidden template file `templates/.authz.html` for policy that does not belong to a single route: your role hierarchy and static asset subtrees.
@@ -129,6 +132,6 @@ Without opening the database or running `INIT` templates, `xtemplate check` vali
 
 ## Related
 
-- [Provider reference: `authz`](../reference/plugins/authz.md) — full config, clause, and template API reference
+- [Plugin reference: `authz`](../reference/plugins/authz.md) — full config, clause, and template API reference
 - [Add authentication with `caddy-security`](auth-caddy-security.md) — pairing Caddy authentication in front of xtemplate
 - [Complete HTMX + SQLite demo (`examples/authz`)](../../examples/authz/)

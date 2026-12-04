@@ -16,8 +16,17 @@
 <body>
   <h1>xtemplate examples</h1>
   <p>Each example runs on its own port. Click one to open it.</p>
-  {{- $host := .Req.Host | splitList ":" | first }}
-  {{- $port := .Req.Host | splitList ":" | last | default "80" | atoi }}
+  {{- $host := .Req.Host -}}
+  {{- $port := 80 -}}
+  {{- if hasPrefix "[" .Req.Host -}}
+    {{- if contains "]:" .Req.Host -}}
+      {{- $host = print (splitList "]:" .Req.Host | first) "]" -}}
+      {{- $port = splitList "]:" .Req.Host | last | toInt -}}
+    {{- end -}}
+  {{- else if contains ":" .Req.Host -}}
+    {{- $host = splitList ":" .Req.Host | first -}}
+    {{- $port = splitList ":" .Req.Host | last | toInt -}}
+  {{- end -}}
   {{- $examples := list
       (list "Contacts" "File routing, custom method routes, and DB CRUD (sqlite).")
       (list "SSE chat" "Live updates streamed with Server-Sent Events and .Flush.")

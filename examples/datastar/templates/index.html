@@ -16,11 +16,13 @@
 */}}
 {{- define "POST /inc"}}
 {{- $_ := .DB.Exec "UPDATE counter SET value = value + 1 WHERE id = 1"}}
+{{- $_ = .DB.Commit}}
 {{- $_ = .Bus.Publish "counter" (print "elements " (.X.Template "counter-div" .))}}ok
 {{- end}}
 
 {{- define "POST /dec"}}
 {{- $_ := .DB.Exec "UPDATE counter SET value = value - 1 WHERE id = 1"}}
+{{- $_ = .DB.Commit}}
 {{- $_ = .Bus.Publish "counter" (print "elements " (.X.Template "counter-div" .))}}ok
 {{- end}}
 

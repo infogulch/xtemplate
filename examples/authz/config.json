@@ -19,9 +19,5 @@
       "driver": "sqlite3",
       "connstr": "file:./authz.sqlite?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
     }
-  ],
-  "controller": {
-    "type": "os",
-    "path": "templates"
-  }
+  ]
 }

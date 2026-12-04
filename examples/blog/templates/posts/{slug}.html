@@ -7,7 +7,7 @@
 <meta charset="utf-8">
 <title>{{. | idx 1}}</title>
 {{- $hash := (. | idx 0).X.StaticFileHash "/assets/style.css"}}
-<link rel="stylesheet" href="/assets/style.css{{$hash}}" integrity="{{$hash}}">
+<link rel="stylesheet" href="/assets/style.css?hash={{$hash}}" integrity="{{$hash}}">
 </head>
 {{- end}}
 <body>

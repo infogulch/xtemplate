@@ -1,5 +1,5 @@
-// Package caddyfile registers the fs dot-provider for Caddyfile use.
-// Blank-import this package to enable `provider fs <field> { }` blocks.
+// Package caddyfile registers the fs plugin for Caddyfile use.
+// Blank-import this package to enable `plugin fs <field> { }` blocks.
 package caddyfile
 
 import (

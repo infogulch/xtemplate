@@ -7,15 +7,10 @@
       "path": "data"
     },
     {
-      "type": "fs",
-      "name": "FSW",
-      "path": "."
-    },
-    {
       "type": "sql",
       "name": "DB",
       "driver": "sqlite3",
-      "connstr": "file:./test.sqlite"
+      "connstr": "file:./test.sqlite?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
     },
     {
       "type": "flags",

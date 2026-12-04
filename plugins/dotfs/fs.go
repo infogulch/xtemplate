@@ -1,8 +1,8 @@
-// Package dotfs is the core filesystem [xtemplate] dot provider (type "fs").
+// Package dotfs is the core filesystem [xtemplate] plugin (type "fs").
 //
 // # Config
 //
-// JSON / provider config fields:
+// JSON / plugin config fields:
 //
 //   - name (required): dot field name, e.g. "FS" → {{.FS}}
 //   - path: root directory on disk when FS is not injected in Go
@@ -11,7 +11,7 @@
 //     only and the store is wrapped with [afero.NewReadOnlyFs]
 //
 // Go: [WithFS]. Caddyfile: writable true inside
-// provider fs … { }.
+// plugin fs … { }.
 //
 // When writable is true, [DotFSConfig.Init] probes that the provider root can
 // create and delete a file; instance load fails otherwise. The root itself must

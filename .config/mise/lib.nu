@@ -96,7 +96,7 @@ export def new-run-dir [target: string]: nothing -> string {
     let dir = ($runs | path join $"($stamp)-($target)-($suffix)")
     mkdir $dir
 
-    for item in [templates data migrations caddy.json config.json Caddyfile] {
+    for item in [templates data caddy.json config.json Caddyfile] {
         cp -r ($env.TEST_DIR | path join $item) $dir
     }
 

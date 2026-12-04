@@ -20,7 +20,15 @@ GET http://localhost:8080/assets/style.css?hash={{hash}}
 HTTP 200
 Cache-Control: public, max-age=31536000, immutable
 
-# a post page renders too
+# a post page renders with matching hashed stylesheet href + SRI
 GET http://localhost:8080/posts/hello
 
 HTTP 200
+[Asserts]
+xpath "string(//link[@rel='stylesheet']/@href)" == "/assets/style.css?hash={{hash}}"
+xpath "string(//link[@rel='stylesheet']/@integrity)" == "{{hash}}"
+
+# missing post returns 404
+GET http://localhost:8080/posts/does-not-exist
+
+HTTP 404

@@ -13,7 +13,8 @@ Exposes a NATS client connection (and JetStream context) to templates for connec
 | JSON field | Caddyfile block / key | Type | Default | Notes |
 |---|---|---|---|---|
 | `name` | `<field>` token | `string` | *(required)* | Exported dot field name (e.g. `"Nats"` → `.Nats`). |
-| `conn_options` | `conn_options { url <string> }` | `*nats.Options` | `nil` | Client connection options. In raw JSON, `nats.Options` fields have no `json` tags so field names are PascalCase (e.g. `"Url": "nats://127.0.0.1:4222"`). Zero `Timeout` defaults to `nats.DefaultTimeout`. Caddyfile `url` maps to `"Url"`. |
+| `conn_options` | `conn_options { url <string> }` | `*nats.Options` | `nil` | Client connection options seeded onto `nats.GetDefaultOptions()`. In raw JSON, `nats.Options` fields have no `json` tags so field names are PascalCase (e.g. `"Url": "nats://127.0.0.1:4222"`). Caddyfile `url` maps to `"Url"`. |
+| *(Go only)* `Conn` | — | `*nats.Conn` | `nil` | Pre-connected NATS client (not drained/closed when the instance retires). |
 | *(Go only)* `JetStreamOptions` | — | `[]jetstream.JetStreamOpt` | `nil` | Optional JetStream client options passed to `jetstream.New`. |
 
 ### JSON
@@ -55,7 +56,7 @@ dotnats.WithNATS(dotnats.DotNATSConfig{Name: "Nats", Conn: conn, JetStreamOption
 | `Publish` | `(subject, message string) (string, error)` | Publishes `message` bytes to `subject`. |
 | `Subscribe` | `(subject string) (<-chan *nats.Msg, error)` | Subscribes to `subject` and returns a buffered channel (capacity 16) of `*nats.Msg` for `{{range}}`. Unsubscribes and closes when the request context cancels, the instance reloads/shuts down, or template execution ends; drops messages if the consumer falls behind. |
 | `Request` | `(subject, data string, timeout ...time.Duration) (*nats.Msg, error)` | Sends a request/reply message on `subject` bound to the request context and returns the reply `*nats.Msg`. Default timeout is `5s`; pass at most one positive `time.Duration` override. |
-| `JetStream` | `() jetstream.JetStream` | Returns the JetStream handle associated with this connection. |
+| `JetStream` | `() SafeJetStream` | Returns the safe JetStream handle (`Publish`, `Stream`, `Consumer`, `KeyValue`, `ObjectStore`, etc.) without exposing raw `Conn()`. |
 
 ## Lifecycle and notes
 

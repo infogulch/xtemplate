@@ -34,7 +34,7 @@ Run `xtemplate check` to execute this validation offline in CI or editor hooks w
 
 ### Initialization templates
 
-Any template whose name begins with `INIT ` (note the trailing space) is an initialization template. After the instance is fully built each initialization template is executed once with a synthetic request and the **buffered** dot context (`.Resp` is available; `.Flush` is not). Its output is discarded. An error fails the load (or reload), so the previous instance stays live if this was a reload.
+Any template whose name begins with `INIT ` (note the trailing space) is an initialization template. After the instance is fully built each initialization template is executed once in deterministic order — lexical template file path, then top-to-bottom declaration order within each file (so hidden files such as `/.init.html` run before normal route templates) — with a synthetic request and the **buffered** dot context (`.Resp` is available; `.Flush` is not). Its output is discarded. An error fails the load (or reload), so the previous instance stays live if this was a reload.
 
 Typical use: seed schema.
 

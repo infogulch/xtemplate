@@ -15,7 +15,7 @@ Exposes synchronous, send-only SMTP email delivery to templates. Body rendering 
 | `name` | `<field>` token | `string` | *(required)* | Exported dot field name (e.g. `"Email"` → `.Email`). |
 | `host` | `host` | `string` | *(required)* | SMTP server hostname. |
 | `from` | `from` | `string` | *(required)* | Default RFC 5322 sender address (validated in `Init`; may be overridden per send). |
-| `port` | `port` | `int` | `587` | SMTP server port. |
+| `port` | `port` | `int` | `587` (`465` when `tls: "tls"`) | SMTP server port (`1`–`65535`). |
 | `username` | `username` | `string` | `""` | SMTP auth username. |
 | `password` | `password` | `string` | `""` | SMTP auth password. |
 | `auth` | `auth` | `string` | auto | SASL mechanism: `"plain"`, `"login"`, `"cram-md5"`, `"none"`, or `""` (auto: `"plain"` if `username` is non-empty, else `"none"`). |
@@ -69,13 +69,13 @@ dotsmtp.WithSMTP(dotsmtp.DotSMTPConfig{
 
 | Method | Signature | Behavior |
 |---|---|---|
-| `Send` | `(to any, subject, body string, extra ...map[string]any) (string, error)` | Sends one HTML email synchronously (bounded by `send_timeout` and request context) and returns the generated `Message-ID`. |
+| `Send` | `(to any, subject string, body any, extra ...map[string]any) (string, error)` | Sends one HTML email synchronously (bounded by `send_timeout` and request context) and returns the generated `Message-ID`. |
 
 ### `Send` arguments
 
 - `to`: a single RFC 5322 address string (display-name form allowed) or a `[]string` / `[]any` list of address strings. Recipients are **not** split on commas.
 - `subject`: `Subject` header string.
-- `body`: HTML body string.
+- `body`: HTML body (`string` or `template.HTML` as returned by `.X.Template`).
 - `extra`: optional single `map[string]any` (built with `dict` in templates). Supported keys:
   - `"cc"` — single address or list (same rules as `to`)
   - `"bcc"` — single address or list (same rules as `to`)

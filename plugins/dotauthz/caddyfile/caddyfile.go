@@ -1,5 +1,5 @@
-// Package caddyfile registers the authz provider for Caddyfile use.
-// Blank-import this package to enable `provider authz <field> { }` blocks.
+// Package caddyfile registers the authz plugin for Caddyfile use.
+// Blank-import this package to enable `plugin authz <field> { }` blocks.
 package caddyfile
 
 import (

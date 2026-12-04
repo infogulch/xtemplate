@@ -24,7 +24,10 @@ Operational settings live in JSON, Caddyfile, or Go config; authorization policy
 | `driver` | `driver` | `string` | `""` | `database/sql` driver name for `query` / `role_query` checks (ignored when Go `DB` is set). |
 | `connstr` | `connstr` | `string` | `""` | SQL connection string (both `driver` and `connstr` are required together when configuring SQL). |
 | *(Go only)* `DB` | — | `*sql.DB` | `nil` | Injected SQL pool (not closed by `Close`). |
-| *(Go only)* `Check` | — | `CheckFunc` | `nil` | Optional Go fallback hook `func(context.Context, CheckRequest) (bool, error)` invoked after static roles and SQL queries (or directly on routes marked `"check"`). |
+| *(Go only)* `Check` | — | `CheckFunc` | `nil` | Optional Go hook `func(context.Context, CheckRequest) (bool, error)` invoked **only** on rules that explicitly declare `"check"` (after any static `"allow"` / SQL checks on that rule did not already grant access). |
+
+> [!WARNING]
+> When `trusted_proxies` is non-empty, your upstream reverse proxy **must** strip or overwrite incoming `user_header` and `roles_header` headers from untrusted clients on every forwarded request; otherwise a client connecting *through* that trusted proxy could inject forged identity headers.
 
 ### JSON
 
@@ -78,7 +81,7 @@ Rules live at the top level of route templates (file-based or `{{define "METHOD 
 | `"authenticated <pattern>"` | hidden file | Shorthand authenticated rule (e.g. `"authenticated /"` as a catch-all). |
 | `"deny"` | route or after `"pattern"` | Always deny (`401` anonymous, `403` authenticated) while satisfying route coverage. Cannot be combined with other clauses. |
 | `"deny <pattern>"` | hidden file | Shorthand explicit deny rule. |
-| `"check"` / `"check <pattern>"` | route / hidden file | Authorize via Go `DotAuthzConfig.Check` hook (build fails if `Check` is `nil`). |
+| `"check"` / `"check <pattern>"` | route / hidden file | Opt this rule into calling `DotAuthzConfig.Check` (evaluated only on rules that explicitly declare `"check"`, after any `"allow"` / SQL clauses on the same rule; build fails if `Check` is `nil`). |
 | `"role <parent> <child...>"` | hidden file only | Transitive role hierarchy (`parent` implies `child...`; cycle-safe). |
 | `"pattern <mux-pattern>"` | hidden file only | Target `ServeMux` pattern for subsequent clauses in the same `{{meta "authz" ...}}` call. |
 | `"allow <roles...>"` | route or after `"pattern"` | Grant access if the user holds any listed role (expanded through the role hierarchy). |

@@ -1,5 +1,5 @@
-// Package caddyfile registers the flags dot-provider for Caddyfile use.
-// Blank-import this package to enable `provider flags <field> { }` blocks.
+// Package caddyfile registers the flags plugin for Caddyfile use.
+// Blank-import this package to enable `plugin flags <field> { }` blocks.
 // Each line in the block is a key-value pair: `key value`.
 package caddyfile
 

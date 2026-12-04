@@ -16,7 +16,9 @@
 {{- $_ = .DB.Exec `CREATE INDEX IF NOT EXISTS idx_posts_date ON posts(date)`}}
 {{- $_ = .DB.Exec `DELETE FROM posts`}}
 {{- range .Posts.ReadDir `.`}}
+{{- if and (not .IsDir) (hasSuffix `.md` .Name) (not (hasPrefix `.` .Name))}}
 {{- $post := markdown ($.Posts.Open .Name)}}
 {{- $_ = $.DB.Exec `INSERT INTO posts (slug, title, date, summary) VALUES (?, ?, ?, ?)` (trimSuffix `.md` .Name) $post.Meta.title $post.Meta.date $post.Meta.summary}}
+{{- end}}
 {{- end}}
 {{end}}

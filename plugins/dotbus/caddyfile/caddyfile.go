@@ -1,5 +1,5 @@
-// Package caddyfile registers the bus dot-provider for Caddyfile use.
-// Blank-import this package to enable `provider bus <field> { }` blocks.
+// Package caddyfile registers the bus plugin for Caddyfile use.
+// Blank-import this package to enable `plugin bus <field> { }` blocks.
 //
 // Covered: buffer.
 package caddyfile

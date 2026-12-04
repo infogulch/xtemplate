@@ -1,5 +1,5 @@
-// Package caddyfile registers the nats dot-provider for Caddyfile use.
-// Blank-import this package to enable `provider nats <field> { }` blocks.
+// Package caddyfile registers the nats plugin for Caddyfile use.
+// Blank-import this package to enable `plugin nats <field> { }` blocks.
 //
 // Covered: conn_options { url }.
 // JetStream options are Go-API-only (no JSON representation) and are not covered.

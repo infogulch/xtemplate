@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="/assets/app.css" />
 <h1>{{$name}}</h1>
 <p><a href="javascript:history.back()">&larr; back</a></p>
-{{if not (.FS.Exists $name)}}
+{{if or (not (.FS.Exists $name)) (.FS.ExistsDir $name)}}
     <p>File <code>{{$name}}</code> not found.</p>
     {{.Resp.ReturnStatus 404}}
 {{else}}

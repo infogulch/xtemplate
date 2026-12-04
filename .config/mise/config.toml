@@ -34,6 +34,7 @@ depends = ["test-native", "test-docker"]
 [tasks.test-examples]
 description = "Integration-test every example app under examples/"
 depends = [
+    "test-example-hub",
     "test-example-contacts",
     "test-example-sse-chat",
     "test-example-blog",

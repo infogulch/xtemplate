@@ -33,7 +33,7 @@ App-only (not on `xtemplate.Config` itself):
 | `listen` | `-l` / `--listen` | `0.0.0.0:8080` | HTTP listen address |
 | `log_level` | `--log-level` | `-2` | slog level |
 
-Go-only options (not in JSON): `Controller`, `FuncMaps`, `Handlers`, `Ctx`, `Logger`, and providers via `WithPlugin` factories (or package helpers like `dotbus.WithBus`). Dual-write: `WithTemplateFS`, `WithTemplateDir`.
+Go-only options (not in JSON): `Controller`, `FuncMaps`, `Handlers`, `Ctx`, `Logger`, and plugins via `WithPlugin` factories (or package helpers like `dotbus.WithBus`). Template root helpers: `WithFS`, `WithTemplateFS`, `WithTemplateDir`.
 
 ### Controller types
 
@@ -129,7 +129,7 @@ Watchfs / git examples:
 { "controller": { "type": "git", "repo": "https://example.com/site.git", "ref": "main", "interval": "30s", "path": "templates" } }
 ```
 
-### Provider types
+### Plugin types
 
 | `type` | Package | Reference | Typical fields |
 |---|---|---|---|
@@ -196,8 +196,9 @@ Details: [`caddy/README.md`](../../caddy/README.md).
 ```go
 cfg := xtemplate.New()
 // Server() uses DefaultControllerType when no Controller / TemplateFS, or:
+//   xtemplate.WithFS(embedFS)
 //   xtemplate.WithTemplateDir("templates")
-//   xtemplate.WithTemplateFS(fs)
+//   xtemplate.WithTemplateFS(aferoFS)
 //   xtemplate.WithController(&xtemplate.OSController{Path: "templates"})
 
 srv, err := cfg.Server()

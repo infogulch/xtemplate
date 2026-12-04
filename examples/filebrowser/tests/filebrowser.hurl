@@ -19,6 +19,11 @@ GET http://localhost:8080/view/nope.txt
 
 HTTP 404
 
+# viewing a directory via /view/ returns 404 instead of 500
+GET http://localhost:8080/view/docs
+
+HTTP 404
+
 # directory listing
 GET http://localhost:8080/docs/
 

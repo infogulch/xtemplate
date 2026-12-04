@@ -100,7 +100,17 @@ type Closer interface {
 }
 ```
 
-## 2a. Custom provider: `WithPlugin`
+### `Documenter` (hover and completion docs for `xtemplate lsp`)
+
+Optional: implement `Documenter` to expose Markdown descriptions and named-parameter method signatures for your dot field and any `{{meta}}` keys to `xtemplate lsp` (without `Documenter`, the LSP still completes exported fields and methods via `reflect` on `Prototype()`).
+
+```go
+type Documenter interface {
+	Docs() PluginDocs
+}
+```
+
+## 2a. Custom plugin: `WithPlugin`
 
 A custom plugin is user Go code attached to the config without appearing in the type registry. `WithPlugin` takes a **factory** (`func() Plugin`) so each Instance / Reload build gets a fresh plugin value (same isolation as JSON `plugins` decoding). Do not stick a single live `Plugin` pointer across reloads.
 
@@ -114,7 +124,7 @@ app.Main(xtemplate.WithPlugin(func() xtemplate.Plugin {
 
 On instance load, xtemplate invokes each factory, builds the dot context struct to include your field, and runs optional `Init`. On every request, `Value` runs before the template executes.
 
-No JSON `"type"` is involved: the factory produces a `Provider` directly.
+No JSON `"type"` is involved: the factory produces a `Plugin` directly.
 
 ## 2b. Plugin package: xtemplate registry (`plugins.go`)
 
@@ -228,10 +238,10 @@ See [`examples/dotprovider`](../../examples/dotprovider/) for the full program a
 
 ## Related
 
-- [Glossary - Providers](../reference/glossary.md#providers)
+- [Glossary - Plugins](../reference/glossary.md#plugins)
 - [Dot context](../reference/dot-context.md)
 - [Configuration](../reference/configuration.md)
-- [Custom build](custom-build.md) - blank-import provider packages into a binary
+- [Custom build](custom-build.md) - blank-import plugin packages into a binary
 - [ADR 0001 - Global init registry for plugins](../adr/0001-global-init-registry-for-plugins.md)
 - [ADR 0003 - Caddyfile plugin and controller dispatch](../adr/0003-caddyfile-plugin-dispatch-via-caddy-module-registry.md)
 - [ADR 0006 - Reflection-assembled dot context](../adr/0006-reflection-assembled-dot-context.md)

@@ -1,5 +1,5 @@
-// Package caddyfile registers the smtp dot-provider for Caddyfile use.
-// Blank-import this package to enable `provider smtp <field> { }` blocks.
+// Package caddyfile registers the smtp plugin for Caddyfile use.
+// Blank-import this package to enable `plugin smtp <field> { }` blocks.
 //
 // Covered: host, port, username, password, auth, tls, from, helo,
 // max_recipients, max_message_bytes, send_timeout.

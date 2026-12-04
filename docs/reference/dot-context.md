@@ -1,6 +1,6 @@
 # Dot context
 
-The dot context is the value of `.` on every template execution for a request. It is a struct assembled per request from builtin providers plus any configured core or custom [dot providers](glossary.md#providers).
+The dot context is the value of `.` on every template execution for a request. It is a struct assembled per request from builtin dot providers plus any configured core or custom [dot providers](glossary.md#plugins).
 
 It is the sole channel for request data, response control, and backing data sources. Stateless helpers are template functions ([FuncMap](functions.md)), not request-scoped.
 
@@ -132,7 +132,7 @@ Use when discovery mid-handler shows the client should not see partial template 
 
 ### Streaming control in `.Flush`
 
-Available on flushing handlers - routes defined with the `SSE` method prefix. Use for Server-Sent Events and other incremental responses. Common methods: `SendSSE`, `Flush`, `Repeat`, `Sleep` (returns early if the request or server is cancelled), `WaitForServerStop`. Full API: [DotFlush](https://pkg.go.dev/github.com/infogulch/xtemplate#DotFlush); example: [`sse-chat`](../../examples/sse-chat/).
+Available on flushing handlers - routes defined with the `SSE` method prefix. Use for Server-Sent Events and other incremental responses. Common methods: `SendSSE` (emits an empty `data:` line on event-only calls so browser `EventSource` listeners fire), `Flush`, `Repeat`, `Sleep` (returns early if the request or server is cancelled), `WaitForServerStop`. Full API: [DotFlush](https://pkg.go.dev/github.com/infogulch/xtemplate#DotFlush); example: [`sse-chat`](../../examples/sse-chat/).
 
 ```html
 {{- define "SSE /reload"}}{{.Flush.WaitForServerStop}}data: reload{{printf "\n\n"}}{{end}}
@@ -157,7 +157,7 @@ Reference: **[Plugin: `sql`](plugins/sql.md)** · Package: [`plugins/dotsql`](ht
 </ul>
 ```
 
-Methods include `QueryRows`, `QueryRow`, `QueryVal`, `Exec`, `Commit`, and `Rollback`. Each request gets a value that opens a transaction on first use and commits on success or rolls back on error (via `Finalizer`). Default builds include `sqlite3`; other drivers need a [custom build](../how-to/custom-build.md). Demo: [`examples/contacts`](../../examples/contacts/).
+Methods include `QueryRows`, `QueryRow`, `QueryVal`, `Exec`, `Commit`, and `Rollback`. Each request gets a value that opens a transaction on first use and commits on `2xx`/`3xx` completion or rolls back automatically on template error or HTTP `>= 400` buffered status (via `Finalizer`). Default builds include `sqlite3`; other drivers need a [custom build](../how-to/custom-build.md). Demo: [`examples/contacts`](../../examples/contacts/).
 
 ### Filesystem access with `fs`
 
@@ -220,6 +220,6 @@ Reference: **[Plugin: `authz`](plugins/authz.md)** · How-to: **[Add ReBAC autho
 
 Demo: [`examples/authz`](../../examples/authz/).
 
-## Custom providers
+## Custom plugins
 
-Implement one or more capability interfaces (`DotProvider`, `Middleware`, `MetaHandler`, `Initializer`, `Finalizer`, `Closer`) and attach with a `WithPlugin` factory (or register a provider type for JSON/Caddyfile). See [How to create a custom provider](../how-to/create-a-plugin.md) and [`examples/dotprovider`](../../examples/dotprovider/).
+Implement one or more capability interfaces (`DotProvider`, `Middleware`, `MetaHandler`, `Initializer`, `Finalizer`, `Closer`, `Documenter`) and attach with a `WithPlugin` factory (or register a plugin type for JSON/Caddyfile). See [How to create a custom plugin](../how-to/create-a-plugin.md) and [`examples/dotprovider`](../../examples/dotprovider/).

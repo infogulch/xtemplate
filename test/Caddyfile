@@ -13,13 +13,10 @@
 
 			plugin sql DB {
 				driver  sqlite3
-				connstr file:./test.sqlite
+				connstr file:./test.sqlite?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)
 			}
 			plugin fs FS {
 				path data
-			}
-			plugin fs FSW {
-				path .
 			}
 			plugin flags Flags {
 				a     1
