@@ -82,15 +82,32 @@ func (d *DotSQLConfig) Init(ctx context.Context) error {
 	d.closeOnce = sync.OnceValue(db.Close)
 	return nil
 }
+
+var dotSQLPool = sync.Pool{
+	New: func() any { return &DotSQL{} },
+}
+
 func (d *DotSQLConfig) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return &DotSQL{db: d.DB, log: xtemplate.Logger(r.Context()), ctx: r.Context(), opt: d.TxOptions}, nil
+	ds := dotSQLPool.Get().(*DotSQL)
+	ds.db = d.DB
+	ds.ctx = r.Context()
+	ds.opt = d.TxOptions
+	return ds, nil
 }
 func (dp *DotSQLConfig) Finalize(v any, err error) error {
 	d := v.(*DotSQL)
 	if err != nil || xtemplate.ResponseStatus(d.ctx) >= 400 {
-		return errors.Join(err, d.rollback())
+		err = errors.Join(err, d.rollback())
+	} else {
+		err = errors.Join(err, d.commit())
 	}
-	return errors.Join(err, d.commit())
+	openRows := d.openRows[:0]
+	if cap(openRows) > 8 {
+		openRows = nil
+	}
+	*d = DotSQL{openRows: openRows}
+	dotSQLPool.Put(d)
+	return err
 }
 func (d *DotSQLConfig) Close() error {
 	if d.closeOnce != nil {
@@ -112,13 +129,33 @@ type DotSQL struct {
 	ctx      context.Context
 	opt      *sql.TxOptions
 	tx       *sql.Tx
-	openRows map[*sql.Rows]struct{}
+	openRows []*sql.Rows
+}
+
+func (c *DotSQL) logger() *slog.Logger {
+	if c.log == nil {
+		c.log = xtemplate.Logger(c.ctx)
+	}
+	return c.log
 }
 
 func (c *DotSQL) closeOpenRows() {
-	for r := range c.openRows {
+	for i, r := range c.openRows {
 		_ = r.Close()
-		delete(c.openRows, r)
+		c.openRows[i] = nil
+	}
+	c.openRows = c.openRows[:0]
+}
+
+func (c *DotSQL) removeOpenRows(target *sql.Rows) {
+	for i, r := range c.openRows {
+		if r == target {
+			last := len(c.openRows) - 1
+			c.openRows[i] = c.openRows[last]
+			c.openRows[last] = nil
+			c.openRows = c.openRows[:last]
+			return
+		}
 	}
 }
 
@@ -137,9 +174,12 @@ func (c *DotSQL) Exec(query string, params ...any) (result sql.Result, err error
 		return
 	}
 
-	defer func(start time.Time) {
-		c.log.Debug("Exec", slog.String("query", query), slog.Int("param_count", len(params)), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
-	}(time.Now())
+	if log := c.logger(); log.Enabled(c.ctx, slog.LevelDebug) {
+		start := time.Now()
+		defer func() {
+			log.LogAttrs(c.ctx, slog.LevelDebug, "Exec", slog.String("query", query), slog.Int("param_count", len(params)), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
+		}()
+	}
 
 	return c.tx.ExecContext(c.ctx, query, params...)
 }
@@ -160,41 +200,47 @@ func (c *DotSQL) QueryRows(query string, params ...any) (iter.Seq[map[string]any
 		return nil, err
 	}
 
-	start := time.Now()
-	log := func(err error) {
-		c.log.Debug("QueryRows", slog.String("query", query), slog.Int("param_count", len(params)), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
+	log := c.logger()
+	debug := log.Enabled(c.ctx, slog.LevelDebug)
+	var start time.Time
+	if debug {
+		start = time.Now()
 	}
 
 	result, err := c.tx.QueryContext(c.ctx, query, params...)
 	if err != nil {
-		log(err)
+		if debug {
+			log.LogAttrs(c.ctx, slog.LevelDebug, "QueryRows", slog.String("query", query), slog.Int("param_count", len(params)), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
+		}
 		return nil, fmt.Errorf("failed to execute query: %w", err)
 	}
 
 	columns, err := result.Columns()
 	if err != nil {
 		_ = result.Close()
-		log(err)
+		if debug {
+			log.LogAttrs(c.ctx, slog.LevelDebug, "QueryRows", slog.String("query", query), slog.Int("param_count", len(params)), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
+		}
 		return nil, err
 	}
 
-	if c.openRows == nil {
-		c.openRows = make(map[*sql.Rows]struct{})
-	}
-	c.openRows[result] = struct{}{}
+	c.openRows = append(c.openRows, result)
 
 	return func(yield func(map[string]any) bool) {
 		var err error
 		defer func() {
-			delete(c.openRows, result)
+			c.removeOpenRows(result)
 			_ = result.Close()
-			log(err)
+			if debug {
+				log.LogAttrs(c.ctx, slog.LevelDebug, "QueryRows", slog.String("query", query), slog.Int("param_count", len(params)), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
+			}
 		}()
 
 		n := len(columns)
+		vals := make([]any, n)
 		out := make([]any, n)
 		for i := range out {
-			out[i] = new(any)
+			out[i] = &vals[i]
 		}
 
 		for result.Next() {
@@ -203,7 +249,7 @@ func (c *DotSQL) QueryRows(query string, params ...any) (iter.Seq[map[string]any
 			}
 			row := make(map[string]any, n)
 			for i, col := range columns {
-				row[col] = *out[i].(*any)
+				row[col] = vals[i]
 			}
 			if !yield(row) {
 				return
@@ -220,9 +266,12 @@ func (c *DotSQL) querySingleRow(op, query string, params ...any) (columns []stri
 		return nil, nil, err
 	}
 
-	defer func(start time.Time) {
-		c.log.Debug(op, slog.String("query", query), slog.Int("param_count", len(params)), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
-	}(time.Now())
+	if log := c.logger(); log.Enabled(c.ctx, slog.LevelDebug) {
+		start := time.Now()
+		defer func() {
+			log.LogAttrs(c.ctx, slog.LevelDebug, op, slog.String("query", query), slog.Int("param_count", len(params)), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
+		}()
+	}
 
 	result, err := c.tx.QueryContext(c.ctx, query, params...)
 	if err != nil {
@@ -298,7 +347,9 @@ func (c *DotSQL) commit() error {
 	c.closeOpenRows()
 	if c.tx != nil {
 		err := c.tx.Commit()
-		c.log.Debug("commit", slog.Any("error", err))
+		if log := c.logger(); log.Enabled(c.ctx, slog.LevelDebug) {
+			log.LogAttrs(c.ctx, slog.LevelDebug, "commit", slog.Any("error", err))
+		}
 		c.tx = nil
 		return err
 	}
@@ -316,7 +367,9 @@ func (c *DotSQL) rollback() error {
 	c.closeOpenRows()
 	if c.tx != nil {
 		err := c.tx.Rollback()
-		c.log.Debug("rollback", slog.Any("error", err))
+		if log := c.logger(); log.Enabled(c.ctx, slog.LevelDebug) {
+			log.LogAttrs(c.ctx, slog.LevelDebug, "rollback", slog.Any("error", err))
+		}
 		c.tx = nil
 		if errors.Is(err, sql.ErrTxDone) && c.ctx.Err() != nil {
 			return nil
