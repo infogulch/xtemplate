@@ -146,11 +146,14 @@ func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 		}
 
 		// If the request provides a hash, check that it matches. If not, we don't have that file.
-		queryhash := r.URL.Query().Get("hash")
-		if queryhash != "" && queryhash != fileinfo.hash {
-			Logger(r.Context()).LogAttrs(r.Context(), slog.LevelDebug, "request for file with wrong hash query parameter", slog.String("expected", fileinfo.hash), slog.String("queryhash", queryhash))
-			http.NotFound(w, r)
-			return
+		var queryhash string
+		if r.URL.RawQuery != "" {
+			queryhash = r.URL.Query().Get("hash")
+			if queryhash != "" && queryhash != fileinfo.hash {
+				Logger(r.Context()).LogAttrs(r.Context(), slog.LevelDebug, "request for file with wrong hash query parameter", slog.String("expected", fileinfo.hash), slog.String("queryhash", queryhash))
+				http.NotFound(w, r)
+				return
+			}
 		}
 
 		// negotiate encoding between the client's q value preference and fileinfo.encodings ordering (prefer earlier listed encodings first)
@@ -188,11 +191,7 @@ func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 			}
 		}
 
-		etag := fileinfo.hash
-		if encoding.encoding != "identity" {
-			etag += "-" + encoding.encoding
-		}
-		w.Header().Add("Etag", `"`+etag+`"`)
+		w.Header().Add("Etag", encoding.etag)
 		w.Header().Add("Content-Type", fileinfo.contentType)
 		if encoding.encoding != "identity" {
 			w.Header().Add("Content-Encoding", encoding.encoding)

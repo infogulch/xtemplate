@@ -50,9 +50,16 @@ type fileInfo struct {
 }
 
 type encodingInfo struct {
-	encoding, path string
-	size           int64
-	modtime        time.Time
+	encoding, path, etag string
+	size                 int64
+	modtime              time.Time
+}
+
+func formatEtag(hash, encoding string) string {
+	if encoding == "identity" {
+		return `"` + hash + `"`
+	}
+	return `"` + hash + "-" + encoding + `"`
 }
 
 // encodingExts maps a content-encoding name to the file extension used for pre-compressed files.
@@ -167,7 +174,7 @@ func (b *builder) addStaticFileHandler(path_ string) error {
 			}
 			file.contentType = http.DetectContentType(content[:count])
 		}
-		file.encodings = []encodingInfo{{encoding: encoding, path: path_, size: size, modtime: stat.ModTime()}}
+		file.encodings = []encodingInfo{{encoding: encoding, path: path_, etag: formatEtag(sri, encoding), size: size, modtime: stat.ModTime()}}
 
 		pattern := "GET " + identityPath
 		handler := staticFileHandler(b.config.TemplateFS, file)
@@ -200,7 +207,7 @@ func (b *builder) addStaticFileHandler(path_ string) error {
 		if file.hash != sri {
 			return fmt.Errorf("encoded file contents did not match original file '%s': expected %s, got %s", path_, file.hash, sri)
 		}
-		file.encodings = append(file.encodings, encodingInfo{encoding: encoding, path: path_, size: size, modtime: stat.ModTime()})
+		file.encodings = append(file.encodings, encodingInfo{encoding: encoding, path: path_, etag: formatEtag(file.hash, encoding), size: size, modtime: stat.ModTime()})
 		sort.Slice(file.encodings, func(i, j int) bool { return file.encodings[i].size < file.encodings[j].size })
 		b.stats.StaticFilesAlternateEncodings += 1
 		b.config.Logger.Debug("added static file encoding", slog.String("path", identityPath), slog.String("filepath", path_), slog.String("encoding", encoding), slog.Int64("size", size), slog.Time("modtime", stat.ModTime()))
