@@ -79,8 +79,8 @@ func (smtpCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, er
 				return nil, h.ArgErr()
 			}
 			n, err := strconv.Atoi(s)
-			if err != nil {
-				return nil, h.Errf("%s must be an integer: %v", key, err)
+			if err != nil || n < 0 || (key == "port" && n > 65535) {
+				return nil, h.Errf("%s must be a valid non-negative integer, got %q", key, s)
 			}
 			if key == "port" {
 				cfg.Port = n
@@ -93,8 +93,8 @@ func (smtpCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, er
 				return nil, h.ArgErr()
 			}
 			n, err := strconv.ParseInt(s, 10, 64)
-			if err != nil {
-				return nil, h.Errf("max_message_bytes must be an integer: %v", err)
+			if err != nil || n < 0 {
+				return nil, h.Errf("max_message_bytes must be a non-negative integer, got %q", s)
 			}
 			cfg.MaxMessageBytes = n
 		case "send_timeout":
@@ -102,8 +102,9 @@ func (smtpCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, er
 			if !h.AllArgs(&s) {
 				return nil, h.ArgErr()
 			}
-			if _, err := time.ParseDuration(s); err != nil {
-				return nil, h.Errf("send_timeout must be a duration (e.g. 30s): %v", err)
+			dur, err := time.ParseDuration(s)
+			if err != nil || dur < 0 {
+				return nil, h.Errf("send_timeout must be a non-negative duration (e.g. 30s), got %q", s)
 			}
 			cfg.SendTimeout = s
 		default:

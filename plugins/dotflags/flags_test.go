@@ -3,7 +3,6 @@ package dotflags_test
 import (
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/spf13/afero"
@@ -39,18 +38,21 @@ func doRequest(inst *xtemplate.Instance, method, target string) *httptest.Respon
 }
 
 func TestFlagsProvider(t *testing.T) {
+	callerMap := map[string]string{"greeting": "hi"}
 	inst := buildInstance(t,
 		map[string]string{
-			"greet.html": `{{.Flags.Value "greeting"}}`,
+			"greet.html": `{{.Flags.Value "greeting"}}:{{.Empty.Value "missing"}}`,
 		},
-		dotflags.WithFlags(dotflags.DotFlagsConfig{Name: "Flags", Values: map[string]string{"greeting": "hi"}}),
+		dotflags.WithFlags(dotflags.DotFlagsConfig{Name: "Flags", Values: callerMap}),
+		dotflags.WithFlags(dotflags.DotFlagsConfig{Name: "Empty", Values: nil}),
 	)
+	callerMap["greeting"] = "mutated"
 
 	w := doRequest(inst, http.MethodGet, "/greet")
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
 	}
-	if body := w.Body.String(); !strings.Contains(body, "hi") {
-		t.Errorf("body = %q, want it to contain %q", body, "hi")
+	if body := w.Body.String(); body != "hi:" {
+		t.Errorf("body = %q, want %q", body, "hi:")
 	}
 }

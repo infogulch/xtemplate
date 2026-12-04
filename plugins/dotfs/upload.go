@@ -175,6 +175,12 @@ func (d DotFSRW) ReceiveFiles(dir string, maxFiles int, maxBytes int64) (UploadR
 
 	var files []UploadedFile
 	var manifestFiles []uploadManifestFile
+	const (
+		maxFormValueBytes int64 = 1 << 20 // 1 MiB cumulative RAM cap for non-file fields
+		maxFormFields           = 1000
+	)
+	var formBytes int64
+	var formFields int
 
 	for {
 		part, err := mr.NextPart()
@@ -188,13 +194,25 @@ func (d DotFSRW) ReceiveFiles(dir string, maxFiles int, maxBytes int64) (UploadR
 		filename := part.FileName()
 		formName := part.FormName()
 
-		// Empty client filename: treat as non-file field (do not store).
+		// Empty client filename: treat as non-file field (do not store), bounded
+		// by a separate RAM budget so large disk maxBytes cannot OOM the server.
 		if filename == "" {
-			val, err := readPartString(part, maxBytes)
+			formFields++
+			if formFields > maxFormFields {
+				_ = part.Close()
+				return fail(clientErr(fmt.Errorf("ReceiveFiles: too many form fields (max %d)", maxFormFields)))
+			}
+			rem := min(maxBytes, maxFormValueBytes) - formBytes - int64(len(formName))
+			if rem < 0 {
+				_ = part.Close()
+				return fail(clientErr(fmt.Errorf("ReceiveFiles: non-file form fields exceed memory limit")))
+			}
+			val, err := readPartString(part, rem)
 			_ = part.Close()
 			if err != nil {
 				return fail(mapBodyErr(fmt.Errorf("ReceiveFiles: read field %q: %w", formName, err)))
 			}
+			formBytes += int64(len(formName)) + int64(len(val))
 			seedFormField(r, formName, val)
 			continue
 		}
@@ -276,29 +294,17 @@ func cleanUploadDir(dir string) (string, error) {
 	if dir == "" {
 		return "", clientErr(fmt.Errorf("ReceiveFiles: dir must not be empty"))
 	}
-	cleaned := path.Clean(dir)
-	if path.IsAbs(cleaned) || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return "", clientErr(fmt.Errorf("ReceiveFiles: dir must be a relative path without '..': %q", dir))
-	}
-	// Reject volume/drive paths and backslashes.
-	if len(cleaned) >= 2 && cleaned[1] == ':' {
-		return "", clientErr(fmt.Errorf("ReceiveFiles: dir must be a relative path: %q", dir))
-	}
-	if strings.Contains(dir, "\\") || strings.Contains(cleaned, "\\") {
-		return "", clientErr(fmt.Errorf("ReceiveFiles: dir must use '/' separators: %q", dir))
-	}
-	// path.Clean can leave "foo/.." as cleaned forms; after Clean, ".." segments
-	// should only remain as prefix we already rejected. Also reject absolute
-	// after Clean of paths like "/abs".
-	if strings.Contains(cleaned, "/../") || strings.HasSuffix(cleaned, "/..") {
-		return "", clientErr(fmt.Errorf("ReceiveFiles: dir must be a relative path without '..': %q", dir))
+	cleaned, err := cleanRelPath(dir)
+	if err != nil {
+		return "", clientErr(fmt.Errorf("ReceiveFiles: %w", err))
 	}
 	return cleaned, nil
 }
 
 // storedExtension returns a leading-dot extension for storage, or ".upload".
 // Rules: path.Ext of the basename; body length 1–20; charset [a-zA-Z0-9];
-// lowercase when storing.
+// lowercase when storing. Active browser document extensions (.html, .svg,
+// .xml, etc.) downgrade to ".upload" to prevent stored XSS if served inline.
 func storedExtension(originalName string) string {
 	base := path.Base(strings.ReplaceAll(originalName, "\\", "/"))
 	ext := path.Ext(base)
@@ -315,7 +321,12 @@ func storedExtension(originalName string) string {
 			return ".upload"
 		}
 	}
-	return "." + strings.ToLower(body)
+	lower := strings.ToLower(body)
+	switch lower {
+	case "html", "htm", "xhtml", "mhtml", "svg", "svgz", "xml":
+		return ".upload"
+	}
+	return "." + lower
 }
 
 func ensureForm(r *http.Request) {

@@ -137,6 +137,10 @@ func TestSMTPCaddyfile_Errors(t *testing.T) {
 		"non-int port":         "\t\thost h\n\t\tfrom f@x.com\n\t\tport notanint",
 		"non-int max_rec":      "\t\thost h\n\t\tfrom f@x.com\n\t\tmax_recipients x",
 		"non-int max_bytes":    "\t\thost h\n\t\tfrom f@x.com\n\t\tmax_message_bytes x",
+		"negative port":        "\t\thost h\n\t\tfrom f@x.com\n\t\tport -1",
+		"port > 65535":         "\t\thost h\n\t\tfrom f@x.com\n\t\tport 70000",
+		"negative max_bytes":   "\t\thost h\n\t\tfrom f@x.com\n\t\tmax_message_bytes -5",
+		"negative timeout":     "\t\thost h\n\t\tfrom f@x.com\n\t\tsend_timeout -5s",
 		"bad duration":         "\t\thost h\n\t\tfrom f@x.com\n\t\tsend_timeout notaduration",
 		"missing arg for host": "",
 	}

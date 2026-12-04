@@ -40,6 +40,12 @@ func TestResolveProviders_roundtrip(t *testing.T) {
 	if p.Name != "X" || p.Val != "hello" {
 		t.Fatalf("unexpected decoded value: %+v", p)
 	}
+
+	// Unknown JSON fields on plugin config must fail closed.
+	bad := json.RawMessage(`{"type":"_test","name":"X","typo_field":"oops"}`)
+	if _, err := resolvePlugins([]json.RawMessage{bad}); err == nil {
+		t.Fatal("expected error for unknown plugin JSON field, got nil")
+	}
 }
 
 func TestResolveProviders_unknownWellKnown(t *testing.T) {

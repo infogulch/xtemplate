@@ -24,6 +24,8 @@ func init() {
 func WithBus(cfg DotBusConfig) xtemplate.Option {
 	return xtemplate.WithPlugin(func() xtemplate.Plugin {
 		cp := cfg
+		cp.bus = nil
+		cp.stopKick = nil
 		return &cp
 	})
 }

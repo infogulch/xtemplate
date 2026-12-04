@@ -31,6 +31,7 @@ func WithSQL(cfg DotSQLConfig) xtemplate.Option {
 		}
 		return xtemplate.WithPlugin(func() xtemplate.Plugin {
 			cp := cfg
+			cp.closeOnce = nil
 			return &cp
 		})(c)
 	}

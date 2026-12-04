@@ -1,7 +1,7 @@
 package dotflags
 
 import (
-	"fmt"
+	"maps"
 	"net/http"
 
 	"github.com/infogulch/xtemplate"
@@ -25,15 +25,11 @@ func (d DotFlags) Value(key string) string {
 // the config. cfg is copied by value when WithFlags is called; each build
 // gets a fresh [DotFlagsConfig].
 func WithFlags(cfg DotFlagsConfig) xtemplate.Option {
-	return func(c *xtemplate.Config) error {
-		if cfg.Values == nil {
-			return fmt.Errorf("dotflags: provider %q requires non-nil Values map", cfg.Name)
-		}
-		return xtemplate.WithPlugin(func() xtemplate.Plugin {
-			cp := cfg
-			return &cp
-		})(c)
-	}
+	return xtemplate.WithPlugin(func() xtemplate.Plugin {
+		cp := cfg
+		cp.Values = maps.Clone(cfg.Values)
+		return &cp
+	})
 }
 
 // DotFlagsConfig configures an xtemplate dot field to expose a static

@@ -1,6 +1,7 @@
 package xtemplate
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 )
@@ -20,6 +21,12 @@ var registry = map[string]PluginFactory{}
 // Panics on duplicate registration (names the type in the message; the registering
 // package is identified by the runtime's stack trace).
 func RegisterPlugin(name string, ctor PluginFactory) {
+	if name == "" {
+		panic("xtemplate: plugin type name must not be empty")
+	}
+	if ctor == nil {
+		panic(fmt.Sprintf("xtemplate: plugin type %q registered with nil constructor", name))
+	}
 	if _, exists := registry[name]; exists {
 		panic(fmt.Sprintf("xtemplate: plugin type %q already registered", name))
 	}
@@ -27,31 +34,43 @@ func RegisterPlugin(name string, ctor PluginFactory) {
 }
 
 // resolvePlugins decodes each raw JSON entry by peeking its "type" field,
-// looking up the constructor, and re-decoding into the concrete type.
+// looking up the constructor, and re-decoding into the concrete type with
+// unknown fields rejected so misspelled config keys fail closed.
 func resolvePlugins(raw []json.RawMessage) ([]Plugin, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
 	out := make([]Plugin, 0, len(raw))
 	for _, msg := range raw {
-		var probe struct {
-			Type string `json:"type"`
-		}
-		if err := json.Unmarshal(msg, &probe); err != nil {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(msg, &fields); err != nil {
 			return nil, fmt.Errorf("xtemplate: failed to read plugin type: %w", err)
 		}
-		ctor, ok := registry[probe.Type]
-		if !ok {
-			switch probe.Type {
-			case "sql", "fs", "flags", "nats", "smtp", "bus", "authz":
-				return nil, fmt.Errorf("xtemplate: unknown plugin type %q; add it by importing github.com/infogulch/xtemplate/plugins/dot%s", probe.Type, probe.Type)
-			default:
-				return nil, fmt.Errorf("xtemplate: unknown plugin type %q; ensure the plugin package that registers type %q is imported", probe.Type, probe.Type)
+		var probeType string
+		if rawType, ok := fields["type"]; ok {
+			if err := json.Unmarshal(rawType, &probeType); err != nil {
+				return nil, fmt.Errorf("xtemplate: failed to read plugin type: %w", err)
 			}
 		}
+		ctor, ok := registry[probeType]
+		if !ok {
+			switch probeType {
+			case "sql", "fs", "flags", "nats", "smtp", "bus", "authz":
+				return nil, fmt.Errorf("xtemplate: unknown plugin type %q; add it by importing github.com/infogulch/xtemplate/plugins/dot%s", probeType, probeType)
+			default:
+				return nil, fmt.Errorf("xtemplate: unknown plugin type %q; ensure the plugin package that registers type %q is imported", probeType, probeType)
+			}
+		}
+		delete(fields, "type")
+		cleaned, err := json.Marshal(fields)
+		if err != nil {
+			return nil, fmt.Errorf("xtemplate: failed to prepare plugin %q config: %w", probeType, err)
+		}
 		p := ctor()
-		if err := json.Unmarshal(msg, p); err != nil {
-			return nil, fmt.Errorf("xtemplate: failed to decode plugin %q config: %w", probe.Type, err)
+		dec := json.NewDecoder(bytes.NewReader(cleaned))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(p); err != nil {
+			return nil, fmt.Errorf("xtemplate: failed to decode plugin %q config: %w", probeType, err)
 		}
 		out = append(out, p)
 	}

@@ -76,8 +76,9 @@ import (
 )
 
 const (
-	maxPooledBufCap   = 64 << 10 // 64 KiB; drop larger buffers instead of pinning in bufPool
-	maxReadBufferGrow = 1 << 24  // 16 MiB pre-allocation cap for Read
+	maxPooledBufCap     = 64 << 10 // 64 KiB; drop larger buffers instead of pinning in bufPool
+	maxReadBufferGrow   = 1 << 24  // 16 MiB pre-allocation cap for Read
+	defaultMaxReadBytes = 64 << 20 // 64 MiB default safety cap for DotFS.Read
 )
 
 var bufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
@@ -94,6 +95,8 @@ func init() {
 func WithFS(cfg DotFSConfig) xtemplate.Option {
 	return xtemplate.WithPlugin(func() xtemplate.Plugin {
 		cp := cfg
+		cp.root = nil
+		cp.closeOnce = nil
 		return &cp
 	})
 }
@@ -210,10 +213,11 @@ func probeWritable(afs afero.Fs, pathHint string) error {
 }
 
 func (p *DotFSConfig) Value(w http.ResponseWriter, r *http.Request) (any, error) {
+	opened := make([]afero.File, 0)
 	base := DotFS{
 		fs:     p.FS,
 		log:    xtemplate.Logger(r.Context()),
-		opened: make(map[afero.File]struct{}),
+		opened: &opened,
 	}
 	if p.Writable {
 		received := false
@@ -238,12 +242,16 @@ func (p *DotFSConfig) Finalize(a any, err error) error {
 		return err
 	}
 
-	errs := []error{}
-	for file := range d.opened {
+	if d.opened == nil {
+		return err
+	}
+	var errs []error
+	for _, file := range *d.opened {
 		if cerr := file.Close(); cerr != nil && !errors.Is(cerr, fs.ErrClosed) {
 			errs = append(errs, cerr)
 		}
 	}
+	*d.opened = nil
 	if len(errs) != 0 {
 		d.log.Warn("failed to close files", slog.Any("errors", errors.Join(errs...)))
 	}
@@ -256,10 +264,10 @@ func (p *DotFSConfig) Finalize(a any, err error) error {
 type DotFS struct {
 	fs  afero.Fs
 	log *slog.Logger
-	// opened is written without synchronization. This is safe only because
-	// template execution for a single request runs on a single goroutine, so
-	// there are no concurrent writers to this map.
-	opened map[afero.File]struct{}
+	// opened is a request-scoped slice pointer shared across Chroot copies so
+	// every file opened during template execution is closed in Finalize without
+	// hashing arbitrary afero.File interface values in a map.
+	opened *[]afero.File
 }
 
 // DotFSRW embeds [DotFS] for the shared read method set and adds request-scoped
@@ -352,7 +360,21 @@ func (d DotFS) Stat(filename string) (fs.FileInfo, error) {
 }
 
 // Read returns the contents of a filename relative to the FS root as a string.
-func (d DotFS) Read(name string) (string, error) {
+// An optional maxBytes argument caps how many bytes may be read into memory
+// (default 64 MiB).
+func (d DotFS) Read(name string, maxBytes ...int64) (string, error) {
+	limit := int64(defaultMaxReadBytes)
+	switch len(maxBytes) {
+	case 0:
+	case 1:
+		if maxBytes[0] <= 0 {
+			return "", fmt.Errorf("Read: maxBytes must be positive, got %d", maxBytes[0])
+		}
+		limit = maxBytes[0]
+	default:
+		return "", fmt.Errorf("Read: expected at most one maxBytes argument, got %d", len(maxBytes))
+	}
+
 	clean, err := cleanRelPath(name)
 	if err != nil {
 		return "", err
@@ -367,6 +389,12 @@ func (d DotFS) Read(name string) (string, error) {
 	stat, err := file.Stat()
 	if err != nil {
 		return "", err
+	}
+	if stat.IsDir() {
+		return "", fmt.Errorf("read %s: is a directory", clean)
+	}
+	if stat.Size() > limit {
+		return "", fmt.Errorf("read %s: file size %d exceeds limit %d", clean, stat.Size(), limit)
 	}
 
 	buf := bufPool.Get().(*bytes.Buffer)
@@ -384,9 +412,12 @@ func (d DotFS) Read(name string) (string, error) {
 		buf.Grow(int(sz))
 	}
 
-	_, err = io.Copy(buf, file)
+	n, err := io.Copy(buf, io.LimitReader(file, limit+1))
 	if err != nil {
 		return "", err
+	}
+	if n > limit {
+		return "", fmt.Errorf("read %s: file exceeds limit %d bytes", clean, limit)
 	}
 
 	return buf.String(), nil
@@ -404,7 +435,9 @@ func (d DotFS) Open(filename string) (afero.File, error) {
 	}
 
 	d.log.Debug("opened file", slog.String("filename", filename))
-	d.opened[file] = struct{}{}
+	if d.opened != nil {
+		*d.opened = append(*d.opened, file)
+	}
 
 	return file, nil
 }

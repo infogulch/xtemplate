@@ -40,6 +40,12 @@ func (natsCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, er
 	for h.NextBlock(1) {
 		switch h.Val() {
 		case "conn_options":
+			if h.NextArg() {
+				return nil, h.ArgErr()
+			}
+			if cfg.ConnOptions != nil {
+				return nil, h.Err("duplicate conn_options block")
+			}
 			cfg.ConnOptions = &connOptions{}
 			for h.NextBlock(2) {
 				switch h.Val() {
@@ -50,6 +56,9 @@ func (natsCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, er
 				default:
 					return nil, h.Errf("unknown conn_options option '%s'", h.Val())
 				}
+			}
+			if cfg.ConnOptions.Url == "" {
+				return nil, h.Err("conn_options requires a 'url' option")
 			}
 		default:
 			return nil, h.Errf("unknown nats provider option '%s'", h.Val())
