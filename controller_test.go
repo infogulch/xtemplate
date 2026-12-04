@@ -430,7 +430,7 @@ func TestRegisterPlugin_IsPublicName(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 1 {
-		t.Fatalf("got %d providers", len(got))
+		t.Fatalf("got %d plugins", len(got))
 	}
 }
 

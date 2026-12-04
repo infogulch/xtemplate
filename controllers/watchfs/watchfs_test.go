@@ -88,11 +88,8 @@ func TestController_DefaultsPath(t *testing.T) {
 	if s.Path != "" {
 		t.Fatalf("zero Path should be empty before Start, got %q", s.Path)
 	}
-	// Start with missing default dir may error if templates/ is absent.
-	cfg, err := xtemplate.New().Options(xtemplate.WithController(s), xtemplate.WithMinify(false))
-	if err != nil {
-		t.Fatalf("Options: %v", err)
+	neg := &Controller{Debounce: xtemplate.Duration(-10 * time.Millisecond)}
+	if _, err := neg.Init(t.Context(), nil); err == nil {
+		t.Fatal("expected error for negative Debounce")
 	}
-	_, err = cfg.Server()
-	_ = err // environment-dependent
 }

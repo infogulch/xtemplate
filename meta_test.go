@@ -237,10 +237,10 @@ func TestMetaMultipleConsumersAndCloneIsolation(t *testing.T) {
 
 func TestMetaFailClosedUnclaimed(t *testing.T) {
 	cases := []struct {
-		name      string
-		files     map[string]string
-		providers []xtemplate.Plugin
-		wantErr   string
+		name    string
+		files   map[string]string
+		plugins []xtemplate.Plugin
+		wantErr string
 	}{
 		{
 			name:    "no MetaHandler configured",
@@ -250,7 +250,7 @@ func TestMetaFailClosedUnclaimed(t *testing.T) {
 		{
 			name:  "typo in meta name",
 			files: map[string]string{"index.html": `{{meta "atuh" "public"}}hi`},
-			providers: []xtemplate.Plugin{
+			plugins: []xtemplate.Plugin{
 				&spyMetaHandler{claim: []string{"authz"}},
 			},
 			wantErr: `unhandled meta "atuh"`,
@@ -265,7 +265,7 @@ func TestMetaFailClosedUnclaimed(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := []xtemplate.Option{xtemplate.WithTemplateFS(memFS(t, tc.files))}
-			for _, p := range tc.providers {
+			for _, p := range tc.plugins {
 				p := p
 				opts = append(opts, xtemplate.WithPlugin(func() xtemplate.Plugin { return p }))
 			}

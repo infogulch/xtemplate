@@ -4,11 +4,7 @@
       "type": "sql",
       "name": "DB",
       "driver": "sqlite3",
-      "connstr": "file:./contacts.sqlite"
+      "connstr": "file:./contacts.sqlite?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
     }
-  ],
-  "controller": {
-    "type": "os",
-    "path": "templates"
-  }
+  ]
 }

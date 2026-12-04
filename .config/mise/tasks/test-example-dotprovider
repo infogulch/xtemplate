@@ -2,17 +2,4 @@
 #MISE description="Build, serve, and integration-test the dotprovider example"
 #MISE depends=["build-example-dotprovider"]
 use ../lib.nu *
-
-let work = (new-example-dir dotprovider)
-let bin = (xt-bin example-dotprovider)
-let server = (job spawn {
-    cd $work
-    ^$bin --log-level -4 --config-file config.json --listen :0 out+err> server.log
-})
-let port = (wait-listen-port ($work | path join server.log))
-let outcome = (try { run-example $port $work; "ok" } catch { |e| $e.msg })
-job kill $server
-if $outcome != "ok" {
-    print -e $"test-example-dotprovider failed: ($outcome)"
-    exit 1
-}
+serve-and-test-example dotprovider --bin-name example-dotprovider

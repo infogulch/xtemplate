@@ -5,12 +5,12 @@ Flag inventory for the standalone binary, and how the `app` package loads config
 Related:
 
 - When to use each controller type and how to install or run: [Deployment modes](deployment-modes.md).
-- Field meanings, providers, and JSON/Caddyfile/library shapes: [Configuration](configuration.md).
+- Field meanings, plugins, and JSON/Caddyfile/library shapes: [Configuration](configuration.md).
 - Custom binaries: [Custom build](../how-to/custom-build.md).
 
 ## Binary
 
-One entrypoint: [`cmd/xtemplate`](../../cmd/xtemplate). It blank-imports core providers and optional controllers (`watchfs`, `git`), then sets [`DefaultControllerType`](https://pkg.go.dev/github.com/infogulch/xtemplate#DefaultControllerType) to **`watchfs`**, so the release CLI defaults to live reload. Override with `--controller-type` or JSON `"controller": {"type":…}`.
+One entrypoint: [`cmd/xtemplate`](../../cmd/xtemplate). It blank-imports core plugins and optional controllers (`watchfs`, `git`), then sets [`DefaultControllerType`](https://pkg.go.dev/github.com/infogulch/xtemplate#DefaultControllerType) to **`watchfs`**, so the release CLI defaults to live reload. Override with `--controller-type` or JSON `"controller": {"type":…}`.
 
 ```shell
 go install github.com/infogulch/xtemplate/cmd/xtemplate@latest
@@ -64,7 +64,7 @@ When both JSON `"controller"."type"` and `--controller-type` are set, **CLI wins
 
 ## Validation (`xtemplate check`)
 
-`xtemplate check` validates templates, routes, and provider references offline (without starting a server, calling provider `Initializer`s, or executing `INIT` templates) and exits non-zero on error. It forces `minify=false` so errors report exact file and line numbers.
+`xtemplate check` validates templates, routes, and plugin references offline (without starting a server, calling plugin `Initializer`s, or executing `INIT` templates) and exits non-zero on error. It forces `minify=false` so errors report exact file and line numbers.
 
 Accepts all standard config flags (`-f`, `-c`, `-t`, `--template-ext`, `--ldelim`, `--rdelim`) plus an optional leading template directory path:
 
@@ -75,13 +75,13 @@ Accepts all standard config flags (`-f`, `-c`, `-t`, `--template-ext`, `--ldelim
 # Validate a specific directory
 ./xtemplate check ./public
 
-# Validate templates against providers declared in config.json (CI / editor hook)
+# Validate templates against plugins declared in config.json (CI / editor hook)
 ./xtemplate check -f config.json
 ```
 
 ## Language server (`xtemplate lsp`)
 
-`xtemplate lsp` starts a Language Server Protocol (LSP) server over stdin/stdout for editor diagnostics, provider-aware completions, hover documentation, go-to-definition, references, and document symbols. Like `check`, it runs offline (never opens databases, runs `INIT` templates, or binds a port) and reflects the exact providers and `FuncMap`s linked into the binary.
+`xtemplate lsp` starts a Language Server Protocol (LSP) server over stdin/stdout for editor diagnostics, plugin-aware completions, hover documentation, go-to-definition, references, and document symbols. Like `check`, it runs offline (never opens databases, runs `INIT` templates, or binds a port) and reflects the exact plugins and `FuncMap`s linked into the binary.
 
 Accepts the same config flags as `check` plus an optional leading template directory path. When invoked with no arguments, it auto-discovers `config.json`, `xtemplate.json`, or `templates/` in the editor's workspace root:
 

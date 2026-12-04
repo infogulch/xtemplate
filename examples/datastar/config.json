@@ -4,15 +4,11 @@
       "type": "sql",
       "name": "DB",
       "driver": "sqlite3",
-      "connstr": "file:./counter.sqlite"
+      "connstr": "file:./counter.sqlite?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
     },
     {
       "type": "bus",
       "name": "Bus"
     }
-  ],
-  "controller": {
-    "type": "os",
-    "path": "templates"
-  }
+  ]
 }

@@ -4,7 +4,7 @@ Because routing, SQL queries, authorization rules, and HTML live directly in `.h
 
 ## 1. Run offline static checks (`xtemplate check`)
 
-Start every test run and CI job with `xtemplate check`. It parses every template, validates `.` / `$` field and method chains against configured provider prototypes, checks `{{template}}` and `.X.Template` targets, rejects unclaimed `{{meta}}` declarations, and verifies `dotauthz` route coverage—without opening databases or running `INIT` templates.
+Start every test run and CI job with `xtemplate check`. It parses every template, validates `.` / `$` field and method chains against configured plugin prototypes, checks `{{template}}` and `.X.Template` targets, rejects unclaimed `{{meta}}` declarations, and verifies `dotauthz` route coverage—without opening databases or running `INIT` templates.
 
 ```shell
 xtemplate check -f config.json
@@ -73,7 +73,7 @@ Using `--connect-to` keeps `localhost:8080` hardcoded in `.hurl` files while all
 
 ## 3. Test in-process with Go `httptest` and in-memory SQLite
 
-When your repo already includes Go (for a custom provider, embedded binary, or Go test runner), build an `*xtemplate.Instance` directly inside a `*_test.go` file. There are no sockets, no sleeps, and each test gets an isolated in-memory SQLite database.
+When your repo already includes Go (for a custom plugin, embedded binary, or Go test runner), build an `*xtemplate.Instance` directly inside a `*_test.go` file. There are no sockets, no sleeps, and each test gets an isolated in-memory SQLite database.
 
 ```go
 package contacts_test
@@ -138,7 +138,7 @@ func TestContactsCRUD(t *testing.T) {
 ### Practical notes for `httptest`
 
 - **SQLite in-memory pools:** always call `db.SetMaxOpenConns(1)` with `file::memory:` (or use a per-test temp file via `filepath.Join(t.TempDir(), "test.sqlite")`). If `database/sql` opens a second connection to `file::memory:`, SQLite creates a separate empty database.
-- **Multiple providers sharing SQLite (e.g. `sql` + `authz`):** pass the same `*sql.DB` to both `dotsql.WithSQL` and `dotauthz.WithAuthz`—or use a `t.TempDir()` SQLite file with `?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)` so concurrent reads from `dotauthz` do not block on `MaxOpenConns(1)`.
+- **Multiple plugins sharing SQLite (e.g. `sql` + `authz`):** pass the same `*sql.DB` to both `dotsql.WithSQL` and `dotauthz.WithAuthz`—or use a `t.TempDir()` SQLite file with `?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)` so concurrent reads from `dotauthz` do not block on `MaxOpenConns(1)`.
 - **Cross-origin headers:** `httptest.NewRequest` omits `Origin` and `Sec-Fetch-Site`, which Go's `CrossOriginProtection` allows by default; when testing cross-origin rejections explicitly, set `Origin` / `Sec-Fetch-Site` on the request.
 - **Trusted proxy headers with `dotauthz`:** set `req.RemoteAddr = "127.0.0.1:12345"` and `req.Header.Set("X-Remote-User", "alice")` alongside `TrustedProxies: []string{"127.0.0.1"}`.
 

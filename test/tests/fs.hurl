@@ -13,6 +13,7 @@ HTTP 200
 [Asserts]
 body contains "<!doctype html>"
 body contains "world.txt"
+body not contains "ERR:"
 
 # serve content
 GET http://localhost:8080/fs/serve

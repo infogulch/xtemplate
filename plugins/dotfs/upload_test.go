@@ -17,6 +17,10 @@ func TestStoredExtension(t *testing.T) {
 		{"x.jpeǵ", ".upload"},
 		{"x.foo-bar", ".upload"},
 		{`C:\path\file.PNG`, ".png"},
+		{"evil.HTML", ".upload"},
+		{"icon.svg", ".upload"},
+		{"doc.xhtml", ".upload"},
+		{"feed.xml", ".upload"},
 		{"", ".upload"},
 	}
 	for _, tc := range cases {
@@ -35,7 +39,7 @@ func TestCleanUploadDir(t *testing.T) {
 	if err != nil || ok != "a/c" {
 		t.Fatalf("a/b/../c: got %q, %v", ok, err)
 	}
-	for _, bad := range []string{"", "..", "../x", "/abs", `C:\x`, `foo\bar`} {
+	for _, bad := range []string{"", "..", "../x", "/abs", `C:\x`, `foo\bar`, "bad\x00dir"} {
 		if _, err := cleanUploadDir(bad); err == nil {
 			t.Errorf("cleanUploadDir(%q): want error", bad)
 		}

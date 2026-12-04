@@ -34,3 +34,25 @@ Content-Type: text/plain; charset=utf-8
 [Asserts]
 header "Access-Control-Allow-Origin" not exists
 body == "testing"
+
+# Cross-origin POST is rejected by Go 1.25+ http.CrossOriginProtection with 403
+POST http://localhost:8080/hello
+Origin: http://evil.com
+
+HTTP 403
+
+# Cross-site Sec-Fetch-Site POST is rejected with 403
+POST http://localhost:8080/hello
+Sec-Fetch-Site: cross-site
+
+HTTP 403
+
+# Same-origin POST succeeds
+POST http://localhost:8080/hello
+Origin: http://localhost:8080
+[FormParams]
+name: Ada
+
+HTTP 200
+[Asserts]
+body == "Hello, Ada!"

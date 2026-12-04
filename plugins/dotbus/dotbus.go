@@ -2,7 +2,7 @@
 // multi-producer multi-consumer topic fan-out for templates.
 //
 // Use it for single-process SSE and live UI messaging. Prefer the nats
-// provider when you need multi-process delivery, request/reply, persistence,
+// plugin when you need multi-process delivery, request/reply, persistence,
 // or JetStream.
 package dotbus
 
@@ -24,6 +24,8 @@ func init() {
 func WithBus(cfg DotBusConfig) xtemplate.Option {
 	return xtemplate.WithPlugin(func() xtemplate.Plugin {
 		cp := cfg
+		cp.bus = nil
+		cp.stopKick = nil
 		return &cp
 	})
 }
@@ -46,7 +48,7 @@ var (
 	_ xtemplate.Closer      = &DotBusConfig{}
 )
 
-// FieldName returns the dot field name contributed by this provider.
+// FieldName returns the dot field name contributed by this plugin.
 func (d *DotBusConfig) FieldName() string { return d.Name }
 
 // Prototype returns the per-request field type.
@@ -95,7 +97,7 @@ func (d *DotBusConfig) Finalize(v any, err error) error {
 	return err
 }
 
-// DotBus is the per-request template value for the bus provider.
+// DotBus is the per-request template value for the bus plugin.
 type DotBus struct {
 	bus      *Bus
 	ctx      context.Context

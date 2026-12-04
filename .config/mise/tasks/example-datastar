@@ -3,4 +3,4 @@
 #MISE depends=["build-cli"]
 use ../lib.nu *
 cd ($env.ROOT | path join examples datastar)
-^($env.DIST_DIR | path join xtemplate) --config-file config.json --listen :9007
+^(xt-bin xtemplate) --config-file config.json --listen 127.0.0.1:9007

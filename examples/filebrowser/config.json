@@ -6,9 +6,5 @@
       "path": "files",
       "writable": true
     }
-  ],
-  "controller": {
-    "type": "os",
-    "path": "templates"
-  }
+  ]
 }

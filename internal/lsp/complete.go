@@ -29,39 +29,121 @@ var templateKeywords = []struct {
 	{"continue", "next iteration of innermost range"},
 }
 
-var errorType = reflect.TypeFor[error]()
+var (
+	errorType  = reflect.TypeFor[error]()
+	stringType = reflect.TypeFor[string]()
+)
 
 // actionAtCursor locates the enclosing template action (between LDelim and
-// RDelim) containing offset. Returns the raw text inside the action before
-// offset, the byte offset where the action's inner text begins, and ok=false
-// if offset is outside any template action (e.g. in plain HTML).
+// RDelim) containing offset, ignoring delimiter substrings inside Go string or
+// raw-string literals and skipping template comments.
 func actionAtCursor(content, ldelim, rdelim string, offset int) (before string, innerStart int, fullAction string, actionStart int, ok bool) {
-	if offset < 0 || offset > len(content) {
+	if offset < 0 || offset > len(content) || ldelim == "" || rdelim == "" {
 		return "", 0, "", 0, false
 	}
-	openIdx := strings.LastIndex(content[:offset], ldelim)
-	if openIdx < 0 {
-		return "", 0, "", 0, false
+	i := 0
+	for i < len(content) {
+		rel := strings.Index(content[i:], ldelim)
+		if rel < 0 {
+			return "", 0, "", 0, false
+		}
+		actStart := i + rel
+		if actStart > offset {
+			return "", 0, "", 0, false
+		}
+		afterOpen := actStart + len(ldelim)
+		// Check for template comment {{/* ... */}} or {{- /* ... */}}.
+		commentBody := afterOpen
+		if commentBody+1 < len(content) && content[commentBody] == '-' && content[commentBody+1] == ' ' {
+			commentBody += 2
+		}
+		if strings.HasPrefix(content[commentBody:], "/*") {
+			endComment := strings.Index(content[commentBody+2:], "*/")
+			if endComment < 0 {
+				return "", 0, "", 0, false
+			}
+			afterStar := commentBody + 2 + endComment + 2
+			if afterStar < len(content) && content[afterStar] == ' ' && afterStar+1 < len(content) && content[afterStar+1] == '-' {
+				afterStar += 2
+			}
+			if strings.HasPrefix(content[afterStar:], rdelim) {
+				closeEnd := afterStar + len(rdelim)
+				if offset <= closeEnd {
+					return "", 0, "", 0, false
+				}
+				i = closeEnd
+				continue
+			}
+			return "", 0, "", 0, false
+		}
+
+		// Scan inside action, respecting "..." and `...` literals.
+		j := afterOpen
+		inQuote := byte(0)
+		closedAt := -1
+		abandonedAt := -1
+		for j < len(content) {
+			ch := content[j]
+			if inQuote != 0 {
+				if inQuote == '"' && ch == '\\' {
+					j += 2
+					continue
+				}
+				if ch == inQuote || (inQuote == '"' && (ch == '\n' || ch == '\r')) {
+					inQuote = 0
+				}
+				j++
+				continue
+			}
+			if strings.HasPrefix(content[j:], rdelim) {
+				closedAt = j
+				break
+			}
+			if ldelim != rdelim && strings.HasPrefix(content[j:], ldelim) {
+				abandonedAt = j
+				break
+			}
+			if ch == '"' || ch == '`' {
+				inQuote = ch
+			}
+			j++
+		}
+
+		if abandonedAt >= 0 {
+			if offset <= abandonedAt {
+				return sliceAction(content, actStart, ldelim, abandonedAt, false, offset)
+			}
+			i = abandonedAt
+			continue
+		}
+		if closedAt >= 0 {
+			if offset <= closedAt {
+				return sliceAction(content, actStart, ldelim, closedAt, true, offset)
+			}
+			i = closedAt + len(rdelim)
+			continue
+		}
+		// Unclosed action extending to EOF.
+		return sliceAction(content, actStart, ldelim, len(content), false, offset)
 	}
-	// If there's a closing delimiter between openIdx and offset, cursor is outside.
-	if strings.Contains(content[openIdx+len(ldelim):offset], rdelim) {
-		return "", 0, "", 0, false
-	}
-	start := openIdx + len(ldelim)
+	return "", 0, "", 0, false
+}
+
+func sliceAction(content string, actStart int, ldelim string, end int, hasClose bool, offset int) (string, int, string, int, bool) {
+	start := actStart + len(ldelim)
 	if start < len(content) && content[start] == '-' {
 		start++
 	}
 	if offset < start {
 		return "", 0, "", 0, false
 	}
-	end := len(content)
-	if closeRel := strings.Index(content[offset:], rdelim); closeRel >= 0 {
-		end = offset + closeRel
-		if end > start && content[end-1] == '-' {
-			end--
-		}
+	if hasClose && end > start && content[end-1] == '-' {
+		end--
 	}
-	return content[start:offset], start, content[start:end], openIdx, true
+	if end < offset {
+		end = offset
+	}
+	return content[start:offset], start, content[start:end], actStart, true
 }
 
 // inferScopeAt returns the innermost scope covering offset in a file. When the
@@ -111,17 +193,20 @@ func (s *Server) inferScopeAt(a *analyze.Analysis, relPath, content string, offs
 // of identical byte length (preserving newlines) so text/template/parse can
 // parse the surrounding file and recover enclosing scopes.
 func maskActionAt(content, ldelim, rdelim string, offset int) (string, bool) {
-	_, _, _, actionStart, ok := actionAtCursor(content, ldelim, rdelim, offset)
+	_, innerStart, fullAction, actionStart, ok := actionAtCursor(content, ldelim, rdelim, offset)
 	if !ok {
 		return "", false
 	}
-	end := offset
-	if closeRel := strings.Index(content[offset:], rdelim); closeRel >= 0 {
-		// Only consume the closing delimiter if there is no new opening delimiter before it.
-		between := content[offset : offset+closeRel]
-		if !strings.Contains(between, ldelim) {
-			end = offset + closeRel + len(rdelim)
-		}
+	end := innerStart + len(fullAction)
+	// Consume optional '-' and closing delimiter if present right after fullAction.
+	rem := end
+	if rem < len(content) && content[rem] == '-' {
+		rem++
+	}
+	if strings.HasPrefix(content[rem:], rdelim) {
+		end = rem + len(rdelim)
+	} else if end < offset {
+		end = offset
 	}
 	b := []byte(content)
 	for i := actionStart; i < end && i < len(b); i++ {
@@ -156,8 +241,38 @@ func isInsideSSEDefine(content string, offset int) bool {
 	if lastSSE < 0 {
 		return false
 	}
-	lastDef := strings.LastIndex(prefix, `define "`)
-	return lastSSE == lastDef
+	if lastDef := strings.LastIndex(prefix, `define "`); lastSSE != lastDef {
+		return false
+	}
+	// Verify the SSE define has not already closed via matching {{end}} before offset.
+	depth := 0
+	rest := prefix[lastSSE:]
+	for len(rest) > 0 {
+		closeIdx := strings.Index(rest, "}}")
+		if closeIdx < 0 {
+			break
+		}
+		act := strings.TrimSpace(strings.TrimLeft(rest[:closeIdx], "{- "))
+		switch {
+		case strings.HasPrefix(act, "define "), strings.HasPrefix(act, "block "),
+			strings.HasPrefix(act, "if "), strings.HasPrefix(act, "if("),
+			strings.HasPrefix(act, "with "), strings.HasPrefix(act, "with("),
+			strings.HasPrefix(act, "range "), strings.HasPrefix(act, "range("):
+			depth++
+		case act == "end" || strings.HasPrefix(act, "end ") || strings.HasSuffix(act, " end"):
+			depth--
+			if depth <= 0 {
+				return false
+			}
+		}
+		rest = rest[closeIdx+2:]
+		openIdx := strings.Index(rest, "{{")
+		if openIdx < 0 {
+			break
+		}
+		rest = rest[openIdx+2:]
+	}
+	return depth > 0 || !strings.Contains(prefix[lastSSE:], "}}")
 }
 
 // computeCompletions returns completion items at offset in relPath.
@@ -370,14 +485,26 @@ func splitCleanPath(p string) []string {
 	return strings.Split(p, "/")
 }
 
+func effectiveScopeTypes(a *analyze.Analysis, scope analyze.Scope) (rootType, dotType reflect.Type) {
+	rootType, dotType = scope.RootType, scope.DotType
+	if rootType == nil {
+		rootType = a.BufferDotType
+		if dotType == nil {
+			dotType = a.BufferDotType
+		}
+	}
+	return rootType, dotType
+}
+
 func completeMemberChain(a *analyze.Analysis, scope analyze.Scope, root string, chain []string, partial string) []CompletionItem {
+	effRoot, effDot := effectiveScopeTypes(a, scope)
 	var baseType reflect.Type
 	var rootField string
 	switch root {
 	case ".":
-		baseType = scope.DotType
+		baseType = effDot
 	case "$":
-		baseType = scope.RootType
+		baseType = effRoot
 	default:
 		if scope.Vars != nil {
 			baseType = scope.Vars[root]
@@ -388,9 +515,9 @@ func completeMemberChain(a *analyze.Analysis, scope analyze.Scope, root string, 
 	}
 
 	// Track whether we are completing directly on the root dot struct or one
-	// level inside a documented provider field (e.g. `.DB.<member>`).
-	onRootDot := (root == "$" || (root == "." && scope.DotType == scope.RootType)) && len(chain) == 0
-	if (root == "$" || (root == "." && scope.DotType == scope.RootType)) && len(chain) == 1 {
+	// level inside a documented plugin field (e.g. `.DB.<member>`).
+	onRootDot := (root == "$" || (root == "." && effDot == effRoot)) && len(chain) == 0
+	if (root == "$" || (root == "." && effDot == effRoot)) && len(chain) == 1 {
 		rootField = chain[0]
 	}
 
@@ -399,10 +526,10 @@ func completeMemberChain(a *analyze.Analysis, scope analyze.Scope, root string, 
 		return nil
 	}
 
-	var providerDoc analyze.PluginDocs
-	hasProviderDoc := false
+	var pluginDoc analyze.PluginDocs
+	hasPluginDoc := false
 	if rootField != "" {
-		providerDoc, hasProviderDoc = a.FieldDocs[rootField]
+		pluginDoc, hasPluginDoc = a.FieldDocs[rootField]
 	}
 
 	members := enumerateTypeMembers(curType)
@@ -421,8 +548,8 @@ func completeMemberChain(a *analyze.Analysis, scope analyze.Scope, root string, 
 			if pd, ok := a.FieldDocs[m.name]; ok && pd.Doc != "" {
 				item.Documentation = &MarkupContent{Kind: "markdown", Value: pd.Doc}
 			}
-		} else if hasProviderDoc {
-			if md, ok := providerDoc.Members[m.name]; ok {
+		} else if hasPluginDoc {
+			if md, ok := pluginDoc.Members[m.name]; ok {
 				if md.Signature != "" {
 					item.Detail = md.Signature
 				}
@@ -646,12 +773,13 @@ func hoverChain(a *analyze.Analysis, scope analyze.Scope, tok string, cursorInTo
 		return nil
 	}
 
+	effRoot, effDot := effectiveScopeTypes(a, scope)
 	var baseType reflect.Type
 	switch root {
 	case ".":
-		baseType = scope.DotType
+		baseType = effDot
 	case "$":
-		baseType = scope.RootType
+		baseType = effRoot
 	default:
 		baseType = scope.Vars[root]
 	}
@@ -665,8 +793,8 @@ func hoverChain(a *analyze.Analysis, scope analyze.Scope, tok string, cursorInTo
 		return nil
 	}
 
-	onRootDot := root == "$" || (root == "." && scope.DotType == scope.RootType)
-	// Hovering a top-level provider field (e.g. `.DB`, `$.Authz`, `.Req`).
+	onRootDot := root == "$" || (root == "." && effDot == effRoot)
+	// Hovering a top-level plugin field (e.g. `.DB`, `$.Authz`, `.Req`).
 	if onRootDot && len(idents) == 1 {
 		memberType := resolveTypeMember(parentType, targetName)
 		sig := targetName
@@ -680,7 +808,7 @@ func hoverChain(a *analyze.Analysis, scope analyze.Scope, tok string, cursorInTo
 		return &Hover{Contents: MarkupContent{Kind: "markdown", Value: formatMemberMarkdown(sig, doc)}, Range: r}
 	}
 
-	// Hovering a member directly on a documented provider (e.g. `.DB.QueryRows`).
+	// Hovering a member directly on a documented plugin (e.g. `.DB.QueryRows`).
 	if onRootDot && len(idents) == 2 {
 		if pd, ok := a.FieldDocs[idents[0]]; ok {
 			if md, ok := pd.Members[targetName]; ok {
@@ -775,7 +903,7 @@ func enumerateTypeMembers(t reflect.Type) []typeMember {
 		base = base.Elem()
 	}
 	if base.Kind() == reflect.Struct {
-		collectStructFields(base, seen)
+		collectStructFields(base, seen, make(map[reflect.Type]bool))
 	}
 
 	out := make([]typeMember, 0, len(seen))
@@ -786,16 +914,29 @@ func enumerateTypeMembers(t reflect.Type) []typeMember {
 	return out
 }
 
-func collectStructFields(st reflect.Type, seen map[string]typeMember) {
+func collectStructFields(st reflect.Type, seen map[string]typeMember, visited map[reflect.Type]bool) {
+	if visited[st] {
+		return
+	}
+	visited[st] = true
 	for i := 0; i < st.NumField(); i++ {
 		f := st.Field(i)
 		if f.Anonymous {
+			if f.IsExported() {
+				if _, exists := seen[f.Name]; !exists {
+					seen[f.Name] = typeMember{
+						name:   f.Name,
+						kind:   CompletionKindField,
+						detail: formatReflectType(f.Type),
+					}
+				}
+			}
 			ft := f.Type
 			for ft.Kind() == reflect.Pointer {
 				ft = ft.Elem()
 			}
 			if ft.Kind() == reflect.Struct {
-				collectStructFields(ft, seen)
+				collectStructFields(ft, seen, visited)
 			}
 			continue
 		}
@@ -840,7 +981,7 @@ func resolveTypeMember(t reflect.Type, name string) reflect.Type {
 			return f.Type
 		}
 	case reflect.Map:
-		if base.Key().Kind() == reflect.String {
+		if stringType.AssignableTo(base.Key()) {
 			return base.Elem()
 		}
 	}
@@ -862,10 +1003,10 @@ func lookupReflectMethod(t reflect.Type, name string) (reflect.Method, bool) {
 func isTemplateCallable(ft reflect.Type, hasReceiver bool) bool {
 	_ = hasReceiver
 	switch ft.NumOut() {
-	case 0, 1:
+	case 1:
 		return true
 	case 2:
-		return ft.Out(1).Implements(errorType)
+		return ft.Out(1) == errorType
 	default:
 		return false
 	}
@@ -874,12 +1015,9 @@ func isTemplateCallable(ft reflect.Type, hasReceiver bool) bool {
 func methodReturnType(ft reflect.Type) reflect.Type {
 	switch ft.NumOut() {
 	case 1:
-		if ft.Out(0).Implements(errorType) {
-			return nil
-		}
 		return ft.Out(0)
 	case 2:
-		if ft.Out(1).Implements(errorType) {
+		if ft.Out(1) == errorType {
 			return ft.Out(0)
 		}
 	}

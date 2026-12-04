@@ -78,7 +78,7 @@ type DotProvider interface {
 	// when building the instance solely to infer the type via reflection; the
 	// returned value is discarded. It must not depend on request data.
 	Prototype() any
-	// Value returns the value to assign to this provider's field for a request.
+	// Value returns the value to assign to this dot provider's field for a request.
 	// w and r are the HTTP response writer and request (same as http.Handler).
 	// Request-scoped context is r.Context(); instance lifetime context should
 	// have been saved during [Initializer.Init] if needed.
@@ -151,13 +151,13 @@ type Documenter interface {
 // StructOf; callers should return a config error instead.
 func validatePluginFieldName(name string) error {
 	if name == "" {
-		return fmt.Errorf("provider field name is empty")
+		return fmt.Errorf("plugin field name is empty")
 	}
 	if !token.IsIdentifier(name) {
-		return fmt.Errorf("provider field name %q is not a valid Go identifier", name)
+		return fmt.Errorf("plugin field name %q is not a valid Go identifier", name)
 	}
 	if !token.IsExported(name) {
-		return fmt.Errorf("provider field name %q must be exported (start with an uppercase letter)", name)
+		return fmt.Errorf("plugin field name %q must be exported (start with an uppercase letter)", name)
 	}
 	return nil
 }
@@ -209,7 +209,7 @@ func (d *dot) value(w http.ResponseWriter, r *http.Request) (val *reflect.Value,
 		a, err = dp.Value(w, r)
 		if err != nil {
 			err = fmt.Errorf("failed to construct dot value for %s (%v): %w", dp.FieldName(), dp, err)
-			// Unwind the providers that were already constructed for this request
+			// Unwind the dot providers that were already constructed for this request
 			// (only fields before index i have been set) so they don't leak
 			// resources, e.g. an open DB transaction whose Finalize rolls back.
 			err = finalizeUpTo(d.finalizers, i, val, err)

@@ -1,12 +1,12 @@
 # Custom build
 
-Ship a binary with the drivers, providers, controllers, and defaults you need.
+Ship a binary with the drivers, plugins, controllers, and defaults you need.
 
 ## Stock entries
 
 | Build | Path | Notes |
 |---|---|---|
-| GitHub release / default CLI | `./cmd/xtemplate` | Providers + watchfs + git; default controller `watchfs` |
+| GitHub release / default CLI | `./cmd/xtemplate` | Plugins + watchfs + git; default controller `watchfs` |
 | Docker image | `infogulch/xtemplate` | Same entry; ldflag sets listen `:80` |
 
 ## App package
@@ -36,7 +36,7 @@ import (
 	"github.com/infogulch/xtemplate/app"
 
 	_ "github.com/infogulch/xtemplate/plugins/dotsql"
-	// … other providers …
+	// … other plugins …
 	_ "github.com/infogulch/xtemplate/controllers/git"
 	_ "github.com/infogulch/xtemplate/controllers/watchfs"
 
@@ -54,13 +54,13 @@ Pass overrides:
 ```go
 app.Main(
 	xtemplate.WithFuncMaps(myFuncs),
-	xtemplate.WithPlugin(func() xtemplate.Plugin { return myProvider{} }),
+	xtemplate.WithPlugin(func() xtemplate.Plugin { return myPlugin{} }),
 )
 ```
 
-## Drivers and providers
+## Drivers and plugins
 
-Blank-import `database/sql` drivers and provider packages so `RegisterPlugin` runs in `init`. See [Create a provider](create-a-plugin.md).
+Blank-import `database/sql` drivers and plugin packages so `RegisterPlugin` runs in `init`. See [Create a plugin](create-a-plugin.md).
 
 ## Embed templates
 

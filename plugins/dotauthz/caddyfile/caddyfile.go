@@ -1,5 +1,5 @@
-// Package caddyfile registers the authz provider for Caddyfile use.
-// Blank-import this package to enable `provider authz <field> { }` blocks.
+// Package caddyfile registers the authz plugin for Caddyfile use.
+// Blank-import this package to enable `plugin authz <field> { }` blocks.
 package caddyfile
 
 import (
@@ -72,7 +72,7 @@ func (authzCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, e
 				return nil, h.ArgErr()
 			}
 		default:
-			return nil, h.Errf("unknown authz provider option %q", h.Val())
+			return nil, h.Errf("unknown authz plugin option %q", h.Val())
 		}
 	}
 	return json.Marshal(cfg)

@@ -10,6 +10,7 @@ import (
 
 func init() {
 	httpcaddyfile.RegisterHandlerDirective("xtemplate", parseCaddyfile)
+	httpcaddyfile.RegisterDirectiveOrder("xtemplate", httpcaddyfile.Before, "file_server")
 }
 
 // parseCaddyfile sets up the handler from Caddyfile tokens.
@@ -20,6 +21,9 @@ func parseCaddyfile(h httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, error)
 	}
 
 	for h.Next() {
+		if h.NextArg() {
+			return nil, h.ArgErr()
+		}
 		for h.NextBlock(0) {
 			switch h.Val() {
 			case "template_extension":
@@ -71,6 +75,9 @@ func parseCaddyfile(h httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, error)
 
 // parseCrossOrigin parses the `crossorigin` block into a CrossOriginConfig.
 func parseCrossOrigin(h httpcaddyfile.Helper, cors *xtemplate.CrossOriginConfig) error {
+	if h.NextArg() {
+		return h.ArgErr()
+	}
 	for h.NextBlock(1) {
 		switch h.Val() {
 		case "disabled":

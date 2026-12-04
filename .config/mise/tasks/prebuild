@@ -14,7 +14,7 @@ let sum = (xt-prebuild-hash)
 # into a single array (objects are flat and delimited by `}\n{` at column 0)
 # before handing the whole thing to `from json`.
 let raw = (^go mod download -json | str trim)
-let joined = ($raw | str replace --all "}\n{" "},{")
+let joined = ($raw | str replace --all --regex '\}\r?\n\{' '},{')
 let dl = ($"[($joined)]" | from json)
 let errs = ($dl | where { |m| ($m.Error? | is-not-empty) } | each { |m| $"  failed: ($m.Path)@($m.Version): ($m.Error)" })
 if not ($errs | is-empty) {

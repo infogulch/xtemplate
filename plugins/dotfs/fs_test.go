@@ -52,7 +52,7 @@ func doRequest(inst *xtemplate.Instance, method, target string) *httptest.Respon
 	return w
 }
 
-func TestDirProvider(t *testing.T) {
+func TestFSPlugin(t *testing.T) {
 	dataFS := newMemFS(t, map[string]string{
 		"message.txt": "FILE-CONTENT",
 	})
@@ -528,4 +528,50 @@ func (f *failAfterNCreates) Create(name string) (afero.File, error) {
 		return nil, io.ErrUnexpectedEOF
 	}
 	return f.Fs.Create(name)
+}
+
+func TestDotFS_RealOSRootWritableAndReadMethods(t *testing.T) {
+	rootDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(rootDir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rootDir, "sub", "hello.txt"), []byte("hello-root"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	inst := buildInstance(t,
+		map[string]string{
+			"meta.html": `exists={{.FS.Exists "sub/hello.txt"}} dir={{.FS.ExistsDir "sub"}} stat={{(.FS.Stat "sub/hello.txt").Size}} list={{len (.FS.ReadDir "sub")}} read={{.FS.Read "sub/hello.txt" 32}}`,
+			"open.html": `{{$f := .FS.Open "sub/hello.txt"}}{{.Resp.ServeContent "hello.txt" now $f}}`,
+			"routes.html": `{{define "POST /upload"}}{{$sub := .FS.Chroot "sub"}}{{$u := $sub.ReceiveFiles "up" 2 10485760}}{{(index $u.Files 0).StoredName}}{{end}}`,
+			"toobig.html": `{{.FS.Read "sub/hello.txt" 4}}`,
+		},
+		dotfs.WithFS(dotfs.DotFSConfig{Name: "FS", Path: rootDir, Writable: true}),
+	)
+	t.Cleanup(func() { _ = inst.Close() })
+
+	if w := doRequest(inst, http.MethodGet, "/meta"); w.Code != http.StatusOK || w.Body.String() != "exists=true dir=true stat=10 list=1 read=hello-root" {
+		t.Fatalf("/meta status=%d body=%q", w.Code, w.Body.String())
+	}
+	if w := doRequest(inst, http.MethodGet, "/open"); w.Code != http.StatusOK || w.Body.String() != "hello-root" {
+		t.Fatalf("/open status=%d body=%q", w.Code, w.Body.String())
+	}
+	if w := doRequest(inst, http.MethodGet, "/toobig"); w.Code != http.StatusInternalServerError {
+		t.Fatalf("/toobig status=%d, want 500 when exceeding maxBytes", w.Code)
+	}
+
+	// Real osRootFS writable upload under Chroot + XSS extension downgrade.
+	body, ctype := multipartBody(t, map[string]string{"note": "ok"}, []filePart{
+		{field: "f", name: "payload.html", data: []byte("<script>alert(1)</script>")},
+	})
+	w := postUpload(inst, body, ctype)
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "0.upload" {
+		t.Fatalf("upload status=%d body=%q, want 200 0.upload", w.Code, w.Body.String())
+	}
+
+	// Oversized non-file form field must fail closed with 400 despite 10 MiB disk maxBytes.
+	bigFieldBody, bigCT := multipartBody(t, map[string]string{"huge": strings.Repeat("A", (1<<20)+128)}, nil)
+	if w := postUpload(inst, bigFieldBody, bigCT); w.Code != http.StatusBadRequest {
+		t.Fatalf("oversized non-file form field status=%d, want 400", w.Code)
+	}
 }

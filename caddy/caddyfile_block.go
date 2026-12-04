@@ -12,7 +12,7 @@ import (
 // "xtemplate.plugins.*" and "xtemplate.controllers.*" namespaces that want to
 // expose Caddyfile block syntax. ParseCaddyfile must return a JSON object
 // containing only the type-specific fields. Reserved keys are injected by the
-// dispatch (providers: "type", plus "name" when a field name argument is given;
+// dispatch (plugins: "type", plus "name" when a field name argument is given;
 // controllers: "type").
 type CaddyfileBlockParser interface {
 	ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, error)
@@ -94,6 +94,9 @@ func parseControllerBlock(h httpcaddyfile.Helper, t *Module) error {
 		return h.Errf("controller requires a type")
 	}
 	typeName := h.Val()
+	if h.NextArg() {
+		return h.ArgErr()
+	}
 
 	if len(t.ControllerRaw) > 0 {
 		return h.Errf("only one controller block is allowed")

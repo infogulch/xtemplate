@@ -8,4 +8,6 @@
 
 {{define "POST /db/items-fail"}}{{.Req.ParseForm}}{{$_ := .DB.Exec "INSERT INTO items (name) VALUES (?)" (.Req.FormValue "name")}}{{failf "intentional failure"}}{{end}}
 
+{{define "POST /db/items-400"}}{{.Req.ParseForm}}{{$_ := .DB.Exec "INSERT INTO items (name) VALUES (?)" (.Req.FormValue "name")}}{{.Resp.RespondWith 400 "bad input"}}{{end}}
+
 {{define "GET /db/count"}}{{.DB.QueryVal "SELECT count(*) FROM items"}}{{end}}

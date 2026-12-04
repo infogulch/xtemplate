@@ -8,9 +8,13 @@
 package dotnats
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -31,10 +35,14 @@ func init() {
 func WithNATS(cfg DotNATSConfig) xtemplate.Option {
 	return func(c *xtemplate.Config) error {
 		if cfg.Conn == nil && cfg.ConnOptions == nil {
-			return fmt.Errorf("dotnats: provider %q requires either Conn or ConnOptions", cfg.Name)
+			return fmt.Errorf("dotnats: plugin %q requires either Conn or ConnOptions", cfg.Name)
 		}
 		return xtemplate.WithPlugin(func() xtemplate.Plugin {
 			cp := cfg
+			cp.JetStreamOptions = slices.Clone(cfg.JetStreamOptions)
+			cp.js = nil
+			cp.instCtx = nil
+			cp.closeOnce = nil
 			return &cp
 		})(c)
 	}
@@ -64,6 +72,33 @@ var (
 
 func (d *DotNATSConfig) FieldName() string { return d.Name }
 func (d *DotNATSConfig) Prototype() any    { return &DotNATS{} }
+
+// UnmarshalJSON seeds ConnOptions from [nats.GetDefaultOptions] when present so
+// JSON/Caddyfile configs keep standard reconnection and drain defaults unless
+// explicitly overridden.
+func (d *DotNATSConfig) UnmarshalJSON(data []byte) error {
+	type rawConfig struct {
+		Name        string          `json:"name"`
+		ConnOptions json.RawMessage `json:"conn_options,omitempty"`
+	}
+	var rc rawConfig
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&rc); err != nil {
+		return err
+	}
+	d.Name = rc.Name
+	if len(rc.ConnOptions) > 0 && string(rc.ConnOptions) != "null" {
+		opts := nats.GetDefaultOptions()
+		optDec := json.NewDecoder(bytes.NewReader(rc.ConnOptions))
+		optDec.DisallowUnknownFields()
+		if err := optDec.Decode(&opts); err != nil {
+			return err
+		}
+		d.ConnOptions = &opts
+	}
+	return nil
+}
 
 // Init opens an owned NATS client connection (or wraps an injected Conn) and
 // creates a JetStream handle. Instance context cancel closes active Subscribe
@@ -99,6 +134,24 @@ func (d *DotNATSConfig) Init(ctx context.Context) error {
 	if connOpt.SubChanLen == 0 {
 		connOpt.SubChanLen = defaults.SubChanLen
 	}
+	if connOpt.MaxReconnect == 0 {
+		connOpt.MaxReconnect = defaults.MaxReconnect
+	}
+	if connOpt.ReconnectWait == 0 {
+		connOpt.ReconnectWait = defaults.ReconnectWait
+	}
+	if connOpt.ReconnectJitter == 0 {
+		connOpt.ReconnectJitter = defaults.ReconnectJitter
+	}
+	if connOpt.ReconnectJitterTLS == 0 {
+		connOpt.ReconnectJitterTLS = defaults.ReconnectJitterTLS
+	}
+	if connOpt.DrainTimeout == 0 {
+		connOpt.DrainTimeout = defaults.DrainTimeout
+	}
+	if connOpt.FlusherTimeout == 0 {
+		connOpt.FlusherTimeout = defaults.FlusherTimeout
+	}
 	d.Conn, err = connOpt.Connect()
 	if err != nil {
 		return fmt.Errorf("failed to connect to nats server: %w", err)
@@ -116,7 +169,9 @@ func (d *DotNATSConfig) Init(ctx context.Context) error {
 // Close drains a connection opened by Init. Injected connections are left open.
 func (d *DotNATSConfig) Close() error {
 	if d.closeOnce != nil {
-		return d.closeOnce()
+		if err := d.closeOnce(); err != nil && !errors.Is(err, nats.ErrConnectionClosed) {
+			return err
+		}
 	}
 	return nil
 }
@@ -147,9 +202,20 @@ type DotNATS struct {
 	js   jetstream.JetStream
 }
 
+// SafeJetStream wraps [jetstream.JetStream] while blocking template access to
+// the underlying *nats.Conn (preventing templates from calling Close or Drain).
+type SafeJetStream struct {
+	jetstream.JetStream
+}
+
+// Conn returns an error so templates cannot close or drain the shared NATS connection.
+func (SafeJetStream) Conn() (any, error) {
+	return nil, fmt.Errorf("dotnats: JetStream.Conn is not exposed to templates")
+}
+
 // JetStream returns the JetStream handle associated with this NATS connection.
-func (d *DotNATS) JetStream() jetstream.JetStream {
-	return d.js
+func (d *DotNATS) JetStream() SafeJetStream {
+	return SafeJetStream{JetStream: d.js}
 }
 
 // Subscribe returns a channel of messages on subject. The channel is closed

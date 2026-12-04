@@ -102,9 +102,9 @@ type DotFlush struct {
 	serverCtx, requestCtx context.Context
 }
 
-// SendSSE sends an sse message by formatting the provided args as an sse event:
-//
-// Requires 1-4 args: event, data, id, retry
+// SendSSE formats and flushes a Server-Sent Events message using 1-4 args:
+// event, data, id, retry. When event is non-empty and data is empty, an empty
+// "data:" line is still emitted so browser EventSource listeners fire.
 func (f *DotFlush) SendSSE(args ...string) (string, error) {
 	var event, data, id, retry string
 	switch len(args) {
@@ -137,6 +137,13 @@ func (f *DotFlush) SendSSE(args ...string) (string, error) {
 			}
 			written = true
 		}
+	} else if event != "" {
+		// WHATWG SSE §9.2.6 discards events when no data field is present;
+		// emit an empty data line so named events dispatch with e.data == "".
+		if _, err := fmt.Fprintf(f.flusher, "data:\n"); err != nil {
+			return "", err
+		}
+		written = true
 	}
 	if id != "" {
 		if _, err := fmt.Fprintf(f.flusher, "id: %s\n", sseFirstLine(id)); err != nil {
@@ -151,7 +158,7 @@ func (f *DotFlush) SendSSE(args ...string) (string, error) {
 		written = true
 	}
 	if written {
-		if _, err := fmt.Fprintf(f.flusher, "\n\n"); err != nil {
+		if _, err := fmt.Fprintf(f.flusher, "\n"); err != nil {
 			return "", err
 		}
 		f.flusher.Flush()

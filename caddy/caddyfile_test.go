@@ -149,17 +149,17 @@ func TestParseCaddyfile_Errors(t *testing.T) {
 	}
 }
 
-// fakeProvider is a minimal CaddyfileBlockParser registered for tests.
-type fakeProvider struct{}
+// fakePlugin is a minimal CaddyfileBlockParser registered for tests.
+type fakePlugin struct{}
 
-func (fakeProvider) CaddyModule() caddy.ModuleInfo {
+func (fakePlugin) CaddyModule() caddy.ModuleInfo {
 	return caddy.ModuleInfo{
 		ID:  "xtemplate.plugins.fake",
-		New: func() caddy.Module { return new(fakeProvider) },
+		New: func() caddy.Module { return new(fakePlugin) },
 	}
 }
 
-func (fakeProvider) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, error) {
+func (fakePlugin) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, error) {
 	var dsn string
 	for h.NextBlock(1) {
 		switch h.Val() {
@@ -177,10 +177,10 @@ func (fakeProvider) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, err
 }
 
 func init() {
-	caddy.RegisterModule(fakeProvider{})
+	caddy.RegisterModule(fakePlugin{})
 }
 
-func TestParseCaddyfile_ProviderBlock(t *testing.T) {
+func TestParseCaddyfile_PluginBlock(t *testing.T) {
 	m := parse(t, "xtemplate {\n\tplugin fake DB {\n\t\tdsn postgres://localhost/mydb\n\t}\n}")
 
 	if len(m.PluginsRaw) != 1 {
@@ -205,7 +205,7 @@ func TestParseCaddyfile_ProviderBlock(t *testing.T) {
 	}
 }
 
-func TestParseCaddyfile_ProviderBlockWithoutFieldName(t *testing.T) {
+func TestParseCaddyfile_PluginBlockWithoutFieldName(t *testing.T) {
 	t.Run("with block", func(t *testing.T) {
 		m := parse(t, "xtemplate {\n\tplugin fake {\n\t\tdsn mem://mw\n\t}\n}")
 		if len(m.PluginsRaw) != 1 {
@@ -219,7 +219,7 @@ func TestParseCaddyfile_ProviderBlockWithoutFieldName(t *testing.T) {
 			t.Errorf("got = %v, want type=fake dsn=mem://mw", got)
 		}
 		if _, hasName := got["name"]; hasName {
-			t.Errorf("unexpected name key in middleware-only provider JSON: %v", got)
+			t.Errorf("unexpected name key in middleware-only plugin JSON: %v", got)
 		}
 	})
 
@@ -241,7 +241,7 @@ func TestParseCaddyfile_ProviderBlockWithoutFieldName(t *testing.T) {
 	})
 }
 
-func TestParseCaddyfile_ProviderErrors(t *testing.T) {
+func TestParseCaddyfile_PluginErrors(t *testing.T) {
 	cases := map[string]string{
 		"missing type":          "xtemplate {\n\tplugin\n}",
 		"too many header args":  "xtemplate {\n\tplugin fake Field Extra {\n\t}\n}",
@@ -257,7 +257,7 @@ func TestParseCaddyfile_ProviderErrors(t *testing.T) {
 
 type cfTagKey struct{}
 
-// cfHeaderMW is a middleware-only provider registered for Caddyfile end-to-end tests.
+// cfHeaderMW is a middleware-only plugin registered for Caddyfile end-to-end tests.
 type cfHeaderMW struct {
 	Value string `json:"value"`
 }
@@ -269,21 +269,21 @@ func (m *cfHeaderMW) Wrap(next http.Handler) http.Handler {
 	})
 }
 
-// cfDualProvider is a Middleware + DotProvider registered for Caddyfile end-to-end tests.
-type cfDualProvider struct {
+// cfDualPlugin is a Middleware + DotProvider registered for Caddyfile end-to-end tests.
+type cfDualPlugin struct {
 	Name string `json:"name"`
 	Val  string `json:"value"`
 }
 
-func (p *cfDualProvider) Wrap(next http.Handler) http.Handler {
+func (p *cfDualPlugin) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Dual", p.Val)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), cfTagKey{}, p.Val)))
 	})
 }
-func (p *cfDualProvider) FieldName() string { return p.Name }
-func (p *cfDualProvider) Prototype() any    { return "" }
-func (p *cfDualProvider) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
+func (p *cfDualPlugin) FieldName() string { return p.Name }
+func (p *cfDualPlugin) Prototype() any    { return "" }
+func (p *cfDualPlugin) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
 	v, _ := r.Context().Value(cfTagKey{}).(string)
 	return v, nil
 }
@@ -317,12 +317,12 @@ func (cfValueParser) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, er
 
 func init() {
 	xtemplate.RegisterPlugin("_cf_mw", func() xtemplate.Plugin { return &cfHeaderMW{} })
-	xtemplate.RegisterPlugin("_cf_dual", func() xtemplate.Plugin { return &cfDualProvider{} })
+	xtemplate.RegisterPlugin("_cf_dual", func() xtemplate.Plugin { return &cfDualPlugin{} })
 	caddy.RegisterModule(cfValueParser{id: "xtemplate.plugins._cf_mw"})
 	caddy.RegisterModule(cfValueParser{id: "xtemplate.plugins._cf_dual"})
 }
 
-func TestCaddyfile_MiddlewareOnlyAndDualProviders(t *testing.T) {
+func TestCaddyfile_MiddlewareOnlyAndDualPlugins(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(`TAG={{.Tag}}`), 0o644); err != nil {
 		t.Fatal(err)
@@ -358,6 +358,21 @@ func TestCaddyfile_MiddlewareOnlyAndDualProviders(t *testing.T) {
 	}
 	if got := w.Body.String(); got != "TAG=dual-ok" {
 		t.Errorf("body = %q, want TAG=dual-ok", got)
+	}
+}
+
+func TestCaddyfile_RejectsStrayInlineArgs(t *testing.T) {
+	for name, input := range map[string]string{
+		"xtemplate inline arg":   `xtemplate ./templates`,
+		"controller inline arg":  "xtemplate {\n\tcontroller os ./templates {\n\t}\n}",
+		"crossorigin inline arg": "xtemplate {\n\tcrossorigin extra {\n\t\tdisabled true\n\t}\n}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := httpcaddyfile.Helper{}.WithDispenser(caddyfile.NewTestDispenser(input))
+			if _, err := parseCaddyfile(h); err == nil {
+				t.Fatalf("expected error for %q, got nil", name)
+			}
+		})
 	}
 }
 

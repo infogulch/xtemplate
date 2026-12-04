@@ -14,10 +14,10 @@ import (
 
 func parse(t *testing.T, body string) (json.RawMessage, error) {
 	t.Helper()
-	input := "outer {\n\tprovider nats Nats {\n" + body + "\n\t}\n}"
+	input := "outer {\n\tplugin nats Nats {\n" + body + "\n\t}\n}"
 	h := httpcaddyfile.Helper{}.WithDispenser(caddyfile.NewTestDispenser(input))
 	h.Next()       // "outer"
-	h.NextBlock(0) // → "provider"
+	h.NextBlock(0) // → "plugin"
 	h.NextArg()    // "nats"
 	h.NextArg()    // "Nats"
 	mi, err := caddy.GetModule("xtemplate.plugins.nats")
@@ -69,6 +69,9 @@ func TestNatsCaddyfile_Errors(t *testing.T) {
 		"unknown top-level key":     "\t\tbogus val",
 		"removed in_process_server": "\t\tin_process_server {\n\t\t\tdont_listen true\n\t\t}",
 		"unknown conn_options key":  "\t\tconn_options {\n\t\t\tbogus val\n\t\t}",
+		"empty conn_options":        "\t\tconn_options {\n\t\t}",
+		"conn_options trailing arg": "\t\tconn_options extra {\n\t\t\turl nats://localhost:4222\n\t\t}",
+		"duplicate conn_options":    "\t\tconn_options {\n\t\t\turl nats://a:4222\n\t\t}\n\t\tconn_options {\n\t\t\turl nats://b:4222\n\t\t}",
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {

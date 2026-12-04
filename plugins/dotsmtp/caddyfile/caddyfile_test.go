@@ -14,10 +14,10 @@ import (
 
 func parse(t *testing.T, body string) (json.RawMessage, error) {
 	t.Helper()
-	input := "outer {\n\tprovider smtp Email {\n" + body + "\n\t}\n}"
+	input := "outer {\n\tplugin smtp Email {\n" + body + "\n\t}\n}"
 	h := httpcaddyfile.Helper{}.WithDispenser(caddyfile.NewTestDispenser(input))
 	h.Next()       // "outer"
-	h.NextBlock(0) // → "provider"
+	h.NextBlock(0) // → "plugin"
 	h.NextArg()    // "smtp"
 	h.NextArg()    // "Email"
 	mi, err := caddy.GetModule("xtemplate.plugins.smtp")
@@ -137,6 +137,10 @@ func TestSMTPCaddyfile_Errors(t *testing.T) {
 		"non-int port":         "\t\thost h\n\t\tfrom f@x.com\n\t\tport notanint",
 		"non-int max_rec":      "\t\thost h\n\t\tfrom f@x.com\n\t\tmax_recipients x",
 		"non-int max_bytes":    "\t\thost h\n\t\tfrom f@x.com\n\t\tmax_message_bytes x",
+		"negative port":        "\t\thost h\n\t\tfrom f@x.com\n\t\tport -1",
+		"port > 65535":         "\t\thost h\n\t\tfrom f@x.com\n\t\tport 70000",
+		"negative max_bytes":   "\t\thost h\n\t\tfrom f@x.com\n\t\tmax_message_bytes -5",
+		"negative timeout":     "\t\thost h\n\t\tfrom f@x.com\n\t\tsend_timeout -5s",
 		"bad duration":         "\t\thost h\n\t\tfrom f@x.com\n\t\tsend_timeout notaduration",
 		"missing arg for host": "",
 	}

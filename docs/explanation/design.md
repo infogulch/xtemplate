@@ -18,7 +18,7 @@ Templates are the central primitive and drive the request–response lifecycle. 
 
 ### Dot context
 
-The dot context is the sole channel through which templates reach request data, response control, and backing data sources. It is a struct assembled per request from builtin providers (`.X`, `.Req`, `.Vars`, and `.Resp` or `.Flush` by handler kind) plus any configured core or custom dot providers. This is what makes templates expressive enough to act as handlers directly.
+The dot context is the sole channel through which templates reach request data, response control, and backing data sources. It is a struct assembled per request from builtin dot providers (`.X`, `.Req`, `.Vars`, and `.Resp` or `.Flush` by handler kind) plus any configured core or custom dot providers. This is what makes templates expressive enough to act as handlers directly.
 
 See [Dot context](../reference/dot-context.md), [ADR 0005 - Buffered vs flushing handlers](../adr/0005-buffered-vs-flushing-handlers.md), and [ADR 0006 - Reflection-assembled dot context](../adr/0006-reflection-assembled-dot-context.md).
 
@@ -59,7 +59,7 @@ xtemplate deliberately optimizes for **small-to-medium hypermedia web apps** whe
 - **Internal tools and admin dashboards:** CRUD interfaces, operational consoles, report viewers, and approval workflows backed by SQLite or an existing SQL database. Adding a feature is often creating one `.html` file.
 - **SQLite-backed hypermedia apps:** Personal and small-team apps (like a todo list, RSS reader, bookmark manager, or note app) built with HTMX, Datastar, or plain forms + SSE, deployed as a single binary or container with zero frontend build pipeline.
 - **Rapid prototypes and git-synced sites:** Push a template edit to Git and watch the running server swap in a validated new instance automatically—no compiler toolchain required on the server or in CI.
-- **Progressive escape hatch into Go:** When one slice of the app outgrows template logic (a billing integration, complex validation, or a custom data store), you do not have to rewrite the whole app—move that slice into a [custom Go provider](../how-to/create-a-plugin.md) and call it from templates like any built-in field.
+- **Progressive escape hatch into Go:** When one slice of the app outgrows template logic (a billing integration, complex validation, or a custom data store), you do not have to rewrite the whole app—move that slice into a [custom Go plugin](../how-to/create-a-plugin.md) and call it from templates like any built-in field.
 
 ### Where other stacks fit better
 

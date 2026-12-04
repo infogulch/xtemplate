@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestValidateProviderFieldName(t *testing.T) {
+func TestValidatePluginFieldName(t *testing.T) {
 	cases := []struct {
 		name    string
 		wantErr bool
@@ -36,17 +36,17 @@ func TestValidateProviderFieldName(t *testing.T) {
 
 func TestMakeDot_RejectsInvalidFieldNames(t *testing.T) {
 	for _, name := range []string{"", "db", "1x"} {
-		_, err := makeDot([]DotProvider{&testProvider{Name: name, Val: "x"}})
+		_, err := makeDot([]DotProvider{&testPlugin{Name: name, Val: "x"}})
 		if err == nil {
 			t.Errorf("makeDot with FieldName %q: want error, got nil", name)
 		}
 	}
 }
 
-func TestInstance_RejectsInvalidProviderFieldName(t *testing.T) {
+func TestInstance_RejectsInvalidPluginFieldName(t *testing.T) {
 	cfg, err := New().Options(
 		WithTemplateFS(newMemFS(t, map[string]string{"index.html": "ok"})),
-		WithPlugin(func() Plugin { return &testProvider{Name: "db", Val: "x"} }),
+		WithPlugin(func() Plugin { return &testPlugin{Name: "db", Val: "x"} }),
 	)
 	if err != nil {
 		t.Fatalf("Options: %v", err)
@@ -61,9 +61,9 @@ func TestInstance_RejectsInvalidProviderFieldName(t *testing.T) {
 }
 
 func TestMakeDotHappyPath(t *testing.T) {
-	// Reuse testProvider from plugins_test.go (same package).
-	provider := &testProvider{Name: "Test", Val: "hi"}
-	d, err := makeDot([]DotProvider{provider})
+	// Reuse testPlugin from plugins_test.go (same package).
+	dp := &testPlugin{Name: "Test", Val: "hi"}
+	d, err := makeDot([]DotProvider{dp})
 	if err != nil {
 		t.Fatalf("unexpected error from makeDot: %v", err)
 	}
@@ -97,14 +97,14 @@ func TestMakeDotHappyPath(t *testing.T) {
 	}
 }
 
-// testNilPrototypeProvider is a Provider whose Prototype returns nil.
-type testNilPrototypeProvider struct {
+// testNilPrototypeDotProvider is a DotProvider whose Prototype returns nil.
+type testNilPrototypeDotProvider struct {
 	field string
 }
 
-func (p testNilPrototypeProvider) FieldName() string { return p.field }
-func (p testNilPrototypeProvider) Prototype() any    { return nil }
-func (p testNilPrototypeProvider) Value(http.ResponseWriter, *http.Request) (any, error) {
+func (p testNilPrototypeDotProvider) FieldName() string { return p.field }
+func (p testNilPrototypeDotProvider) Prototype() any    { return nil }
+func (p testNilPrototypeDotProvider) Value(http.ResponseWriter, *http.Request) (any, error) {
 	return nil, fmt.Errorf("boom")
 }
 
@@ -114,49 +114,49 @@ type finalizeRecorder struct {
 	gotErr error
 }
 
-// recordingFinalizeProvider is a Finalizer that records its Finalize
+// recordingFinalizeDotProvider is a Finalizer that records its Finalize
 // invocation, used to verify partially-constructed dot values are unwound.
-type recordingFinalizeProvider struct {
+type recordingFinalizeDotProvider struct {
 	field string
 	rec   *finalizeRecorder
 }
 
-func (p recordingFinalizeProvider) FieldName() string { return p.field }
-func (p recordingFinalizeProvider) Prototype() any    { return struct{}{} }
-func (p recordingFinalizeProvider) Value(http.ResponseWriter, *http.Request) (any, error) {
+func (p recordingFinalizeDotProvider) FieldName() string { return p.field }
+func (p recordingFinalizeDotProvider) Prototype() any    { return struct{}{} }
+func (p recordingFinalizeDotProvider) Value(http.ResponseWriter, *http.Request) (any, error) {
 	return struct{}{}, nil
 }
-func (p recordingFinalizeProvider) Finalize(_ any, err error) error {
+func (p recordingFinalizeDotProvider) Finalize(_ any, err error) error {
 	p.rec.called = true
 	p.rec.gotErr = err
 	return err
 }
 
-var _ Finalizer = recordingFinalizeProvider{}
+var _ Finalizer = recordingFinalizeDotProvider{}
 
-// failingValueProvider returns a typed prototype but always fails at request
-// time, simulating a provider whose Value errors after earlier providers have
+// failingValueDotProvider returns a typed prototype but always fails at request
+// time, simulating a dot provider whose Value errors after earlier dot providers have
 // already been constructed.
-type failingValueProvider struct {
+type failingValueDotProvider struct {
 	field string
 	err   error
 }
 
-func (p failingValueProvider) FieldName() string { return p.field }
-func (p failingValueProvider) Prototype() any    { return struct{}{} }
-func (p failingValueProvider) Value(http.ResponseWriter, *http.Request) (any, error) {
+func (p failingValueDotProvider) FieldName() string { return p.field }
+func (p failingValueDotProvider) Prototype() any    { return struct{}{} }
+func (p failingValueDotProvider) Value(http.ResponseWriter, *http.Request) (any, error) {
 	return struct{}{}, p.err
 }
 
-// TestDotValuePartialFinalize verifies that when a provider's Value fails
-// partway through constructing a dot value, the providers that were already
+// TestDotValuePartialFinalize verifies that when a dot provider's Value fails
+// partway through constructing a dot value, the dot providers that were already
 // built get their Finalize called (with the construction error) so they don't
 // leak resources such as open DB transactions.
 func TestDotValuePartialFinalize(t *testing.T) {
 	rec := &finalizeRecorder{}
 	d, err := makeDot([]DotProvider{
-		recordingFinalizeProvider{field: "A", rec: rec},
-		failingValueProvider{field: "B", err: fmt.Errorf("boom")},
+		recordingFinalizeDotProvider{field: "A", rec: rec},
+		failingValueDotProvider{field: "B", err: fmt.Errorf("boom")},
 	})
 	if err != nil {
 		t.Fatalf("unexpected error from makeDot: %v", err)
@@ -166,13 +166,13 @@ func TestDotValuePartialFinalize(t *testing.T) {
 	r := httptest.NewRequest("GET", "/", nil)
 	val, err := d.value(w, r)
 	if err == nil {
-		t.Fatal("expected an error when a later provider's Value fails, got nil")
+		t.Fatal("expected an error when a later dot provider's Value fails, got nil")
 	}
 	if val != nil {
 		t.Errorf("expected a nil dot value on error, got %v", val)
 	}
 	if !rec.called {
-		t.Error("expected the earlier provider's Finalize to run during partial unwind")
+		t.Error("expected the earlier dot provider's Finalize to run during partial unwind")
 	}
 	if rec.gotErr == nil {
 		t.Error("expected the construction error to be passed to Finalize")
@@ -186,8 +186,8 @@ func TestMakeDotNilPrototype(t *testing.T) {
 		}
 	}()
 
-	provider := testNilPrototypeProvider{field: "Test"}
-	_, err := makeDot([]DotProvider{provider})
+	dp := testNilPrototypeDotProvider{field: "Test"}
+	_, err := makeDot([]DotProvider{dp})
 	if err == nil {
 		t.Fatal("expected a non-nil error when Prototype returns nil, got nil")
 	}

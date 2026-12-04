@@ -39,7 +39,7 @@ func TestWithOnClose_RunsOnInstanceClose(t *testing.T) {
 	}
 }
 
-func TestWithOnClose_ReverseOrderAfterProviders(t *testing.T) {
+func TestWithOnClose_ReverseOrderAfterPlugins(t *testing.T) {
 	var mu sync.Mutex
 	var seq []string
 	add := func(s string) {
@@ -50,7 +50,7 @@ func TestWithOnClose_ReverseOrderAfterProviders(t *testing.T) {
 
 	inst := buildInstance(t, map[string]string{"index.html": "ok"},
 		WithPlugin(func() Plugin {
-			return &closeOrderProvider{name: "P", onClose: func() { add("provider") }}
+			return &closeOrderPlugin{name: "P", onClose: func() { add("plugin") }}
 		}),
 		WithOnClose(func() error { add("onClose1"); return nil }),
 		WithOnClose(func() error { add("onClose2"); return nil }),
@@ -58,8 +58,8 @@ func TestWithOnClose_ReverseOrderAfterProviders(t *testing.T) {
 	if err := inst.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	// Providers first, then OnClose in reverse registration order.
-	want := []string{"provider", "onClose2", "onClose1"}
+	// Plugins first, then OnClose in reverse registration order.
+	want := []string{"plugin", "onClose2", "onClose1"}
 	mu.Lock()
 	got := append([]string(nil), seq...)
 	mu.Unlock()
@@ -303,7 +303,7 @@ func TestWithOnClose_BuildFailureJoinsCloseErrors(t *testing.T) {
 	}
 }
 
-func TestWithOnClose_InitFailureClosesOpenedProviders(t *testing.T) {
+func TestWithOnClose_InitFailureClosesOpenedPlugins(t *testing.T) {
 	var mu sync.Mutex
 	var seq []string
 	add := func(s string) {
@@ -315,13 +315,13 @@ func TestWithOnClose_InitFailureClosesOpenedProviders(t *testing.T) {
 	cfg, err := New().Options(
 		WithTemplateFS(newMemFS(t, map[string]string{"index.html": "ok"})),
 		WithPlugin(func() Plugin {
-			return &initCloseProvider{
+			return &initClosePlugin{
 				name:    "OK",
-				onClose: func() { add("provider-ok") },
+				onClose: func() { add("plugin-ok") },
 			}
 		}),
 		WithPlugin(func() Plugin {
-			return &initCloseProvider{
+			return &initClosePlugin{
 				name:    "Fail",
 				initErr: errors.New("init-fail"),
 			}
@@ -338,11 +338,11 @@ func TestWithOnClose_InitFailureClosesOpenedProviders(t *testing.T) {
 	if !strings.Contains(err.Error(), "init-fail") {
 		t.Fatalf("err = %v, want init-fail", err)
 	}
-	// Provider that successfully Init'd must Close; user OnClose must run.
-	// Fail provider never Init'd successfully so it is not on the close list.
-	// User OnClose is registered first; providers are appended after Init, so
-	// reverse-order close runs providers before user OnClose.
-	want := []string{"provider-ok", "onClose"}
+	// Plugin that successfully Init'd must Close; user OnClose must run.
+	// Fail plugin never Init'd successfully so it is not on the close list.
+	// User OnClose is registered first; plugins are appended after Init, so
+	// reverse-order close runs plugins before user OnClose.
+	want := []string{"plugin-ok", "onClose"}
 	mu.Lock()
 	got := append([]string(nil), seq...)
 	mu.Unlock()
@@ -396,38 +396,38 @@ func TestClose_SecondCloseReturnsMemoizedError(t *testing.T) {
 	}
 }
 
-// closeOrderProvider is a minimal Closer for ordering tests.
-type closeOrderProvider struct {
+// closeOrderPlugin is a minimal Closer for ordering tests.
+type closeOrderPlugin struct {
 	name    string
 	onClose func()
 }
 
-func (p *closeOrderProvider) FieldName() string { return p.name }
-func (p *closeOrderProvider) Prototype() any    { return struct{}{} }
-func (p *closeOrderProvider) Value(http.ResponseWriter, *http.Request) (any, error) {
+func (p *closeOrderPlugin) FieldName() string { return p.name }
+func (p *closeOrderPlugin) Prototype() any    { return struct{}{} }
+func (p *closeOrderPlugin) Value(http.ResponseWriter, *http.Request) (any, error) {
 	return struct{}{}, nil
 }
-func (p *closeOrderProvider) Close() error {
+func (p *closeOrderPlugin) Close() error {
 	if p.onClose != nil {
 		p.onClose()
 	}
 	return nil
 }
 
-// initCloseProvider is Initializer+Closer for mid-list Init failure tests.
-type initCloseProvider struct {
+// initClosePlugin is Initializer+Closer for mid-list Init failure tests.
+type initClosePlugin struct {
 	name    string
 	initErr error
 	onClose func()
 }
 
-func (p *initCloseProvider) FieldName() string { return p.name }
-func (p *initCloseProvider) Prototype() any    { return struct{}{} }
-func (p *initCloseProvider) Value(http.ResponseWriter, *http.Request) (any, error) {
+func (p *initClosePlugin) FieldName() string { return p.name }
+func (p *initClosePlugin) Prototype() any    { return struct{}{} }
+func (p *initClosePlugin) Value(http.ResponseWriter, *http.Request) (any, error) {
 	return struct{}{}, nil
 }
-func (p *initCloseProvider) Init(context.Context) error { return p.initErr }
-func (p *initCloseProvider) Close() error {
+func (p *initClosePlugin) Init(context.Context) error { return p.initErr }
+func (p *initClosePlugin) Close() error {
 	if p.onClose != nil {
 		p.onClose()
 	}
@@ -531,4 +531,82 @@ func TestReload_FailureDoesNotFireStickyOnClose(t *testing.T) {
 	if stickyCalls.Load() != 1 {
 		t.Fatalf("sticky onClose calls = %d after Stop, want 1", stickyCalls.Load())
 	}
+}
+
+type deferredNoopController struct {
+	startFn func(*Server) error
+}
+
+func (c deferredNoopController) Init(context.Context, *slog.Logger) ([]Option, error) {
+	return nil, nil
+}
+func (c deferredNoopController) Start(s *Server) error {
+	if c.startFn != nil {
+		return c.startFn(s)
+	}
+	return nil
+}
+
+func TestServer_DeferredControllerStickyOnCloseLifecycle(t *testing.T) {
+	t.Run("failed initial reload keeps sticky alive until Stop", func(t *testing.T) {
+		var stickyCalls, ephCalls atomic.Int32
+		cfg, err := New().Options(
+			WithController(deferredNoopController{}),
+			WithOnClose(func() error {
+				stickyCalls.Add(1)
+				return nil
+			}),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv, err := cfg.Server()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// First Reload fails when prev == nil: ephemeral must run, sticky must not.
+		badFS := newMemFS(t, map[string]string{"index.html": "{{if true}}broken"})
+		if err := srv.Reload(WithTemplateFS(badFS), WithOnClose(func() error {
+			ephCalls.Add(1)
+			return nil
+		})); err == nil {
+			t.Fatal("expected Reload error")
+		}
+		if stickyCalls.Load() != 0 || ephCalls.Load() != 1 {
+			t.Fatalf("after failed Reload: sticky=%d eph=%d, want 0 and 1", stickyCalls.Load(), ephCalls.Load())
+		}
+
+		// Stop before any successful Reload must fire sticky onClose exactly once.
+		srv.Stop()
+		srv.Stop()
+		if stickyCalls.Load() != 1 {
+			t.Fatalf("sticky onClose after Stop = %d, want 1", stickyCalls.Load())
+		}
+	})
+
+	t.Run("Start failure after failed Reload runs sticky once", func(t *testing.T) {
+		var stickyCalls atomic.Int32
+		badFS := newMemFS(t, map[string]string{"index.html": "{{if true}}broken"})
+		cfg, err := New().Options(
+			WithController(deferredNoopController{
+				startFn: func(s *Server) error {
+					return s.Reload(WithTemplateFS(badFS))
+				},
+			}),
+			WithOnClose(func() error {
+				stickyCalls.Add(1)
+				return nil
+			}),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cfg.Server(); err == nil {
+			t.Fatal("expected Server error when Start fails")
+		}
+		if stickyCalls.Load() != 1 {
+			t.Fatalf("sticky onClose calls = %d, want 1", stickyCalls.Load())
+		}
+	})
 }

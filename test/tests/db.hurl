@@ -41,3 +41,16 @@ GET http://localhost:8080/db/count
 HTTP 200
 [Asserts]
 body == "1"
+
+# a >= 400 HTTP response rolls back uncommitted transaction by default
+POST http://localhost:8080/db/items-400
+[FormParams]
+name: charlie
+
+HTTP 400
+
+GET http://localhost:8080/db/count
+
+HTTP 200
+[Asserts]
+body == "1"

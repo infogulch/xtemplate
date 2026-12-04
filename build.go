@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"mime"
 	"net/http"
 	"path"
 	"slices"
@@ -62,9 +63,18 @@ var encodingExts = map[string]string{
 }
 
 var extensionContentTypes = map[string]string{
-	".css": "text/css; charset=utf-8",
-	".js":  "text/javascript; charset=utf-8",
-	".csv": "text/csv",
+	".css":         "text/css; charset=utf-8",
+	".js":          "text/javascript; charset=utf-8",
+	".mjs":         "text/javascript; charset=utf-8",
+	".json":        "application/json",
+	".map":         "application/json",
+	".webmanifest": "application/manifest+json",
+	".svg":         "image/svg+xml",
+	".wasm":        "application/wasm",
+	".woff":        "font/woff",
+	".woff2":       "font/woff2",
+	".csv":         "text/csv",
+	".txt":         "text/plain; charset=utf-8",
 }
 
 func (b *builder) addStaticFileHandler(path_ string) error {
@@ -98,7 +108,7 @@ func (b *builder) addStaticFileHandler(path_ string) error {
 	// changed, a compressed file could be processed before its identity entry exists
 	// here and would be misregistered as its own identity file.
 	file, exists = b.files[identityPath]
-	if exists {
+	if exists && (ext == ".gz" || ext == ".zst" || ext == ".br") {
 		switch ext {
 		case ".gz":
 			gr, gerr := gzip.NewReader(seeker)
@@ -141,11 +151,16 @@ func (b *builder) addStaticFileHandler(path_ string) error {
 		// so this is where a file's canonical metadata is established.
 		file.hash = sri
 		file.identityPath = identityPath
-		if ctype, ok := extensionContentTypes[ext]; ok {
+		if _, err := seeker.Seek(0, io.SeekStart); err != nil {
+			return fmt.Errorf("failed to seek static file '%s': %w", path_, err)
+		}
+		lowerExt := strings.ToLower(ext)
+		if ctype, ok := extensionContentTypes[lowerExt]; ok {
+			file.contentType = ctype
+		} else if ctype := mime.TypeByExtension(lowerExt); ctype != "" {
 			file.contentType = ctype
 		} else {
 			content := make([]byte, 512)
-			_, _ = seeker.Seek(0, io.SeekStart)
 			count, err := seeker.Read(content)
 			if err != nil && err != io.EOF {
 				return fmt.Errorf("failed to read file to guess content type '%s': %w", path_, err)

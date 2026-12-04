@@ -14,13 +14,13 @@ import (
 
 // parse simulates the nesting depth that ParseCaddyfile receives at the real
 // call site: cursor is after the field name at depth 1, next token is the
-// opening brace of the provider block.
+// opening brace of the plugin block.
 func parse(t *testing.T, body string) (json.RawMessage, error) {
 	t.Helper()
-	input := "outer {\n\tprovider sql DB {\n" + body + "\n\t}\n}"
+	input := "outer {\n\tplugin sql DB {\n" + body + "\n\t}\n}"
 	h := httpcaddyfile.Helper{}.WithDispenser(caddyfile.NewTestDispenser(input))
 	h.Next()       // "outer" depth 0
-	h.NextBlock(0) // → "provider" depth 1
+	h.NextBlock(0) // → "plugin" depth 1
 	h.NextArg()    // "sql"
 	h.NextArg()    // "DB" - cursor now matches real call site
 	mi, err := caddy.GetModule("xtemplate.plugins.sql")
@@ -71,8 +71,11 @@ func TestSqlCaddyfile_OmitsMaxOpenConns(t *testing.T) {
 
 func TestSqlCaddyfile_Errors(t *testing.T) {
 	cases := map[string]string{
-		"unknown key":            "\t\tbogus val",
-		"non-int max_open_conns": "\t\tmax_open_conns notanint",
+		"unknown key":             "\t\tbogus val",
+		"non-int max_open_conns":  "\t\tdriver sqlite3\n\t\tconnstr file:x\n\t\tmax_open_conns notanint",
+		"negative max_open_conns": "\t\tdriver sqlite3\n\t\tconnstr file:x\n\t\tmax_open_conns -1",
+		"missing driver":          "\t\tconnstr file:x",
+		"missing connstr":         "\t\tdriver sqlite3",
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {

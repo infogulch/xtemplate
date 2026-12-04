@@ -125,11 +125,11 @@ func (*sampleShop) Items() []sampleItem                    { return []sampleItem
 func (*sampleShop) Rows() (iter.Seq[map[string]any], error) { return nil, nil }
 func (*sampleShop) Row() (map[string]any, error)            { return map[string]any{"k": "v"}, nil }
 
-type sampleShopProvider struct{}
+type sampleShopPlugin struct{}
 
-func (sampleShopProvider) FieldName() string { return "Shop" }
-func (sampleShopProvider) Prototype() any    { return &sampleShop{} }
-func (sampleShopProvider) Value(http.ResponseWriter, *http.Request) (any, error) {
+func (sampleShopPlugin) FieldName() string { return "Shop" }
+func (sampleShopPlugin) Prototype() any    { return &sampleShop{} }
+func (sampleShopPlugin) Value(http.ResponseWriter, *http.Request) (any, error) {
 	return &sampleShop{}, nil
 }
 
@@ -153,7 +153,7 @@ func TestValidateTemplates(t *testing.T) {
 {{define "SSE /events"}}{{range .Flush.Repeat 1}}{{$.Flush.SendSSE "ping" "ok"}}{{end}}{{end}}
 {{define "INIT setup"}}{{.Shop.Items}}{{end}}
 `,
-		}, WithPlugin(func() Plugin { return sampleShopProvider{} }))
+		}, WithPlugin(func() Plugin { return sampleShopPlugin{} }))
 		if inst == nil {
 			t.Fatal("expected valid instance")
 		}
@@ -165,7 +165,7 @@ func TestValidateTemplates(t *testing.T) {
 		wantParts []string
 	}{
 		{
-			name: "typo on provider method with line number",
+			name: "typo on plugin method with line number",
 			files: map[string]string{
 				"index.html": "line1\nline2\n{{.Shop.Itemz}}\n",
 			},
@@ -240,7 +240,7 @@ func TestValidateTemplates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := New().Options(
 				WithTemplateFS(newMemFS(t, tc.files)),
-				WithPlugin(func() Plugin { return sampleShopProvider{} }),
+				WithPlugin(func() Plugin { return sampleShopPlugin{} }),
 			)
 			if err != nil {
 				t.Fatalf("Options: %v", err)
@@ -258,16 +258,16 @@ func TestValidateTemplates(t *testing.T) {
 	}
 }
 
-type failIfInitProvider struct {
+type failIfInitPlugin struct {
 	inited *atomic.Bool
 }
 
-func (p *failIfInitProvider) FieldName() string { return "DB" }
-func (p *failIfInitProvider) Prototype() any    { return &sampleShop{} }
-func (p *failIfInitProvider) Value(http.ResponseWriter, *http.Request) (any, error) {
+func (p *failIfInitPlugin) FieldName() string { return "DB" }
+func (p *failIfInitPlugin) Prototype() any    { return &sampleShop{} }
+func (p *failIfInitPlugin) Value(http.ResponseWriter, *http.Request) (any, error) {
 	return &sampleShop{}, nil
 }
-func (p *failIfInitProvider) Init(context.Context) error {
+func (p *failIfInitPlugin) Init(context.Context) error {
 	p.inited.Store(true)
 	return errors.New("should not run Init in Check")
 }
@@ -281,7 +281,7 @@ func TestConfigCheck_OfflineAndAccurateLineNumbers(t *testing.T) {
 				"index.html": `{{.DB.Items}}`,
 				".init.html": `{{define "INIT fail"}}{{failf "must not run in Check"}}{{end}}`,
 			})),
-			WithPlugin(func() Plugin { return &failIfInitProvider{inited: &inited} }),
+			WithPlugin(func() Plugin { return &failIfInitPlugin{inited: &inited} }),
 			WithMinify(true),
 		)
 		if err != nil {
@@ -300,7 +300,7 @@ func TestConfigCheck_OfflineAndAccurateLineNumbers(t *testing.T) {
 			WithTemplateFS(newMemFS(t, map[string]string{
 				"index.html": "<div>\n  <p>ok</p>\n  <p>{{.DB.BadMethod}}</p>\n</div>\n",
 			})),
-			WithPlugin(func() Plugin { return &failIfInitProvider{inited: &inited} }),
+			WithPlugin(func() Plugin { return &failIfInitPlugin{inited: &inited} }),
 			WithMinify(true),
 		)
 		if err != nil {

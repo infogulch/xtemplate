@@ -29,12 +29,12 @@ type DotProvider interface {
 ```
 
 ```go
-// shopProvider is the provider config (here: no extra settings).
-type shopProvider struct{}
+// shopPlugin is the plugin config (here: no extra settings).
+type shopPlugin struct{}
 
-func (shopProvider) FieldName() string                                     { return "Shop" }
-func (shopProvider) Prototype() any                                        { return Shop{} }
-func (shopProvider) Value(http.ResponseWriter, *http.Request) (any, error) { return Shop{}, nil }
+func (shopPlugin) FieldName() string                                     { return "Shop" }
+func (shopPlugin) Prototype() any                                        { return Shop{} }
+func (shopPlugin) Value(http.ResponseWriter, *http.Request) (any, error) { return Shop{}, nil }
 ```
 
 - `FieldName` chooses the dot field on the dot context. It must be a unique, non-empty, exported, valid Go identifier (e.g. `Shop`, not `shop` or `""` or `1Shop` or `Shop-Data`) and must not collide with builtins (`X`, `Req`, `Vars`, `Resp`, `Flush`).
@@ -43,7 +43,7 @@ func (shopProvider) Value(http.ResponseWriter, *http.Request) (any, error) { ret
 
 ### `Middleware` (wrap the HTTP router)
 
-Implement `Middleware` to wrap the instance HTTP handler before routing (template, SSE, static, and custom handlers). Configured middlewares are applied in slice order: the first configured provider is the outermost wrapper (runs first on the request and last on the response), inside `CrossOriginProtection`.
+Implement `Middleware` to wrap the instance HTTP handler before routing (template, SSE, static, and custom handlers). Configured middlewares are applied in slice order: the first configured plugin is the outermost wrapper (runs first on the request and last on the response), inside `CrossOriginProtection`.
 
 ```go
 type Middleware interface {
@@ -51,11 +51,11 @@ type Middleware interface {
 }
 ```
 
-A provider may implement `Middleware` alone (no dot field), `DotProvider` alone, or both (e.g. middleware sets a header and stores request state in `r.Context()` that `DotProvider.Value` exposes to templates).
+A plugin may implement `Middleware` alone (no dot field), `DotProvider` alone, or both (e.g. middleware sets a header and stores request state in `r.Context()` that `DotProvider.Value` exposes to templates).
 
 ### `MetaHandler` (inspect routes and `{{meta}}`)
 
-Implement `MetaHandler` to inspect all registered routes (templates, SSE, static files, `WithHandler`) and consume top-level `{{meta "<name>" args...}}` declarations from route templates and hidden files (where `RouteInfo.Pattern == ""`). `HandleMeta` runs once per instance build and during `Config.Check()` before `Initializer.Init`, so validation works offline. Return the meta key names your provider handles; any meta key present in templates that no `MetaHandler` claims fails the build closed.
+Implement `MetaHandler` to inspect all registered routes (templates, SSE, static files, `WithHandler`) and consume top-level `{{meta "<name>" args...}}` declarations from route templates and hidden files (where `RouteInfo.Pattern == ""`). `HandleMeta` runs once per instance build and during `Config.Check()` before `Initializer.Init`, so validation works offline. Return the meta key names your plugin handles; any meta key present in templates that no `MetaHandler` claims fails the build closed.
 
 ```go
 type Meta struct {
@@ -76,15 +76,15 @@ type MetaHandler interface {
 
 ### `Initializer`, `Finalizer`, and `Closer`
 
-Optional: implement `Initializer` for instance-scoped setup (open connections, validate config). The instance context is cancelled on reload/stop; retain it on the provider if request-time code must observe reload/stop (do not expect it on `Value`). Prefer cooperative stop on cancel; destroy owned resources in `Closer.Close` after drain when possible.
+Optional: implement `Initializer` for instance-scoped setup (open connections, validate config). The instance context is cancelled on reload/stop; retain it on the plugin if request-time code must observe reload/stop (do not expect it on `Value`). Prefer cooperative stop on cancel; destroy owned resources in `Closer.Close` after drain when possible.
 
 ```go
 type Initializer interface {
-	Init(context.Context) error // save ctx on the provider if needed later
+	Init(context.Context) error // save ctx on the plugin if needed later
 }
 ```
 
-Optional (for `DotProvider`s): implement `Finalizer` for per-request teardown after template execution (commit / rollback, close handles, write buffered status). The core SQL provider uses this.
+Optional (for `DotProvider`s): implement `Finalizer` for per-request teardown after template execution (commit / rollback, close handles, write buffered status). The core SQL plugin uses this.
 
 ```go
 type Finalizer interface {
@@ -92,7 +92,7 @@ type Finalizer interface {
 }
 ```
 
-Optional: implement `Closer` to release instance-scoped resources when the instance is retired (reload or stop). Prefer this when the provider owns connections; context cancellation alone is easy to forget.
+Optional: implement `Closer` to release instance-scoped resources when the instance is retired (reload or stop). Prefer this when the plugin owns connections; context cancellation alone is easy to forget.
 
 ```go
 type Closer interface {
@@ -100,13 +100,23 @@ type Closer interface {
 }
 ```
 
-## 2a. Custom provider: `WithPlugin`
+### `Documenter` (hover and completion docs for `xtemplate lsp`)
+
+Optional: implement `Documenter` to expose Markdown descriptions and named-parameter method signatures for your dot field and any `{{meta}}` keys to `xtemplate lsp` (without `Documenter`, the LSP still completes exported fields and methods via `reflect` on `Prototype()`).
+
+```go
+type Documenter interface {
+	Docs() PluginDocs
+}
+```
+
+## 2a. Custom plugin: `WithPlugin`
 
 A custom plugin is user Go code attached to the config without appearing in the type registry. `WithPlugin` takes a **factory** (`func() Plugin`) so each Instance / Reload build gets a fresh plugin value (same isolation as JSON `plugins` decoding). Do not stick a single live `Plugin` pointer across reloads.
 
 ```go
 app.Main(xtemplate.WithPlugin(func() xtemplate.Plugin {
-	return shopProvider{}
+	return shopPlugin{}
 }))
 // or: cfg.Options(xtemplate.WithPlugin(...)); cfg.Server() / cfg.Instance()
 // or append factories to Config.Plugins
@@ -114,11 +124,11 @@ app.Main(xtemplate.WithPlugin(func() xtemplate.Plugin {
 
 On instance load, xtemplate invokes each factory, builds the dot context struct to include your field, and runs optional `Init`. On every request, `Value` runs before the template executes.
 
-No JSON `"type"` is involved: the factory produces a `Provider` directly.
+No JSON `"type"` is involved: the factory produces a `Plugin` directly.
 
 ## 2b. Plugin package: xtemplate registry (`plugins.go`)
 
-To configure the provider from JSON (`"plugins": [{ "type": "…" }]`) which supports both xtemplate CLI and Caddy JSON config, in a provider package, call `xtemplate.RegisterPlugin` with a constructor that returns a value implementing `xtemplate.Plugin` and supporting Go JSON unmarshalling:
+To configure the plugin from JSON (`"plugins": [{ "type": "…" }]`) which supports both xtemplate CLI and Caddy JSON config, in a plugin package, call `xtemplate.RegisterPlugin` with a constructor that returns a value implementing `xtemplate.Plugin` and supporting Go JSON unmarshalling:
 
 ```go
 package shop
@@ -130,13 +140,13 @@ import (
 )
 
 func init() {
-	// "shop" is the provider type - JSON discriminator and Caddyfile token.
+	// "shop" is the plugin type - JSON discriminator and Caddyfile token.
 	xtemplate.RegisterPlugin("shop", func() xtemplate.Plugin {
 		return &ShopConfig{}
 	})
 }
 
-// ShopConfig is the provider config: type-specific settings + field name.
+// ShopConfig is the plugin config: type-specific settings + field name.
 type ShopConfig struct {
 	Name string `json:"name"` // dot field name, e.g. "Shop"
 	// … other settings …
@@ -151,10 +161,10 @@ func (c *ShopConfig) Value(http.ResponseWriter, *http.Request) (any, error) {
 
 Here's how the registry works:
 
-1. `RegisterPlugin(name, ctor)`: maps a provider type string to a constructor. Call only from `init()`; duplicate names panic.
+1. `RegisterPlugin(name, ctor)`: maps a plugin type string to a constructor. Call only from `init()`; duplicate names panic.
 2. At instance build, `resolvePlugins` peeks each entry’s `"type"`, looks up the constructor, re-decodes into the concrete type, and returns `[]Plugin` for the instance. See [`plugins.go`](../../plugins.go).
 
-Opt the type into a binary by blank-importing the package (same pattern as the standard provider set under `cmd`):
+Opt the type into a binary by blank-importing the package (same pattern as the standard plugin set under `cmd`):
 
 ```go
 import _ "example.com/myapp/plugins/shop"
@@ -170,7 +180,7 @@ Once registered and imported:
 }
 ```
 
-Unknown `"type"` fails at instance build with a hint to import the package that registers it if it matches the name of a core provider.
+Unknown `"type"` fails at instance build with a hint to import the package that registers it if it matches the name of a core plugin.
 
 ## 2c. Caddyfile plugin: `plugin <type> [<field>] { }`
 
@@ -178,7 +188,7 @@ To configure a plugin from a Caddyfile `plugin <type> [<field>] { }` block, regi
 
 Mirror the layout under `plugins/dotsql/caddyfile/` and blank-import it in your Caddy build. See [`caddy/README.md`](../../caddy/README.md) and [ADR 0003](../adr/0003-caddyfile-plugin-dispatch-via-caddy-module-registry.md).
 
-## 3. Complete custom-provider example
+## 3. Complete custom-plugin example
 
 ```go
 package main
@@ -203,17 +213,17 @@ func (Shop) Products() []Product {
 	return []Product{{1, "Widget", "$9.99"}}
 }
 
-type shopProvider struct{}
+type shopPlugin struct{}
 
-func (shopProvider) FieldName() string { return "Shop" }
-func (shopProvider) Prototype() any    { return Shop{} }
-func (shopProvider) Value(http.ResponseWriter, *http.Request) (any, error) {
+func (shopPlugin) FieldName() string { return "Shop" }
+func (shopPlugin) Prototype() any    { return Shop{} }
+func (shopPlugin) Value(http.ResponseWriter, *http.Request) (any, error) {
 	return Shop{}, nil
 }
 
 func main() {
 	app.Main(xtemplate.WithPlugin(func() xtemplate.Plugin {
-		return shopProvider{}
+		return shopPlugin{}
 	}))
 }
 ```
@@ -228,10 +238,10 @@ See [`examples/dotprovider`](../../examples/dotprovider/) for the full program a
 
 ## Related
 
-- [Glossary - Providers](../reference/glossary.md#providers)
+- [Glossary - Plugins](../reference/glossary.md#plugins)
 - [Dot context](../reference/dot-context.md)
 - [Configuration](../reference/configuration.md)
-- [Custom build](custom-build.md) - blank-import provider packages into a binary
+- [Custom build](custom-build.md) - blank-import plugin packages into a binary
 - [ADR 0001 - Global init registry for plugins](../adr/0001-global-init-registry-for-plugins.md)
 - [ADR 0003 - Caddyfile plugin and controller dispatch](../adr/0003-caddyfile-plugin-dispatch-via-caddy-module-registry.md)
 - [ADR 0006 - Reflection-assembled dot context](../adr/0006-reflection-assembled-dot-context.md)

@@ -168,6 +168,14 @@ func TestDotNats_SubscribeSSE(t *testing.T) {
 func TestDotNats_JSONConfig(t *testing.T) {
 	url, _ := startTestNats(t)
 
+	var ncCfg dotnats.DotNATSConfig
+	if err := json.Unmarshal([]byte(`{"name":"Nats","conn_options":{"Url":"`+url+`"}}`), &ncCfg); err != nil {
+		t.Fatalf("DotNATSConfig Unmarshal: %v", err)
+	}
+	if ncCfg.ConnOptions == nil || !ncCfg.ConnOptions.AllowReconnect || ncCfg.ConnOptions.DrainTimeout == 0 {
+		t.Fatalf("ConnOptions defaults not seeded: %+v", ncCfg.ConnOptions)
+	}
+
 	cfg := xtemplate.New()
 	raw := `{"plugins":[{"type":"nats","name":"Nats","conn_options":{"Url":"` + url + `"}}]}`
 	if err := json.Unmarshal([]byte(raw), cfg); err != nil {
@@ -175,6 +183,9 @@ func TestDotNats_JSONConfig(t *testing.T) {
 	}
 	fs := afero.NewMemMapFs()
 	if err := afero.WriteFile(fs, "pub.html", []byte(`{{$_ := .Nats.Publish "t" "v"}}ok`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := afero.WriteFile(fs, "jsconn.html", []byte(`{{.Nats.JetStream.Conn}}`), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := cfg.Options(xtemplate.WithTemplateFS(fs)); err != nil {
@@ -188,6 +199,9 @@ func TestDotNats_JSONConfig(t *testing.T) {
 
 	if w := doRequest(inst, http.MethodGet, "/pub"); w.Code != http.StatusOK || w.Body.String() != "ok" {
 		t.Fatalf("GET /pub: status=%d body=%q", w.Code, w.Body.String())
+	}
+	if w := doRequest(inst, http.MethodGet, "/jsconn"); w.Code != http.StatusInternalServerError {
+		t.Fatalf("GET /jsconn: status=%d, want 500 (JetStream.Conn must not be exposed)", w.Code)
 	}
 }
 

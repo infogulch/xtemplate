@@ -33,7 +33,7 @@ App-only (not on `xtemplate.Config` itself):
 | `listen` | `-l` / `--listen` | `0.0.0.0:8080` | HTTP listen address |
 | `log_level` | `--log-level` | `-2` | slog level |
 
-Go-only options (not in JSON): `Controller`, `FuncMaps`, `Handlers`, `Ctx`, `Logger`, and providers via `WithPlugin` factories (or package helpers like `dotbus.WithBus`). Dual-write: `WithTemplateFS`, `WithTemplateDir`.
+Go-only options (not in JSON): `Controller`, `FuncMaps`, `Handlers`, `Ctx`, `Logger`, and plugins via `WithPlugin` factories (or package helpers like `dotbus.WithBus`). Template root helpers: `WithFS`, `WithTemplateFS`, `WithTemplateDir`.
 
 ### Controller types
 
@@ -129,7 +129,7 @@ Watchfs / git examples:
 { "controller": { "type": "git", "repo": "https://example.com/site.git", "ref": "main", "interval": "30s", "path": "templates" } }
 ```
 
-### Provider types
+### Plugin types
 
 | `type` | Package | Reference | Typical fields |
 |---|---|---|---|
@@ -141,11 +141,11 @@ Watchfs / git examples:
 | `smtp` | `plugins/dotsmtp` | [`smtp`](plugins/smtp.md) | `name`, `host`, `from`, `port`, …, `send_timeout` |
 | `authz` | `plugins/dotauthz` | [`authz`](plugins/authz.md) | `name`, `user_header`, `roles_header`, `trusted_proxies`, `user_roles`, `driver`, `connstr` |
 
-Unknown `type` values error at load with a hint to import the registering package. The standard CLI blank-imports all core providers.
+Unknown `type` values error at load with a hint to import the registering package. The standard CLI blank-imports all core plugins.
 
 Duration fields (`send_timeout`, controller `interval` / `debounce`, etc.) accept a JSON **string** only (e.g. `"30s"`, `"1m"`). Numeric nanosecond integers are rejected. (Exception: `nats` `conn_options` decodes directly into `nats.Options`, whose `time.Duration` fields use Go's default nanosecond integer encoding and PascalCase field names.)
 
-Multiple providers of the same type are allowed if their `name` fields differ.
+Multiple plugins of the same type are allowed if their `name` fields differ.
 
 ## Caddyfile
 
@@ -196,8 +196,9 @@ Details: [`caddy/README.md`](../../caddy/README.md).
 ```go
 cfg := xtemplate.New()
 // Server() uses DefaultControllerType when no Controller / TemplateFS, or:
+//   xtemplate.WithFS(embedFS)
 //   xtemplate.WithTemplateDir("templates")
-//   xtemplate.WithTemplateFS(fs)
+//   xtemplate.WithTemplateFS(aferoFS)
 //   xtemplate.WithController(&xtemplate.OSController{Path: "templates"})
 
 srv, err := cfg.Server()

@@ -52,6 +52,9 @@ func (s *Controller) Init(_ context.Context, _ *slog.Logger) ([]xtemplate.Option
 			return nil, err
 		}
 	}
+	if s.Interval.Duration() < 0 {
+		return nil, fmt.Errorf("xtemplate: git controller interval must not be negative, got %s", s.Interval)
+	}
 	sub := s.Path
 	if sub == "" {
 		sub = "templates"
@@ -65,12 +68,18 @@ func (s *Controller) Init(_ context.Context, _ *slog.Logger) ([]xtemplate.Option
 // Start polls the remote and reloads on new commits. Cancelling server.Context()
 // stops the poller. last-SHA advances only when Reload succeeds.
 func (s *Controller) Start(server *xtemplate.Server) error {
+	if _, err := exec.LookPath("git"); err != nil {
+		return fmt.Errorf("xtemplate: git controller requires git binary in PATH: %w", err)
+	}
 	log := server.Logger()
 	if log == nil {
 		log = slog.Default()
 	}
 	log = log.WithGroup("controller")
 	interval := s.Interval.Duration()
+	if interval < 0 {
+		return fmt.Errorf("xtemplate: git controller interval must not be negative, got %s", s.Interval)
+	}
 	if interval == 0 {
 		interval = 15 * time.Second
 	}
@@ -83,7 +92,22 @@ func (s *Controller) Start(server *xtemplate.Server) error {
 }
 
 func (s *Controller) poll(ctx context.Context, log *slog.Logger, interval time.Duration, sub string, srv *xtemplate.Server) {
-	var last string
+	var (
+		last      string
+		failedSHA string
+		failCount int
+		nextRetry time.Time
+	)
+	recordFail := func(sha string) {
+		if sha != "" && sha == failedSHA {
+			failCount++
+		} else {
+			failedSHA = sha
+			failCount = 1
+		}
+		shift := min(failCount, 6)
+		nextRetry = time.Now().Add(min(interval*time.Duration(1<<shift), 10*time.Minute))
+	}
 	check := func() {
 		if ctx.Err() != nil {
 			return
@@ -99,18 +123,23 @@ func (s *Controller) poll(ctx context.Context, log *slog.Logger, interval time.D
 		if sha == last {
 			return
 		}
+		if sha == failedSHA && time.Now().Before(nextRetry) {
+			return
+		}
 		newdir, err := clone(ctx, s.Repo, s.Ref)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
 			log.Warn("clone failed", slog.Any("error", err))
+			recordFail(sha)
 			return
 		}
 		fsys, err := subFS(newdir, sub)
 		if err != nil {
 			_ = os.RemoveAll(newdir)
 			log.Warn("template path rejected", slog.Any("error", err))
+			recordFail(sha)
 			return
 		}
 		if ctx.Err() != nil {
@@ -124,6 +153,10 @@ func (s *Controller) poll(ctx context.Context, log *slog.Logger, interval time.D
 		)
 		if err == nil {
 			last = sha
+			failedSHA = ""
+			failCount = 0
+		} else {
+			recordFail(sha)
 		}
 	}
 
@@ -151,11 +184,16 @@ func validateGitArg(name, val string) error {
 	return nil
 }
 
-// userinfoRedact strips password (and leaves username) in URL userinfo for logs.
-var userinfoRedact = regexp.MustCompile(`(//[^:/@\s]+):([^@/\s]+)@`)
+var (
+	// userInfoRedact masks any URL userinfo (user:pass@, token:x-oauth-basic@, token@, :token@).
+	userInfoRedact = regexp.MustCompile(`//[^@/\s'"]+@`)
+	// queryTokenRedact masks token query parameters.
+	queryTokenRedact = regexp.MustCompile(`(?i)([?&](?:access_)?token=)[^&\s'"]+`)
+)
 
 func redactSecrets(s string) string {
-	return userinfoRedact.ReplaceAllString(s, `${1}:***@`)
+	s = userInfoRedact.ReplaceAllString(s, "//***@")
+	return queryTokenRedact.ReplaceAllString(s, "${1}***")
 }
 
 // confinedSubdir resolves subdir under cloneDir and ensures it stays inside the clone.
@@ -264,16 +302,32 @@ func rejectSymlinks(root string) error {
 	})
 }
 
+func normalizeCloneBranch(ref string) string {
+	if ref == "HEAD" {
+		return ""
+	}
+	if b, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+		return b
+	}
+	if t, ok := strings.CutPrefix(ref, "refs/tags/"); ok {
+		return t
+	}
+	return ref
+}
+
+var hardenedGitArgs = []string{"-c", "protocol.ext.allow=never", "-c", "core.hooksPath=/dev/null"}
+
 // clone makes a shallow clone of url@ref into a fresh temp dir and returns its
-// path. An empty ref clones the repository's default branch.
+// path. An empty ref (or "HEAD") clones the repository's default branch.
 func clone(ctx context.Context, url, ref string) (string, error) {
 	dir, err := os.MkdirTemp("", "xtemplate-git-")
 	if err != nil {
 		return "", err
 	}
-	args := []string{"clone", "--depth", "1"}
-	if ref != "" {
-		args = append(args, "--branch", ref)
+	args := append([]string{}, hardenedGitArgs...)
+	args = append(args, "clone", "--depth", "1")
+	if branch := normalizeCloneBranch(ref); branch != "" {
+		args = append(args, "--branch", branch)
 	}
 	args = append(args, "--", url, dir)
 	cmdCtx, cancel := context.WithTimeout(ctx, gitCmdTimeout)
@@ -295,27 +349,51 @@ func lsRemote(ctx context.Context, url, ref string) (string, error) {
 	}
 	cmdCtx, cancel := context.WithTimeout(ctx, gitCmdTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(cmdCtx, "git", "ls-remote", "--", url, ref)
+	args := append([]string{}, hardenedGitArgs...)
+	args = append(args, "ls-remote", "--", url, ref)
+	cmd := exec.CommandContext(cmdCtx, "git", args...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		// Prefer not to dump remote stderr (may include credentials in URL).
+		msg := strings.TrimSpace(redactSecrets(stderr.String()))
+		if msg != "" {
+			return "", fmt.Errorf("git ls-remote: %w: %s", err, msg)
+		}
 		return "", fmt.Errorf("git ls-remote: %w", err)
 	}
-	return parseLsRemote(string(out))
+	return parseLsRemote(string(out), ref)
 }
 
-// parseLsRemote returns the SHA from the first line of `git ls-remote` output,
-// where each line is "<sha>\t<refname>".
-func parseLsRemote(out string) (string, error) {
+// parseLsRemote returns the SHA from `git ls-remote` output ("<sha>\t<refname>"),
+// preferring an exact ref match (HEAD, refs/heads/<ref>, refs/tags/<ref>) over
+// substring suffix matches like refs/heads/archive/<ref>.
+func parseLsRemote(out string, ref ...string) (string, error) {
 	out = strings.TrimSpace(out)
 	if out == "" {
 		return "", fmt.Errorf("ref not found on remote")
 	}
-	line, _, _ := strings.Cut(out, "\n")
-	sha, _, ok := strings.Cut(line, "\t")
-	if !ok || sha == "" {
-		return "", fmt.Errorf("malformed ls-remote line: %q", line)
+	var want string
+	if len(ref) > 0 {
+		want = ref[0]
 	}
-	return sha, nil
+	firstSHA := ""
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		sha, refName, ok := strings.Cut(line, "\t")
+		if !ok || sha == "" {
+			return "", fmt.Errorf("malformed ls-remote line: %q", line)
+		}
+		if firstSHA == "" {
+			firstSHA = sha
+		}
+		if want != "" && (refName == want || refName == "refs/heads/"+want || refName == "refs/tags/"+want) {
+			return sha, nil
+		}
+	}
+	return firstSHA, nil
 }

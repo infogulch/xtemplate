@@ -16,7 +16,7 @@ import (
 
 // overlayFS layers unsaved in-memory editor buffers on top of a base afero.Fs
 // without touching disk. Newly created unsaved files also appear in directory
-// listings so afero.Walk discovers them.
+// listings so fs.WalkDir discovers them.
 type overlayFS struct {
 	afero.Fs
 	files map[string][]byte // keyed by clean slash-relative path without leading '/'
@@ -68,6 +68,13 @@ func (o *overlayFS) Open(name string) (afero.File, error) {
 		return &overlayDir{name: key, entries: o.dirEntries(key, baseEntries)}, nil
 	}
 	return f, nil
+}
+
+func (o *overlayFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
+	if flag&(os.O_WRONLY|os.O_RDWR|os.O_APPEND|os.O_CREATE|os.O_TRUNC) != 0 {
+		return nil, os.ErrPermission
+	}
+	return o.Open(name)
 }
 
 func (o *overlayFS) Stat(name string) (os.FileInfo, error) {

@@ -4,13 +4,13 @@
 # example, answers a missing trailing slash with 307 instead of 301.
 FROM golang:1.26-alpine AS build
 
-RUN apk add --no-cache build-base
-
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 
 ARG LDFLAGS
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
 
 COPY app ./app/
 COPY cmd ./cmd/
@@ -19,13 +19,16 @@ COPY plugins ./plugins/
 COPY controllers ./controllers/
 COPY *.go ./
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    GOOS=linux \
-    GOARCH=amd64 \
+    CGO_ENABLED=0 \
+    GOOS=${TARGETOS} \
+    GOARCH=${TARGETARCH} \
     go build -ldflags="${LDFLAGS} -X 'github.com/infogulch/xtemplate/app.defaultListenAddress=0.0.0.0:80'" -o /build/xtemplate ./cmd/xtemplate
 
 ###
 
-FROM alpine AS dist
+FROM alpine:3.21 AS dist
+
+RUN apk add --no-cache git tzdata ca-certificates
 
 ENV USER=appuser
 ENV UID=10001
@@ -36,7 +39,10 @@ RUN adduser \
     --shell "/sbin/nologin" \
     --no-create-home \
     --uid "${UID}" \
-    "${USER}"
+    "${USER}" \
+    && mkdir -p /app \
+    && chown "${USER}:${USER}" /app
+
 WORKDIR /app
 USER $USER:$USER
 EXPOSE 80
@@ -49,13 +55,13 @@ ENTRYPOINT ["/app/xtemplate"]
 
 FROM dist AS test
 
-COPY ./test/templates /app/templates/
-COPY ./test/data /app/data/
-COPY ./test/migrations /app/migrations/
-COPY ./test/config.json /app/
+COPY --chown=$USER:$USER ./test/templates /app/templates/
+COPY --chown=$USER:$USER ./test/data /app/data/
+COPY --chown=$USER:$USER ./test/config.json /app/
 
 USER root:root
-RUN mkdir /app/dataw
+RUN mkdir -p /app/dataw && chown "${USER}:${USER}" /app/dataw
+USER $USER:$USER
 
 VOLUME /app/dataw
 

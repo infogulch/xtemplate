@@ -3,7 +3,6 @@ package lsp
 import (
 	"net/url"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -104,7 +103,14 @@ type DidSaveTextDocumentParams struct {
 const (
 	SeverityError   = 1
 	SeverityWarning = 2
+
+	MessageTypeError = 1
 )
+
+type LogMessageParams struct {
+	Type    int    `json:"type"`
+	Message string `json:"message"`
+}
 
 type Diagnostic struct {
 	Range    Range  `json:"range"`
@@ -182,6 +188,9 @@ func uriToPath(rawURI string) string {
 		return rawURI
 	}
 	p := u.Path
+	if u.Host != "" && u.Host != "localhost" {
+		return filepath.FromSlash("//" + u.Host + p)
+	}
 	// Handle file:///C:/foo on Windows (and cross-platform tests).
 	if len(p) >= 3 && p[0] == '/' && ((p[1] >= 'A' && p[1] <= 'Z') || (p[1] >= 'a' && p[1] <= 'z')) && p[2] == ':' {
 		p = p[1:]
@@ -196,14 +205,14 @@ func pathToURI(p string) string {
 		p = abs
 	}
 	slashed := filepath.ToSlash(p)
+	if strings.HasPrefix(slashed, "//") {
+		rest := strings.TrimPrefix(slashed, "//")
+		host, sharePath, _ := strings.Cut(rest, "/")
+		u := &url.URL{Scheme: "file", Host: host, Path: "/" + sharePath}
+		return u.String()
+	}
 	if !strings.HasPrefix(slashed, "/") {
 		slashed = "/" + slashed
-	}
-	if runtime.GOOS == "windows" && len(slashed) >= 3 && slashed[2] == ':' {
-		// Keep drive letter unescaped (e.g. file:///C:/path).
-		drive := slashed[:3]
-		rest := (&url.URL{Path: slashed[3:]}).EscapedPath()
-		return "file://" + drive + rest
 	}
 	u := &url.URL{Scheme: "file", Path: slashed}
 	return u.String()

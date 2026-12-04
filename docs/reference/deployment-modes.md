@@ -11,7 +11,7 @@ How to run xtemplate: CLI, Docker, Caddy, or as a Go library.
 | Local dir, no auto-reload | CLI `--controller-type os` |
 | Templates from a Git remote, poll and reload | CLI `--controller-type git` |
 | Automatic HTTPS, auth, reverse proxy | Caddy module (`caddy/standard` defaults to `watchfs`) |
-| Embed in your Go program | Go library (core default `os` unless you import `watchfs`) |
+| Embed in your Go program | Go library (core default `os`; set `DefaultControllerType = "watchfs"` + blank-import `controllers/watchfs` for live reload) |
 
 ## Install / build CLI
 
@@ -113,7 +113,7 @@ route {
 }
 ```
 
-Build with standard providers + controllers:
+Build with standard plugins + controllers:
 
 ```shell
 xcaddy build --with github.com/infogulch/xtemplate/caddy/standard

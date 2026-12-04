@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -216,7 +217,7 @@ func TestLSP_DiagnosticsCompletionHoverDefRefsSymbols(t *testing.T) {
 {{.X.Template "./.part.html" .}}
 {{markdown "# hi"}}
 {{define "card"}}<p>card</p>{{end}}
-{{define "SSE /events"}}{{.Flush.SendSSE "" "ok"}}{{end}}`
+{{define "SSE /events"}}{{meta "authz" "public"}}{{.Flush.SendSSE "" "ok"}}{{end}}`
 
 	otherHTML := `{{meta "authz" "public"}}
 {{template "card" .}}`
@@ -605,4 +606,112 @@ func TestLSP_PostShutdownRejectsRequests(t *testing.T) {
 	if resp.Error == nil || resp.Error.Code != -32600 {
 		t.Fatalf("post-shutdown error = %+v, want code -32600", resp.Error)
 	}
+}
+
+type recNode struct {
+	Next *recNode
+	Leaf string
+}
+
+type recPlugin struct{}
+
+func (recPlugin) FieldName() string                                     { return "Rec" }
+func (recPlugin) Prototype() any                                        { return &recNode{} }
+func (recPlugin) Value(http.ResponseWriter, *http.Request) (any, error) { return &recNode{}, nil }
+
+func TestLSP_RecursiveStructPartialsParseErrorAndStringDelims(t *testing.T) {
+	tc, tplDir := startTestServer(t,
+		map[string]string{
+			"index.html": `{{define "SSE /s"}}{{end}}
+{{printf "a}}b" .DB.QueryVal "SELECT 1"}}`,
+			".part.html": `{{.DB.QueryVal "SELECT 1"}}`,
+		},
+		xtemplate.WithPlugin(func() xtemplate.Plugin { return &dotsql.DotSQLConfig{Name: "DB"} }),
+		xtemplate.WithPlugin(func() xtemplate.Plugin { return recPlugin{} }),
+	)
+	indexURI := fileURI(filepath.Join(tplDir, "index.html"))
+	partURI := fileURI(filepath.Join(tplDir, ".part.html"))
+
+	// 1. Malformed JSON-RPC payload must reply -32700 ParseError with id:null.
+	badBody := []byte("{not-json")
+	var frame bytes.Buffer
+	fmt.Fprintf(&frame, "Content-Length: %d\r\n\r\n", len(badBody))
+	frame.Write(badBody)
+	if _, err := tc.w.Write(frame.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		raw := tc.readRaw()
+		var env struct {
+			Method string `json:"method"`
+			Error  *struct {
+				Code int `json:"code"`
+			} `json:"error"`
+		}
+		_ = json.Unmarshal(raw, &env)
+		if env.Method != "" {
+			continue
+		}
+		if env.Error == nil || env.Error.Code != -32700 {
+			t.Fatalf("expected -32700 parse error, got %s", string(raw))
+		}
+		break
+	}
+
+	// 2. Completion on recursive struct `.Rec.` inside an action with quoted `}}` and closed SSE define above.
+	tc.notify("textDocument/didOpen", lsp.DidOpenTextDocumentParams{
+		TextDocument: lsp.TextDocumentItem{
+			URI:        indexURI,
+			LanguageID: "gotmpl",
+			Version:    1,
+			Text:       "{{define \"SSE /s\"}}{{end}}\n{{printf \"a}}b\" .Rec.\n{{.",
+		},
+	})
+
+	var comp lsp.CompletionList
+	tc.call("textDocument/completion", lsp.TextDocumentPositionParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: indexURI},
+		Position:     lsp.Position{Line: 1, Character: 21},
+	}, &comp)
+	foundLeaf := false
+	for _, it := range comp.Items {
+		if it.Label == "Leaf" {
+			foundLeaf = true
+		}
+	}
+	if !foundLeaf {
+		t.Fatalf("expected Leaf completion on recursive struct inside action with quoted }}, got %+v", comp.Items)
+	}
+
+	// 3. After closed `{{define "SSE /s"}}{{end}}`, `{{.` on line 2 must suggest `Resp` (buffer dot), NOT `Flush`.
+	comp = lsp.CompletionList{}
+	tc.call("textDocument/completion", lsp.TextDocumentPositionParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: indexURI},
+		Position:     lsp.Position{Line: 2, Character: 3},
+	}, &comp)
+	var hasResp, hasFlush bool
+	for _, it := range comp.Items {
+		if it.Label == "Resp" {
+			hasResp = true
+		}
+		if it.Label == "Flush" {
+			hasFlush = true
+		}
+	}
+	if !hasResp || hasFlush {
+		t.Fatalf("after closed SSE define: hasResp=%v hasFlush=%v", hasResp, hasFlush)
+	}
+
+	// 4. Hover inside reusable hidden partial `.part.html` resolves `.DB.QueryVal`.
+	var hov *lsp.Hover
+	tc.call("textDocument/hover", lsp.TextDocumentPositionParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: partURI},
+		Position:     lsp.Position{Line: 0, Character: 8},
+	}, &hov)
+	if hov == nil || !strings.Contains(hov.Contents.Value, "QueryVal") {
+		t.Fatalf("expected QueryVal hover inside .part.html, got %+v", hov)
+	}
+
+	tc.call("shutdown", nil, nil)
+	tc.notify("exit", nil)
 }

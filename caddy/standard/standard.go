@@ -1,4 +1,4 @@
-// Package standard links the default Caddyfile parsers (providers + controllers),
+// Package standard links the default Caddyfile parsers (plugins + controllers),
 // the pure-Go sqlite3 driver, and the xtemplate caddy module. Default controller
 // type is watchfs.
 //

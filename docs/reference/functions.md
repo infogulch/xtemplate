@@ -18,9 +18,9 @@ Three sets are present by default: xtemplate, Sprout (with Sprig-compatible name
 | `failf` | Fail execution with a formatted error (not an early return) |
 | `trustHtml` / `trustAttr` / `trustJS` / `trustJSStr` / `trustSrcSet` | Mark a string as trusted for a given context (escapes disabled) |
 | `idx` | Index into a slice/array/string with index first (pipeline-friendly) |
-| `meta` | Build-time metadata directive (`{{meta "<name>" args...}}`) consumed by `MetaHandler` providers; no-op at render time |
+| `meta` | Build-time metadata directive (`{{meta "<name>" args...}}`) consumed by `MetaHandler` plugins; no-op at render time |
 
-Godoc entry points (same package): [`FuncMarkdown`](https://pkg.go.dev/github.com/infogulch/xtemplate#FuncMarkdown), [`FuncSanitizeHtml`](https://pkg.go.dev/github.com/infogulch/xtemplate#FuncSanitizeHtml), [`FuncHumanize`](https://pkg.go.dev/github.com/infogulch/xtemplate#FuncHumanize), [`FuncTry`](https://pkg.go.dev/github.com/infogulch/xtemplate#FuncTry), and siblings named `Func…`.
+Editor hover and completion documentation for all built-in xtemplate functions is generated automatically from their Go doc comments (`docs_gen.go`) and exposed via `xtemplate lsp`.
 
 ### Examples
 
@@ -77,7 +77,7 @@ Go's template builtins: `and`, `or`, `not`, `eq`, `lt`, `index`, `printf`, `len`
 |---|---|---|
 | Call style | `{{markdown x}}` | `{{.DB.QueryRow …}}` |
 | Request access | No | Yes |
-| Configuration | `FuncMaps` at load | Provider config / `WithPlugin` / registry |
+| Configuration | `FuncMaps` at load | Plugin config / `WithPlugin` / registry |
 | Best for | Pure transforms | I/O and response control |
 
 See also [Template semantics](template-semantics.md).

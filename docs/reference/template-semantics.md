@@ -17,8 +17,8 @@ Two extension mechanisms:
 | Template functions (`{{myFunc x}}`) | Set when the instance is built; no request state | Formatting, strings, pure computation |
 | Dot fields (`{{.DB.QueryRows ...}}`) | From dot providers, built per request | DB, FS, request/response, I/O |
 
-> [!note]
-> Dot fields are initialized on every request with access to the underlying `http.Request` and `http.ResponseWriter`, the request-scoped logger, and the server context. Prefer template functions for simple computational work; dot fields for network, database, and filesystem access.
+> [!NOTE]
+> Dot fields are materialized on every request via `DotProvider.Value(w, r)` with access to the request (`r.Context()`), response writer, and request-scoped logger (`xtemplate.Logger(r.Context())`); plugins that also need the instance lifecycle context receive it once in `Initializer.Init(ctx)`. Prefer template functions for stateless computation and dot fields for network, database, and filesystem I/O.
 
 - [Template functions](functions.md)
 - [Dot context](dot-context.md)
@@ -97,12 +97,12 @@ A path template is associated with a `GET` route derived from its file path (ext
 
 ## Build-time metadata (`{{meta}}`)
 
-`{{meta "<name>" args...}}` attaches static, provider-consumed metadata directly to a route template (file-based or `{{define "METHOD /path"}}`) or to a hidden template file root (e.g. `.authz.html`).
+`{{meta "<name>" args...}}` attaches static, plugin-consumed metadata directly to a route template (file-based or `{{define "METHOD /path"}}`) or to a hidden template file root (e.g. `.authz.html`).
 
 - Must appear as a top-level action with string literal arguments (no nesting inside `if`/`range`/`with`, no pipelines, no variable assignment, and disallowed inside partials or `INIT` defines).
 - Multiple `{{meta}}` calls of the same name are allowed and preserved in source order.
 - Evaluates to `""` (no-op) at render time and is preserved untouched even when `minify` is enabled.
-- Dispatched at build time (and during `xtemplate check`, before `Initializer.Init`) to configured [`MetaHandler`](../how-to/create-a-plugin.md#metahandler-inspect-routes-and-meta) providers. Any `meta` name not claimed by a configured provider fails the build closed.
+- Dispatched at build time (and during `xtemplate check`, before `Initializer.Init`) to configured [`MetaHandler`](../how-to/create-a-plugin.md#metahandler-inspect-routes-and-meta) plugins. Any `meta` name not claimed by a configured plugin fails the build closed.
 
 ## Early return
 

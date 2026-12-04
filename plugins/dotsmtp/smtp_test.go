@@ -16,7 +16,7 @@ import (
 )
 
 // buildInstance mirrors the dotnats test helper: it builds an xtemplate
-// instance backed by an in-memory fs and the given provider options.
+// instance backed by an in-memory fs and the given plugin options.
 func buildInstance(t *testing.T, files map[string]string, opts ...xtemplate.Option) *xtemplate.Instance {
 	t.Helper()
 	fs := afero.NewMemMapFs()
@@ -88,6 +88,19 @@ func TestInit_Defaults(t *testing.T) {
 	if cfg.SendTimeout != xtemplate.Duration(30*time.Second) {
 		t.Errorf("SendTimeout = %v, want 30s", cfg.SendTimeout)
 	}
+
+	sslCfg := &DotSMTPConfig{
+		Name: "Email",
+		Host: "smtp.example.com",
+		From: "noreply@example.com",
+		TLS:  "tls",
+	}
+	if err := sslCfg.Init(context.Background()); err != nil {
+		t.Fatalf("ssl Init: %v", err)
+	}
+	if sslCfg.Port != 465 {
+		t.Errorf("TLS='tls' default Port = %d, want 465", sslCfg.Port)
+	}
 }
 
 func TestInit_SendTimeoutJSON(t *testing.T) {
@@ -112,6 +125,9 @@ func TestInit_Validation(t *testing.T) {
 		},
 		"unknown auth": {
 			Name: "Email", Host: "smtp.example.com", From: "noreply@example.com", Auth: "garbage",
+		},
+		"port too large": {
+			Name: "Email", Host: "smtp.example.com", From: "noreply@example.com", Port: 70000,
 		},
 	}
 	for name, cfg := range cases {
@@ -265,7 +281,8 @@ func TestDotSMTP_Send_Integration(t *testing.T) {
 
 	inst := buildInstance(t,
 		map[string]string{
-			"send.html": `{{ $id := .Email.Send "test@example.com" "Hello" "<p>World</p>" }}{{ $id }}`,
+			".mail.html": `<strong>World</strong>`,
+			"send.html":  `{{ $body := .X.Template "./.mail.html" . }}{{ $id := .Email.Send "test@example.com" "Hello" $body (dict "text" "World plain") }}{{ $id }}`,
 		},
 		WithSMTP(DotSMTPConfig{
 			Name: "Email",

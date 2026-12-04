@@ -11,38 +11,44 @@ import (
 	"testing"
 )
 
-// testProvider is a minimal Provider shared by package tests (registry, makeDot).
-type testProvider struct {
+// testPlugin is a minimal DotProvider plugin shared by package tests (registry, makeDot).
+type testPlugin struct {
 	Name string `json:"name"`
 	Val  string `json:"value"`
 }
 
-func (p *testProvider) FieldName() string { return p.Name }
-func (p *testProvider) Prototype() any    { return "" }
-func (p *testProvider) Value(http.ResponseWriter, *http.Request) (any, error) {
+func (p *testPlugin) FieldName() string { return p.Name }
+func (p *testPlugin) Prototype() any    { return "" }
+func (p *testPlugin) Value(http.ResponseWriter, *http.Request) (any, error) {
 	return p.Val, nil
 }
 
 func init() {
-	RegisterPlugin("_test", func() Plugin { return &testProvider{} })
+	RegisterPlugin("_test", func() Plugin { return &testPlugin{} })
 }
 
-func TestResolveProviders_roundtrip(t *testing.T) {
+func TestResolvePlugins_roundtrip(t *testing.T) {
 	raw := json.RawMessage(`{"type":"_test","name":"X","value":"hello"}`)
 	got, err := resolvePlugins([]json.RawMessage{raw})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(got) != 1 {
-		t.Fatalf("want 1 provider, got %d", len(got))
+		t.Fatalf("want 1 plugin, got %d", len(got))
 	}
-	p := got[0].(*testProvider)
+	p := got[0].(*testPlugin)
 	if p.Name != "X" || p.Val != "hello" {
 		t.Fatalf("unexpected decoded value: %+v", p)
 	}
+
+	// Unknown JSON fields on plugin config must fail closed.
+	bad := json.RawMessage(`{"type":"_test","name":"X","typo_field":"oops"}`)
+	if _, err := resolvePlugins([]json.RawMessage{bad}); err == nil {
+		t.Fatal("expected error for unknown plugin JSON field, got nil")
+	}
 }
 
-func TestResolveProviders_unknownWellKnown(t *testing.T) {
+func TestResolvePlugins_unknownWellKnown(t *testing.T) {
 	// "nats" is not imported by any file in this test binary so it is
 	// guaranteed to be unregistered, exercising the well-known hint path.
 	raw := json.RawMessage(`{"type":"nats"}`)
@@ -56,7 +62,7 @@ func TestResolveProviders_unknownWellKnown(t *testing.T) {
 	}
 }
 
-func TestResolveProviders_unknownGeneric(t *testing.T) {
+func TestResolvePlugins_unknownGeneric(t *testing.T) {
 	raw := json.RawMessage(`{"type":"bogus"}`)
 	_, err := resolvePlugins([]json.RawMessage{raw})
 	if err == nil {
@@ -75,19 +81,19 @@ func TestRegisterPlugin_duplicatePanics(t *testing.T) {
 			t.Fatal("expected panic on duplicate registration")
 		}
 	}()
-	RegisterPlugin("_test", func() Plugin { return &testProvider{} })
+	RegisterPlugin("_test", func() Plugin { return &testPlugin{} })
 }
 
 func TestMaterializeFactories(t *testing.T) {
 	got, err := materializeFactories([]PluginFactory{
-		func() Plugin { return &testProvider{Name: "A", Val: "1"} },
-		func() Plugin { return &testProvider{Name: "B", Val: "2"} },
+		func() Plugin { return &testPlugin{Name: "A", Val: "1"} },
+		func() Plugin { return &testPlugin{Name: "B", Val: "2"} },
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(got) != 2 || got[0].(DotProvider).FieldName() != "A" || got[1].(DotProvider).FieldName() != "B" {
-		t.Fatalf("unexpected providers: %+v", got)
+		t.Fatalf("unexpected plugins: %+v", got)
 	}
 
 	if _, err := materializeFactories([]PluginFactory{nil}); err == nil {
@@ -101,8 +107,8 @@ func TestMaterializeFactories(t *testing.T) {
 	}
 }
 
-// emptyProvider implements none of the provider capability interfaces.
-type emptyProvider struct{}
+// emptyPlugin implements none of the plugin capability interfaces.
+type emptyPlugin struct{}
 
 // ptrMiddleware implements Middleware only on pointer receiver, to verify
 // build-time detection of value-vs-pointer receiver mistakes.
@@ -110,10 +116,10 @@ type ptrMiddleware struct{}
 
 func (*ptrMiddleware) Wrap(next http.Handler) http.Handler { return next }
 
-func TestBuildInstance_RejectsEmptyProvider(t *testing.T) {
+func TestBuildInstance_RejectsEmptyPlugin(t *testing.T) {
 	cases := map[string]PluginFactory{
-		"no interfaces":          func() Plugin { return emptyProvider{} },
-		"value instead of ptr":   func() Plugin { return ptrMiddleware{} },
+		"no interfaces":        func() Plugin { return emptyPlugin{} },
+		"value instead of ptr": func() Plugin { return ptrMiddleware{} },
 	}
 	for name, factory := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -126,7 +132,7 @@ func TestBuildInstance_RejectsEmptyProvider(t *testing.T) {
 			}
 			_, err = cfg.Instance()
 			if err == nil {
-				t.Fatal("expected build error for provider without capabilities")
+				t.Fatal("expected build error for plugin without capabilities")
 			}
 			if !strings.Contains(err.Error(), "capability") {
 				t.Errorf("error = %v, want mention of capability", err)
@@ -157,7 +163,7 @@ func TestBuildInstance_RejectsReservedDotFieldName(t *testing.T) {
 		t.Run(reserved, func(t *testing.T) {
 			cfg, err := New().Options(
 				WithTemplateFS(newMemFS(t, map[string]string{"index.html": "ok"})),
-				WithPlugin(func() Plugin { return &testProvider{Name: reserved, Val: "x"} }),
+				WithPlugin(func() Plugin { return &testPlugin{Name: reserved, Val: "x"} }),
 			)
 			if err != nil {
 				t.Fatalf("Options: %v", err)
@@ -182,26 +188,26 @@ func TestBuildInstance_InvalidTrustedOriginReturnsError(t *testing.T) {
 	}
 }
 
-type lifecycleOnlyProvider struct {
+type lifecycleOnlyPlugin struct {
 	initCalled  *atomic.Int32
 	closeCalled *atomic.Int32
 }
 
-func (p *lifecycleOnlyProvider) Init(context.Context) error {
+func (p *lifecycleOnlyPlugin) Init(context.Context) error {
 	p.initCalled.Add(1)
 	return nil
 }
 
-func (p *lifecycleOnlyProvider) Close() error {
+func (p *lifecycleOnlyPlugin) Close() error {
 	p.closeCalled.Add(1)
 	return nil
 }
 
-func TestProvider_LifecycleOnlyCapabilities(t *testing.T) {
+func TestPlugin_LifecycleOnlyCapabilities(t *testing.T) {
 	var inits, closes atomic.Int32
 	inst := buildInstance(t, map[string]string{"index.html": "ok"},
 		WithPlugin(func() Plugin {
-			return &lifecycleOnlyProvider{initCalled: &inits, closeCalled: &closes}
+			return &lifecycleOnlyPlugin{initCalled: &inits, closeCalled: &closes}
 		}),
 	)
 	if inits.Load() != 1 {
@@ -373,9 +379,9 @@ func (f middlewareFunc) Wrap(next http.Handler) http.Handler { return f(next) }
 
 type dualCtxKey struct{}
 
-// testDualProvider implements Middleware + DotProvider + Initializer + Closer,
-// simulating providers like authz or CSP nonces configured via Go or JSON.
-type testDualProvider struct {
+// testDualPlugin implements Middleware + DotProvider + Initializer + Closer,
+// simulating plugins like authz or CSP nonces configured via Go or JSON.
+type testDualPlugin struct {
 	Name   string `json:"name"`
 	Header string `json:"header"`
 	Secret string `json:"secret"`
@@ -383,12 +389,12 @@ type testDualProvider struct {
 	inited bool
 }
 
-func (p *testDualProvider) Init(context.Context) error {
+func (p *testDualPlugin) Init(context.Context) error {
 	p.inited = true
 	return nil
 }
 
-func (p *testDualProvider) Wrap(next http.Handler) http.Handler {
+func (p *testDualPlugin) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		val := p.Secret
 		if !p.inited {
@@ -402,25 +408,25 @@ func (p *testDualProvider) Wrap(next http.Handler) http.Handler {
 	})
 }
 
-func (p *testDualProvider) FieldName() string { return p.Name }
-func (p *testDualProvider) Prototype() any    { return "" }
-func (p *testDualProvider) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
+func (p *testDualPlugin) FieldName() string { return p.Name }
+func (p *testDualPlugin) Prototype() any    { return "" }
+func (p *testDualPlugin) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
 	v, _ := r.Context().Value(dualCtxKey{}).(string)
 	return v, nil
 }
 
 func init() {
 	RegisterPlugin("_test_mw", func() Plugin { return &blockMiddleware{} })
-	RegisterPlugin("_test_dual", func() Plugin { return &testDualProvider{} })
+	RegisterPlugin("_test_dual", func() Plugin { return &testDualPlugin{} })
 }
 
-func TestProvider_DualAndMiddlewareViaGoAndJSON(t *testing.T) {
+func TestPlugin_DualAndMiddlewareViaGoAndJSON(t *testing.T) {
 	t.Run("Go options", func(t *testing.T) {
 		inst := buildInstance(t, map[string]string{
 			"index.html": `SECRET={{.Nonce}}`,
 		},
 			WithPlugin(func() Plugin {
-				return &testDualProvider{Name: "Nonce", Header: "X-Nonce", Secret: "abc123"}
+				return &testDualPlugin{Name: "Nonce", Header: "X-Nonce", Secret: "abc123"}
 			}),
 		)
 		w := doRequest(inst, http.MethodGet, "/")
@@ -457,7 +463,7 @@ func TestProvider_DualAndMiddlewareViaGoAndJSON(t *testing.T) {
 			t.Fatalf("Instance: %v", err)
 		}
 
-		// Blocked by middleware-only JSON provider before dual provider runs.
+		// Blocked by middleware-only JSON plugin before dual plugin runs.
 		w := doRequest(inst, http.MethodGet, "/admin")
 		if w.Code != http.StatusUnauthorized {
 			t.Fatalf("/admin status = %d, want 401", w.Code)
@@ -466,7 +472,7 @@ func TestProvider_DualAndMiddlewareViaGoAndJSON(t *testing.T) {
 			t.Errorf("/admin X-Nonce = %q, want empty (short-circuited by outer middleware)", got)
 		}
 
-		// Allowed request flows through dual JSON provider into template dot.
+		// Allowed request flows through dual JSON plugin into template dot.
 		w = doRequest(inst, http.MethodGet, "/")
 		if w.Code != http.StatusOK || w.Body.String() != "SECRET=from-json" || w.Header().Get("X-Nonce") != "from-json" {
 			t.Fatalf("/ status=%d header=%q body=%q", w.Code, w.Header().Get("X-Nonce"), w.Body.String())

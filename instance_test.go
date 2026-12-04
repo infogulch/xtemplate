@@ -461,3 +461,108 @@ func TestFromIOFS_NestedWalk(t *testing.T) {
 		t.Errorf("analyze.Config() missing /sub/page.html, got keys: %v", an.Files)
 	}
 }
+
+func TestStaticFile_SiblingExtensionsAndMIMETypes(t *testing.T) {
+	mfs := fstest.MapFS{
+		"assets/app.js":     {Data: []byte("export const x = 1;\n")},
+		"assets/app.js.map": {Data: []byte(`{"version":3}`)},
+		"assets/mod.mjs":    {Data: []byte("export default 42;\n")},
+		"assets/icon.svg":   {Data: []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)},
+		"assets/data.json":  {Data: []byte(`{"ok":true}`)},
+		"assets/mod.wasm":   {Data: []byte("\x00asm\x01\x00\x00\x00")},
+		"assets/font.woff2": {Data: []byte("wOF2dummy")},
+		"assets/README":     {Data: []byte("plain readme")},
+		"assets/README.txt": {Data: []byte("text readme")},
+	}
+	cfg, err := New().Options(WithFS(mfs), func(c *Config) error {
+		c.Precompress = []string{"gzip"}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Options: %v", err)
+	}
+	inst, err := cfg.Instance()
+	if err != nil {
+		t.Fatalf("Instance: %v", err)
+	}
+	t.Cleanup(func() { _ = inst.Close() })
+
+	cases := []struct {
+		path     string
+		wantCT   string
+		wantBody string
+	}{
+		{"/assets/app.js", "text/javascript; charset=utf-8", "export const x = 1;\n"},
+		{"/assets/app.js.map", "application/json", `{"version":3}`},
+		{"/assets/mod.mjs", "text/javascript; charset=utf-8", "export default 42;\n"},
+		{"/assets/icon.svg", "image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg"></svg>`},
+		{"/assets/data.json", "application/json", `{"ok":true}`},
+		{"/assets/mod.wasm", "application/wasm", "\x00asm\x01\x00\x00\x00"},
+		{"/assets/font.woff2", "font/woff2", "wOF2dummy"},
+		{"/assets/README", "text/plain; charset=utf-8", "plain readme"},
+		{"/assets/README.txt", "text/plain; charset=utf-8", "text readme"},
+	}
+	for _, tc := range cases {
+		w := doRequest(inst, http.MethodGet, tc.path)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s: status = %d, want 200", tc.path, w.Code)
+		}
+		if ct := w.Header().Get("Content-Type"); ct != tc.wantCT {
+			t.Errorf("GET %s: Content-Type = %q, want %q", tc.path, ct, tc.wantCT)
+		}
+		if w.Body.String() != tc.wantBody {
+			t.Errorf("GET %s: body = %q, want %q", tc.path, w.Body.String(), tc.wantBody)
+		}
+	}
+
+	// Identity and gzip representations must carry distinct strong ETags (RFC 9110 §8.8.3.3).
+	wId := doRequest(inst, http.MethodGet, "/assets/app.js")
+	rGz := httptest.NewRequest(http.MethodGet, "/assets/app.js", nil)
+	rGz.Header.Set("Accept-Encoding", "gzip")
+	wGz := httptest.NewRecorder()
+	inst.ServeHTTP(wGz, rGz)
+	if wGz.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected gzip Content-Encoding, got %q", wGz.Header().Get("Content-Encoding"))
+	}
+	if wId.Header().Get("Etag") == "" || wId.Header().Get("Etag") == wGz.Header().Get("Etag") {
+		t.Errorf("identity ETag %q and gzip ETag %q must differ", wId.Header().Get("Etag"), wGz.Header().Get("Etag"))
+	}
+}
+
+type initOrderPlugin struct {
+	order *[]string
+}
+
+func (p initOrderPlugin) FieldName() string { return "Track" }
+func (p initOrderPlugin) Prototype() any    { return p }
+func (p initOrderPlugin) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
+	if r.Context() == nil {
+		return nil, strconv.ErrSyntax
+	}
+	return p, nil
+}
+func (p initOrderPlugin) Record(step string) string {
+	*p.order = append(*p.order, step)
+	return ""
+}
+
+func TestInitTemplates_DeterministicOrder(t *testing.T) {
+	// Run multiple builds to ensure map iteration cannot reorder INIT templates:
+	// sorted by (file path, declaration offset within file).
+	for range 10 {
+		var order []string
+		_ = buildInstance(t, map[string]string{
+			".01-schema.html": `
+{{define "INIT users"}}{{.Track.Record "1"}}{{end}}
+{{define "INIT posts"}}{{.Track.Record "2"}}{{end}}
+{{define "INIT comments"}}{{.Track.Record "3"}}{{end}}
+`,
+			".02-seed.html": `{{define "INIT aaa-seed"}}{{.Track.Record "4"}}{{end}}`,
+			"index.html":    `{{define "INIT 000-route"}}{{.Track.Record "5"}}{{end}}ok`,
+		}, WithPlugin(func() Plugin { return initOrderPlugin{order: &order} }))
+
+		if got := strings.Join(order, ","); got != "1,2,3,4,5" {
+			t.Fatalf("INIT execution order = %q, want 1,2,3,4,5", got)
+		}
+	}
+}

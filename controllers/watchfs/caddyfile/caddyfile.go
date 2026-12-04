@@ -3,6 +3,7 @@ package caddyfile
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
@@ -41,6 +42,10 @@ func (watchfsCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage,
 		case "debounce":
 			if !h.AllArgs(&debounce) {
 				return nil, h.ArgErr()
+			}
+			dur, err := time.ParseDuration(debounce)
+			if err != nil || dur < 0 {
+				return nil, h.Errf("debounce must be a non-negative duration, got %q", debounce)
 			}
 		case "watch_dirs", "watch":
 			args := h.RemainingArgs()

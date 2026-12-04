@@ -11,9 +11,9 @@
 File listing for <code>{{$path}}</code>&nbsp;({{$stat.Mode}} {{printf "%+v" $stat.Sys}}):
 <ul>
     {{range .FS.ReadDir $path}}
-    {{$lpath := list $path . | join "/"}}
+    {{$lpath := list $path .Name | join "/"}}
     {{$lstat := try $.FS "Stat" $lpath}}
-    <li><a href="/fs/browse/{{$path}}/{{.}}">{{.}}</a> {{if $lstat.OK}}{{$lstat.Value.Mode}} {{printf "%+v" $lstat.Value.Sys}}{{else}}{{$lstat.Error}}{{end}}</li>
+    <li><a href="/fs/browse/{{$path}}/{{.Name}}">{{.Name}}</a> {{if $lstat.OK}}{{$lstat.Value.Mode}} {{printf "%+v" $lstat.Value.Sys}}{{else}}ERR:{{$lstat.Error}}{{end}}</li>
     {{end}}
 </ul>
 {{else}}

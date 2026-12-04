@@ -64,7 +64,7 @@ func (c DotX) Template(base, name string, dot any) (template.HTML, error) {
 
 	buf := bufPool.Get().(*bytes.Buffer)
 	buf.Reset()
-	defer bufPool.Put(buf)
+	defer putBuf(buf)
 
 	t := c.instance.templates.Lookup(name)
 	if t == nil {

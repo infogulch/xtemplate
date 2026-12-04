@@ -1,7 +1,7 @@
 // Package dotsmtp implements the smtp core dot provider, which exposes
 // synchronous send-only SMTP mail delivery to templates via a dot field.
 //
-// Body rendering stays with the existing .X.Template; this provider only
+// Body rendering stays with the existing .X.Template; this plugin only
 // transports rendered strings. Sending is synchronous and bounded by
 // send_timeout; there is no built-in queue. Applications that want durable
 // async delivery should compose this with dotnats/JetStream.
@@ -10,6 +10,7 @@ package dotsmtp
 import (
 	"context"
 	"fmt"
+	htmltmpl "html/template"
 	"net/http"
 	"net/mail"
 	"time"
@@ -24,7 +25,7 @@ func init() {
 
 // WithSMTP creates an [xtemplate.Option] that adds an smtp dot provider to the
 // config. It is a thin convenience over [xtemplate.WithPlugin] for Go-API
-// users; Caddyfile/JSON users configure the provider via its struct fields.
+// users; Caddyfile/JSON users configure the plugin via its struct fields.
 //
 // cfg is copied by value when WithSMTP is called (frozen at option construction).
 // Each Instance / Reload build gets another field-copy with the runtime client
@@ -40,7 +41,7 @@ func WithSMTP(cfg DotSMTPConfig) xtemplate.Option {
 // DotSMTPConfig configures an xtemplate dot field that provides SMTP mail
 // sending to templates.
 type DotSMTPConfig struct {
-	// Name is the dot field name the provider contributes (required).
+	// Name is the dot field name the plugin contributes (required).
 	Name string `json:"name"`
 	// Host is the SMTP server hostname (required).
 	Host string `json:"host"`
@@ -86,7 +87,7 @@ var (
 	_ xtemplate.Initializer = &DotSMTPConfig{}
 )
 
-// FieldName returns the dot field name contributed by this provider.
+// FieldName returns the dot field name contributed by this plugin.
 func (d *DotSMTPConfig) FieldName() string { return d.Name }
 
 // Prototype returns the per-request field type.
@@ -95,8 +96,8 @@ func (d *DotSMTPConfig) Prototype() any { return &DotSMTP{} }
 // Init applies defaults, validates required fields, and builds the go-mail
 // client. It does not dial; go-mail dials per send.
 func (d *DotSMTPConfig) Init(ctx context.Context) error {
-	if d.Port < 0 {
-		return fmt.Errorf("smtp: port must be >= 0")
+	if d.Port < 0 || d.Port > 65535 {
+		return fmt.Errorf("smtp: port must be between 0 and 65535, got %d", d.Port)
 	}
 	if d.MaxMessageBytes < 0 {
 		return fmt.Errorf("smtp: max_message_bytes must be >= 0")
@@ -118,11 +119,15 @@ func (d *DotSMTPConfig) Init(ctx context.Context) error {
 	}
 
 	// Apply defaults.
-	if d.Port == 0 {
-		d.Port = 587
-	}
 	if d.TLS == "" {
 		d.TLS = "starttls"
+	}
+	if d.Port == 0 {
+		if d.TLS == "tls" {
+			d.Port = 465
+		} else {
+			d.Port = 587
+		}
 	}
 	if d.MaxRecipients == 0 {
 		d.MaxRecipients = 50
@@ -210,13 +215,13 @@ type DotSMTP struct {
 //	                          address (display-name form allowed); recipients
 //	                          are not split on commas. Required.
 //	subject string           – the Subject header.
-//	body    string           – the HTML body.
+//	body    any              – the HTML body (string or template.HTML, such as .X.Template output).
 //	extra   ...map[string]any – zero or one options map. Supported keys:
 //	                          "cc", "bcc" (string or list, as per "to"),
 //	                          "from" (string override), "replyTo" (string),
-//	                          "text" (plaintext alternative). Unknown keys
+//	                          "text" (plaintext alternative, string or template.HTML). Unknown keys
 //	                          are rejected.
-func (d *DotSMTP) Send(to any, subject, body string, extra ...map[string]any) (string, error) {
+func (d *DotSMTP) Send(to any, subject string, body any, extra ...map[string]any) (string, error) {
 	if len(extra) > 1 {
 		return "", fmt.Errorf("smtp: Send accepts at most one extra options map, got %d", len(extra))
 	}
@@ -266,26 +271,31 @@ func (d *DotSMTP) sendMap(m map[string]any) (string, error) {
 		return "", err
 	}
 
-	getField := func(key string) (string, error) {
-		if v, ok := m[key]; ok {
-			if s, ok := v.(string); ok {
-				return s, nil
-			} else {
-				return "", fmt.Errorf("smtp: %s field must be a string, got %T", key, v)
+	getField := func(key string, allowHTML bool) (string, error) {
+		v, ok := m[key]
+		if !ok || v == nil {
+			return "", nil
+		}
+		switch s := v.(type) {
+		case string:
+			return s, nil
+		case htmltmpl.HTML:
+			if allowHTML {
+				return string(s), nil
 			}
 		}
-		return "", nil
+		return "", fmt.Errorf("smtp: %s field must be a string, got %T", key, v)
 	}
 
-	subject, err := getField("subject")
+	subject, err := getField("subject", false)
 	if err != nil {
 		return "", err
 	}
-	html, err := getField("html")
+	html, err := getField("html", true)
 	if err != nil {
 		return "", err
 	}
-	text, err := getField("text")
+	text, err := getField("text", true)
 	if err != nil {
 		return "", err
 	}
@@ -303,7 +313,7 @@ func (d *DotSMTP) sendMap(m map[string]any) (string, error) {
 		return "", fmt.Errorf("smtp: client not initialized; Init was not called or failed")
 	}
 
-	from, err := getField("from")
+	from, err := getField("from", false)
 	if err != nil {
 		return "", err
 	} else if from == "" {
@@ -312,7 +322,7 @@ func (d *DotSMTP) sendMap(m map[string]any) (string, error) {
 		return "", fmt.Errorf("smtp: invalid from address %q: %w", from, err)
 	}
 
-	replyTo, err := getField("replyTo")
+	replyTo, err := getField("replyTo", false)
 	if err != nil {
 		return "", err
 	} else if replyTo != "" {
@@ -360,8 +370,22 @@ func (d *DotSMTP) sendMap(m map[string]any) (string, error) {
 	// Generate a Message-ID so callers can correlate the sent message.
 	gm.SetMessageID()
 
-	if err := d.cfg.client.DialAndSendWithContext(d.ctx, gm); err != nil {
+	ctx := d.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	smtpClient, err := d.cfg.client.DialToSMTPClientWithContext(ctx)
+	if err != nil {
 		return "", fmt.Errorf("smtp: send: %w", err)
+	}
+	stop := context.AfterFunc(ctx, func() {
+		_ = smtpClient.Close()
+	})
+	sendErr := d.cfg.client.SendWithSMTPClient(smtpClient, gm)
+	stop()
+	_ = smtpClient.Close()
+	if sendErr != nil {
+		return "", fmt.Errorf("smtp: send: %w", sendErr)
 	}
 	return gm.GetMessageID(), nil
 }

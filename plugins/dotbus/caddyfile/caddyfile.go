@@ -1,5 +1,5 @@
-// Package caddyfile registers the bus dot-provider for Caddyfile use.
-// Blank-import this package to enable `provider bus <field> { }` blocks.
+// Package caddyfile registers the bus plugin for Caddyfile use.
+// Blank-import this package to enable `plugin bus <field> { }` blocks.
 //
 // Covered: buffer.
 package caddyfile
@@ -48,7 +48,7 @@ func (busCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, err
 			}
 			cfg.Buffer = n
 		default:
-			return nil, h.Errf("unknown bus provider option '%s'", h.Val())
+			return nil, h.Errf("unknown bus plugin option '%s'", h.Val())
 		}
 	}
 	return json.Marshal(cfg)

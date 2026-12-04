@@ -9,7 +9,7 @@ var _ xtemplate.Documenter = (*DotBusConfig)(nil)
 // Docs returns template-facing documentation for DotBusConfig.
 func (*DotBusConfig) Docs() xtemplate.PluginDocs {
 	return xtemplate.PluginDocs{
-		Doc: "DotBus is the per-request template value for the bus provider.",
+		Doc: "DotBus is the per-request template value for the bus plugin.",
 		Members: map[string]xtemplate.MemberDoc{
 			"Publish":   {Signature: "Publish(topic, message string) (string, error)", Doc: "Publish sends message to all current subscribers of topic. Slow subscribers\nmay drop the message; Publish never blocks on them."},
 			"Subscribe": {Signature: "Subscribe(topic string) (<-chan string, error)", Doc: "Subscribe returns a channel of messages on topic. The channel is closed when\nthe request context is cancelled, the template finishes, or the bus shuts\ndown, so {{range .Bus.Subscribe \"topic\"}} ends cleanly for SSE handlers."},

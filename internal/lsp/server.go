@@ -69,16 +69,14 @@ func (s *Server) Run() error {
 		}
 		var req rpcRequest
 		if err := json.Unmarshal(raw, &req); err != nil {
-			if len(req.ID) > 0 {
-				_ = s.conn.replyError(req.ID, errCodeParseError, err.Error())
-			}
+			_ = s.conn.replyError(json.RawMessage("null"), errCodeParseError, err.Error())
 			continue
 		}
 		if req.Method == "exit" {
 			return nil
 		}
 		if s.shutdown {
-			if len(req.ID) > 0 {
+			if hasRequestID(req.ID) {
 				_ = s.conn.replyError(req.ID, errCodeInvalidRequest, "server is shutting down")
 			}
 			continue
@@ -97,12 +95,16 @@ func (s *Server) dispatchSafe(req *rpcRequest) (err error) {
 				slog.Any("panic", r),
 				slog.String("stack", string(debug.Stack())),
 			)
-			if len(req.ID) > 0 {
+			if hasRequestID(req.ID) {
 				_ = s.conn.replyError(req.ID, errCodeInternalError, fmt.Sprintf("internal error: %v", r))
 			}
 		}
 	}()
 	return s.dispatch(req)
+}
+
+func hasRequestID(id json.RawMessage) bool {
+	return len(id) > 0 && string(id) != "null"
 }
 
 func (s *Server) dispatch(req *rpcRequest) error {
@@ -192,7 +194,7 @@ func (s *Server) dispatch(req *rpcRequest) error {
 		}
 		return s.conn.reply(req.ID, s.handleDocumentSymbol(params.TextDocument.URI))
 	default:
-		if len(req.ID) > 0 && string(req.ID) != "null" {
+		if hasRequestID(req.ID) {
 			return s.conn.replyError(req.ID, errCodeMethodNotFound, "method not found: "+req.Method)
 		}
 		return nil
@@ -293,6 +295,11 @@ func (s *Server) analyzeAndPublish() {
 	byURI := make(map[string][]Diagnostic)
 	for _, d := range analysis.Diagnostics {
 		if d.File == "" {
+			s.logger.Warn("workspace diagnostic", slog.String("message", d.Message))
+			_ = s.conn.notify("window/logMessage", LogMessageParams{
+				Type:    MessageTypeError,
+				Message: d.Message,
+			})
 			continue
 		}
 		uri := s.templateRelPathToURI(d.File)
@@ -366,15 +373,41 @@ func (s *Server) uriToTemplateRelPath(uri string) (string, bool) {
 		return "", false
 	}
 	filePath := uriToPath(uri)
-	abs, err := filepath.Abs(filePath)
-	if err == nil {
+	if abs, err := filepath.Abs(filePath); err == nil {
 		filePath = abs
 	}
-	rel, err := filepath.Rel(s.templateDir, filePath)
+	if rel, ok := relWithinDir(s.templateDir, filePath); ok {
+		return rel, true
+	}
+	// Fallback: resolve symlinks on templateDir and filePath (or parent dir for unsaved files).
+	realTplDir, err1 := filepath.EvalSymlinks(s.templateDir)
+	if err1 != nil {
+		return "", false
+	}
+	realFile, err2 := evalPathOrParentSymlinks(filePath)
+	if err2 != nil {
+		return "", false
+	}
+	return relWithinDir(realTplDir, realFile)
+}
+
+func relWithinDir(baseDir, target string) (string, bool) {
+	rel, err := filepath.Rel(baseDir, target)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", false
 	}
 	return path.Clean("/" + filepath.ToSlash(rel)), true
+}
+
+func evalPathOrParentSymlinks(p string) (string, error) {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return resolved, nil
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(p))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, filepath.Base(p)), nil
 }
 
 func (s *Server) templateRelPathToURI(relPath string) string {
@@ -423,6 +456,32 @@ func (s *Server) handleHover(params TextDocumentPositionParams) *Hover {
 	return s.computeHover(s.lastAnalysis, relPath, content, offset)
 }
 
+func (s *Server) fileForNav(relPath string) *analyze.FileAnalysis {
+	if s.lastAnalysis != nil {
+		if fa := s.lastAnalysis.Files[relPath]; fa != nil && fa.ParseErr == nil {
+			return fa
+		}
+	}
+	if prev := s.lastGoodFiles[relPath]; prev != nil {
+		return prev
+	}
+	if s.lastAnalysis != nil {
+		return s.lastAnalysis.Files[relPath]
+	}
+	return nil
+}
+
+func defineHeaderEnd(content string, d analyze.TemplateDef) int {
+	if d.Name == d.File {
+		return d.StartOffset
+	}
+	quoted := `"` + d.Name + `"`
+	if idx := strings.Index(content[min(d.StartOffset, len(content)):], quoted); idx >= 0 {
+		return min(d.StartOffset+idx+len(quoted), len(content))
+	}
+	return min(d.StartOffset+len("define ")+len(d.Name)+2, len(content))
+}
+
 func (s *Server) handleDefinition(params TextDocumentPositionParams) []Location {
 	if s.lastAnalysis == nil {
 		return nil
@@ -431,7 +490,7 @@ func (s *Server) handleDefinition(params TextDocumentPositionParams) []Location 
 	if !ok {
 		return nil
 	}
-	fa := s.lastAnalysis.Files[relPath]
+	fa := s.fileForNav(relPath)
 	if fa == nil {
 		return nil
 	}
@@ -443,15 +502,12 @@ func (s *Server) handleDefinition(params TextDocumentPositionParams) []Location 
 		defs := s.lastAnalysis.Defs[ref.Target]
 		locs := make([]Location, 0, len(defs))
 		for _, d := range defs {
-			targetFA := s.lastAnalysis.Files[d.File]
+			targetFA := s.fileForNav(d.File)
 			if targetFA == nil {
 				continue
 			}
 			li := newLineIndex(targetFA.Content)
-			endOff := min(d.StartOffset+len(d.Name), len(targetFA.Content))
-			if d.Name == d.File {
-				endOff = 0
-			}
+			endOff := defineHeaderEnd(targetFA.Content, d)
 			locs = append(locs, Location{
 				URI:   s.templateRelPathToURI(d.File),
 				Range: li.spanToRange(d.StartOffset, endOff),
@@ -470,7 +526,7 @@ func (s *Server) handleReferences(params ReferenceParams) []Location {
 	if !ok {
 		return nil
 	}
-	fa := s.lastAnalysis.Files[relPath]
+	fa := s.fileForNav(relPath)
 	if fa == nil {
 		return nil
 	}
@@ -489,8 +545,7 @@ func (s *Server) handleReferences(params ReferenceParams) []Location {
 			if def.Name == def.File {
 				continue
 			}
-			// Match anywhere on the `define "<name>"` header line.
-			headerEnd := min(def.StartOffset+len("define ")+len(def.Name)+4, len(fa.Content))
+			headerEnd := defineHeaderEnd(fa.Content, def)
 			if offset >= def.StartOffset && offset <= headerEnd {
 				target = def.Name
 				break
@@ -504,11 +559,11 @@ func (s *Server) handleReferences(params ReferenceParams) []Location {
 	var locs []Location
 	if params.Context.IncludeDeclaration {
 		for _, d := range s.lastAnalysis.Defs[target] {
-			if targetFA := s.lastAnalysis.Files[d.File]; targetFA != nil {
+			if targetFA := s.fileForNav(d.File); targetFA != nil {
 				li := newLineIndex(targetFA.Content)
 				locs = append(locs, Location{
 					URI:   s.templateRelPathToURI(d.File),
-					Range: li.spanToRange(d.StartOffset, min(d.StartOffset+len(d.Name), len(targetFA.Content))),
+					Range: li.spanToRange(d.StartOffset, defineHeaderEnd(targetFA.Content, d)),
 				})
 			}
 		}
@@ -517,7 +572,7 @@ func (s *Server) handleReferences(params ReferenceParams) []Location {
 		if ref.Target != target {
 			continue
 		}
-		if refFA := s.lastAnalysis.Files[ref.File]; refFA != nil {
+		if refFA := s.fileForNav(ref.File); refFA != nil {
 			li := newLineIndex(refFA.Content)
 			locs = append(locs, Location{
 				URI:   s.templateRelPathToURI(ref.File),
@@ -536,7 +591,7 @@ func (s *Server) handleDocumentSymbol(uri string) []DocumentSymbol {
 	if !ok {
 		return []DocumentSymbol{}
 	}
-	fa := s.lastAnalysis.Files[relPath]
+	fa := s.fileForNav(relPath)
 	if fa == nil {
 		return []DocumentSymbol{}
 	}
@@ -550,7 +605,7 @@ func (s *Server) handleDocumentSymbol(uri string) []DocumentSymbol {
 		if d.IsRoute || strings.HasPrefix(d.Name, "INIT ") {
 			kind = SymbolKindFunction
 		}
-		selEnd := min(d.StartOffset+len("define ")+len(d.Name)+2, d.EndOffset)
+		selEnd := min(defineHeaderEnd(fa.Content, d), d.EndOffset)
 		if selEnd < d.StartOffset {
 			selEnd = d.StartOffset
 		}

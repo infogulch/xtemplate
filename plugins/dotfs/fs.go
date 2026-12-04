@@ -1,8 +1,8 @@
-// Package dotfs is the core filesystem [xtemplate] dot provider (type "fs").
+// Package dotfs is the core filesystem [xtemplate] plugin (type "fs").
 //
 // # Config
 //
-// JSON / provider config fields:
+// JSON / plugin config fields:
 //
 //   - name (required): dot field name, e.g. "FS" → {{.FS}}
 //   - path: root directory on disk when FS is not injected in Go
@@ -11,9 +11,9 @@
 //     only and the store is wrapped with [afero.NewReadOnlyFs]
 //
 // Go: [WithFS]. Caddyfile: writable true inside
-// provider fs … { }.
+// plugin fs … { }.
 //
-// When writable is true, [DotFSConfig.Init] probes that the provider root can
+// When writable is true, [DotFSConfig.Init] probes that the plugin root can
 // create and delete a file; instance load fails otherwise. The root itself must
 // be writable (not only a subdirectory). Put auth in front of open upload routes.
 //
@@ -38,7 +38,7 @@
 //     debugging and may themselves be sensitive.
 //   - Stored extension: path.Ext of the original basename; body length 1–20 and
 //     charset [a-zA-Z0-9], lowercased; otherwise .upload.
-//   - dir must be a relative path without ".." under the provider root.
+//   - dir must be a relative path without ".." under the plugin root.
 //   - On failure after mkdir, the request directory is removed best-effort.
 //
 // Success and failure are logged at debug on the request logger.
@@ -76,8 +76,9 @@ import (
 )
 
 const (
-	maxPooledBufCap   = 64 << 10 // 64 KiB; drop larger buffers instead of pinning in bufPool
-	maxReadBufferGrow = 1 << 24  // 16 MiB pre-allocation cap for Read
+	maxPooledBufCap     = 64 << 10 // 64 KiB; drop larger buffers instead of pinning in bufPool
+	maxReadBufferGrow   = 1 << 24  // 16 MiB pre-allocation cap for Read
+	defaultMaxReadBytes = 64 << 20 // 64 MiB default safety cap for DotFS.Read
 )
 
 var bufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
@@ -94,6 +95,8 @@ func init() {
 func WithFS(cfg DotFSConfig) xtemplate.Option {
 	return xtemplate.WithPlugin(func() xtemplate.Plugin {
 		cp := cfg
+		cp.root = nil
+		cp.closeOnce = nil
 		return &cp
 	})
 }
@@ -104,7 +107,7 @@ func WithFS(cfg DotFSConfig) xtemplate.Option {
 // When Writable is false (default), the template field is a [DotFS] with
 // read-only methods and the backing FS is wrapped with [afero.NewReadOnlyFs].
 // When Writable is true, the field is a [DotFSRW] that includes [DotFSRW.ReceiveFiles],
-// and Init probes that the root can create and delete files. The provider root
+// and Init probes that the root can create and delete files. The plugin root
 // must be writable when Writable is true (not only a subdirectory).
 type DotFSConfig struct {
 	Name     string   `json:"name"`
@@ -180,16 +183,16 @@ func (p *DotFSConfig) rootHint() string {
 }
 
 // probeWritable verifies the backing FS can create and delete a file under the
-// provider root. Called only from Init when writable is true.
+// plugin root. Called only from Init when writable is true.
 func probeWritable(afs afero.Fs, pathHint string) error {
 	if _, ok := afs.(*afero.ReadOnlyFs); ok {
-		return fmt.Errorf("fs provider root %q is wrapped with ReadOnlyFs; writable: true requires a writable filesystem", pathHint)
+		return fmt.Errorf("fs plugin root %q is wrapped with ReadOnlyFs; writable: true requires a writable filesystem", pathHint)
 	}
 
 	name := ".xtemplate-write-probe-" + uuid.NewString()
 	f, err := afs.Create(name)
 	if err != nil {
-		return fmt.Errorf("fs provider root %q is not writable (create probe failed): %w", pathHint, err)
+		return fmt.Errorf("fs plugin root %q is not writable (create probe failed): %w", pathHint, err)
 	}
 	// Best-effort remove on any exit path (including panic) so the probe file
 	// does not linger when possible.
@@ -200,20 +203,21 @@ func probeWritable(afs afero.Fs, pathHint string) error {
 		}
 	}()
 	if err := f.Close(); err != nil {
-		return fmt.Errorf("fs provider root %q is not writable (close probe failed): %w", pathHint, err)
+		return fmt.Errorf("fs plugin root %q is not writable (close probe failed): %w", pathHint, err)
 	}
 	if err := afs.Remove(name); err != nil {
-		return fmt.Errorf("fs provider root %q is not writable (remove probe failed): %w", pathHint, err)
+		return fmt.Errorf("fs plugin root %q is not writable (remove probe failed): %w", pathHint, err)
 	}
 	removed = true
 	return nil
 }
 
 func (p *DotFSConfig) Value(w http.ResponseWriter, r *http.Request) (any, error) {
+	opened := make([]afero.File, 0)
 	base := DotFS{
 		fs:     p.FS,
 		log:    xtemplate.Logger(r.Context()),
-		opened: make(map[afero.File]struct{}),
+		opened: &opened,
 	}
 	if p.Writable {
 		received := false
@@ -238,12 +242,16 @@ func (p *DotFSConfig) Finalize(a any, err error) error {
 		return err
 	}
 
-	errs := []error{}
-	for file := range d.opened {
+	if d.opened == nil {
+		return err
+	}
+	var errs []error
+	for _, file := range *d.opened {
 		if cerr := file.Close(); cerr != nil && !errors.Is(cerr, fs.ErrClosed) {
 			errs = append(errs, cerr)
 		}
 	}
+	*d.opened = nil
 	if len(errs) != 0 {
 		d.log.Warn("failed to close files", slog.Any("errors", errors.Join(errs...)))
 	}
@@ -256,14 +264,14 @@ func (p *DotFSConfig) Finalize(a any, err error) error {
 type DotFS struct {
 	fs  afero.Fs
 	log *slog.Logger
-	// opened is written without synchronization. This is safe only because
-	// template execution for a single request runs on a single goroutine, so
-	// there are no concurrent writers to this map.
-	opened map[afero.File]struct{}
+	// opened is a request-scoped slice pointer shared across Chroot copies so
+	// every file opened during template execution is closed in Finalize without
+	// hashing arbitrary afero.File interface values in a map.
+	opened *[]afero.File
 }
 
 // DotFSRW embeds [DotFS] for the shared read method set and adds request-scoped
-// state for [DotFSRW.ReceiveFiles]. Returned when the fs provider is configured
+// state for [DotFSRW.ReceiveFiles]. Returned when the fs plugin is configured
 // with writable: true.
 type DotFSRW struct {
 	DotFS
@@ -352,7 +360,21 @@ func (d DotFS) Stat(filename string) (fs.FileInfo, error) {
 }
 
 // Read returns the contents of a filename relative to the FS root as a string.
-func (d DotFS) Read(name string) (string, error) {
+// An optional maxBytes argument caps how many bytes may be read into memory
+// (default 64 MiB).
+func (d DotFS) Read(name string, maxBytes ...int64) (string, error) {
+	limit := int64(defaultMaxReadBytes)
+	switch len(maxBytes) {
+	case 0:
+	case 1:
+		if maxBytes[0] <= 0 {
+			return "", fmt.Errorf("Read: maxBytes must be positive, got %d", maxBytes[0])
+		}
+		limit = maxBytes[0]
+	default:
+		return "", fmt.Errorf("Read: expected at most one maxBytes argument, got %d", len(maxBytes))
+	}
+
 	clean, err := cleanRelPath(name)
 	if err != nil {
 		return "", err
@@ -367,6 +389,12 @@ func (d DotFS) Read(name string) (string, error) {
 	stat, err := file.Stat()
 	if err != nil {
 		return "", err
+	}
+	if stat.IsDir() {
+		return "", fmt.Errorf("read %s: is a directory", clean)
+	}
+	if stat.Size() > limit {
+		return "", fmt.Errorf("read %s: file size %d exceeds limit %d", clean, stat.Size(), limit)
 	}
 
 	buf := bufPool.Get().(*bytes.Buffer)
@@ -384,9 +412,12 @@ func (d DotFS) Read(name string) (string, error) {
 		buf.Grow(int(sz))
 	}
 
-	_, err = io.Copy(buf, file)
+	n, err := io.Copy(buf, io.LimitReader(file, limit+1))
 	if err != nil {
 		return "", err
+	}
+	if n > limit {
+		return "", fmt.Errorf("read %s: file exceeds limit %d bytes", clean, limit)
 	}
 
 	return buf.String(), nil
@@ -404,7 +435,9 @@ func (d DotFS) Open(filename string) (afero.File, error) {
 	}
 
 	d.log.Debug("opened file", slog.String("filename", filename))
-	d.opened[file] = struct{}{}
+	if d.opened != nil {
+		*d.opened = append(*d.opened, file)
+	}
 
 	return file, nil
 }

@@ -10,13 +10,13 @@ var _ xtemplate.Documenter = (*DotFSConfig)(nil)
 func (p *DotFSConfig) Docs() xtemplate.PluginDocs {
 	if p.Writable {
 		return xtemplate.PluginDocs{
-			Doc: "DotFSRW embeds [DotFS] for the shared read method set and adds request-scoped\nstate for [DotFSRW.ReceiveFiles]. Returned when the fs provider is configured\nwith writable: true.",
+			Doc: "DotFSRW embeds [DotFS] for the shared read method set and adds request-scoped\nstate for [DotFSRW.ReceiveFiles]. Returned when the fs plugin is configured\nwith writable: true.",
 			Members: map[string]xtemplate.MemberDoc{
 				"Chroot":       {Signature: "Chroot(dir string) (DotFSRW, error)", Doc: "Chroot returns a copy of the filesystem with root changed to path. The\nresult remains writable under the chroot and shares upload request state\nwith the parent."},
 				"Exists":       {Signature: "Exists(filename string) bool", Doc: "Exists returns true if filename can be opened successfully."},
 				"ExistsDir":    {Signature: "ExistsDir(dirname string) bool", Doc: "ExistsDir returns true if dirname exists and is a directory."},
 				"Open":         {Signature: "Open(filename string) (afero.File, error)", Doc: "Open opens the named file and tracks it for cleanup at end-of-request."},
-				"Read":         {Signature: "Read(name string) (string, error)", Doc: "Read returns the contents of a filename relative to the FS root as a string."},
+				"Read":         {Signature: "Read(name string, maxBytes ...int64) (string, error)", Doc: "Read returns the contents of a filename relative to the FS root as a string.\nAn optional maxBytes argument caps how many bytes may be read into memory\n(default 64 MiB)."},
 				"ReadDir":      {Signature: "ReadDir(dir string) ([]fs.FileInfo, error)", Doc: "ReadDir reads the directory named by dirname and returns a list of directory\nentries sorted by filename."},
 				"ReceiveFiles": {Signature: "ReceiveFiles(dir string, maxFiles int, maxBytes int64) (UploadResult, error)", Doc: "ReceiveFiles streams a multipart/form-data body into dir/<request-id>/,\nstores file parts under sequential basenames, seeds non-file fields onto\nthe request for later .Req.FormValue use, and writes upload.json last.\n\nSee the package doc for limits, layout, extension rules, call order, and\nsecurity notes. Template signature: ReceiveFiles dir maxFiles maxBytes → UploadResult."},
 				"Stat":         {Signature: "Stat(filename string) (fs.FileInfo, error)", Doc: "Stat returns Stat of a filename.\n\nNote: if you intend to read the file afterwards, calling .Open instead may\nbe more efficient."},
@@ -30,7 +30,7 @@ func (p *DotFSConfig) Docs() xtemplate.PluginDocs {
 			"Exists":    {Signature: "Exists(filename string) bool", Doc: "Exists returns true if filename can be opened successfully."},
 			"ExistsDir": {Signature: "ExistsDir(dirname string) bool", Doc: "ExistsDir returns true if dirname exists and is a directory."},
 			"Open":      {Signature: "Open(filename string) (afero.File, error)", Doc: "Open opens the named file and tracks it for cleanup at end-of-request."},
-			"Read":      {Signature: "Read(name string) (string, error)", Doc: "Read returns the contents of a filename relative to the FS root as a string."},
+			"Read":      {Signature: "Read(name string, maxBytes ...int64) (string, error)", Doc: "Read returns the contents of a filename relative to the FS root as a string.\nAn optional maxBytes argument caps how many bytes may be read into memory\n(default 64 MiB)."},
 			"ReadDir":   {Signature: "ReadDir(dir string) ([]fs.FileInfo, error)", Doc: "ReadDir reads the directory named by dirname and returns a list of directory\nentries sorted by filename."},
 			"Stat":      {Signature: "Stat(filename string) (fs.FileInfo, error)", Doc: "Stat returns Stat of a filename.\n\nNote: if you intend to read the file afterwards, calling .Open instead may\nbe more efficient."},
 		},

@@ -197,7 +197,7 @@ func TestDotBus_WithBusOption(t *testing.T) {
 
 // TestDotBus_ReloadIsolatesInstances ensures sticky WithBus factories produce
 // a new bus per Reload, so retiring the previous instance does not Close the
-// live bus (the sticky-provider Init/Close bug).
+// live bus (the sticky-plugin Init/Close bug).
 func TestDotBus_ReloadIsolatesInstances(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	if err := afero.WriteFile(fs, "pub.html", []byte(`{{.Bus.Publish "t" "hi"}}ok`), 0644); err != nil {

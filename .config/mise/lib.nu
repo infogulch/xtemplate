@@ -56,9 +56,13 @@ export def xt-image-tag []: nothing -> string {
     }
 }
 
-# The most recent v* tag, used to decide whether to also tag/push :latest.
+# The most recent non-prerelease v* tag, used to decide whether to also tag/push :latest.
 export def xt-latest-tag []: nothing -> string {
-    ^git -C $env.ROOT tag -l --sort=-version:refname | lines | get 0? | default ""
+    ^git -C $env.ROOT -c versionsort.suffix=- tag -l 'v*' --sort=-version:refname
+    | lines
+    | where { |t| not ($t | str contains "-") }
+    | get 0?
+    | default ""
 }
 
 # Print the Docker image tags to build/push: always the version tag, plus
@@ -92,7 +96,7 @@ export def new-run-dir [target: string]: nothing -> string {
     let dir = ($runs | path join $"($stamp)-($target)-($suffix)")
     mkdir $dir
 
-    for item in [templates data migrations caddy.json config.json Caddyfile] {
+    for item in [templates data caddy.json config.json Caddyfile] {
         cp -r ($env.TEST_DIR | path join $item) $dir
     }
 
@@ -189,6 +193,35 @@ export def run-example [port: int, dir: string] {
     ^hurl --continue-on-error --no-output --test --report-html $report --connect-to $"localhost:8080:localhost:($port)" ...(glob $"($dir_glob)/tests/*.hurl")
 }
 
+# Spawn an example server in a fresh working copy, wait for its ephemeral port,
+# run its hurl suite, and always tear down the background job even on failure.
+export def serve-and-test-example [
+    name: string
+    --bin-name: string = "xtemplate"
+    --no-config
+] {
+    let work = (new-example-dir $name)
+    let bin = (xt-bin $bin_name)
+    let server = (job spawn {
+        cd $work
+        if $no_config {
+            ^$bin --log-level -4 --listen :0 out+err> server.log
+        } else {
+            ^$bin --log-level -4 --config-file config.json --listen :0 out+err> server.log
+        }
+    })
+    let outcome = (try {
+        let port = (wait-listen-port ($work | path join server.log))
+        run-example $port $work
+        "ok"
+    } catch { |e| $e.msg })
+    job kill $server
+    if $outcome != "ok" {
+        print -e $"test-example-($name) failed: ($outcome)"
+        exit 1
+    }
+}
+
 # List external dep packages for the current platform, configured by setting
 # GOOS/GOARCH in the environment. Uses -deps -test ./... to include packages
 # imported by test files in this module, so gotest doesn't need to recompile
@@ -225,11 +258,10 @@ export def xt-prebuild-hash []: nothing -> string {
 # xcaddy build cache by calling it directly.
 export def xt-build-caddy [...extra: string] {
     cd $env.ROOT
-    # Stay on the mise Go toolchain. xcaddy otherwise downloads whatever
-    # toolchain the upstream Caddy module asks for, which can diverge from the
-    # Go used for the CLI and Docker image.
+    # Stay on the mise Go toolchain and pin Caddy to match go.mod. xcaddy
+    # otherwise downloads whatever toolchain/version upstream Caddy asks for.
     with-env { GOTOOLCHAIN: "local" } {
-        (^xcaddy build
+        (^xcaddy build v2.11.7
             --with github.com/infogulch/xtemplate=.
             --with github.com/infogulch/xtemplate/caddy/standard=./caddy/standard
             --with github.com/ncruces/go-sqlite3/driver

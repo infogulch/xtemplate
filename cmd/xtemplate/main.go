@@ -1,4 +1,4 @@
-// Default xtemplate CLI: providers, watchfs, git; default controller is watchfs.
+// Default xtemplate CLI: core plugins, watchfs, git; default controller is watchfs.
 package main
 
 import (

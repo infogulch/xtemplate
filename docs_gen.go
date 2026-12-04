@@ -8,7 +8,7 @@ func (dotXProvider) Docs() PluginDocs {
 		Members: map[string]MemberDoc{
 			"Func":           {Signature: "Func(name string) any", Doc: "Func returns a function by name to call manually. Can be used in combination\nwith the call and try funcs."},
 			"StaticFileHash": {Signature: "StaticFileHash(urlpath string) (string, error)", Doc: "StaticFileHash returns the sha-384 hash of the named asset file to be used\nfor integrity or caching behavior."},
-			"Template":       {Signature: "Template(base, name string, dot any) (template.HTML, error)", Doc: "Template invokes the named template with the given dot value, returning the\nresult as an HTML string.\n\nRelative paths prefixed with \"./\" or \"../\" resolve against base (the caller's\ntemplate file path). Template calls to .X.Template, $.X.Template, and\ntry .X \"Template\" automatically prepend the current file path as base at\nparse time, so templates write {{.X.Template \"name\" .}}."},
+			"Template":       {Signature: "Template(name string, dot any) (template.HTML, error)", Doc: "Template invokes the named template with the given dot value, returning the\nresult as an HTML string.\n\nRelative paths prefixed with \"./\" or \"../\" resolve against base (the caller's\ntemplate file path). Template calls to .X.Template, $.X.Template, and\ntry .X \"Template\" automatically prepend the current file path as base at\nparse time, so templates write {{.X.Template \"name\" .}}."},
 		},
 	}
 }
@@ -36,15 +36,15 @@ func (dotVarsProvider) Docs() PluginDocs {
 
 func (dotRespProvider) Docs() PluginDocs {
 	return PluginDocs{
-		Doc: "DotResp is used as the .Resp field in buffered template invocations.\n\nA successful render defaults Content-Type to text/html; charset=utf-8 when\nthe body has non-whitespace content and neither the template nor the\nresponse writer already set it. Empty and whitespace-only bodies, and\nstatuses that must not include a body (1xx, 204, 304), do not get that\ndefault.",
+		Doc: "DotResp is used as the .Resp field in buffered template invocations.\n\nA successful render defaults Content-Type to text/html; charset=utf-8 when\nthe body has non-whitespace content and neither the template nor the\nresponse writer already set it. Empty and whitespace-only bodies, and\nstatuses that must not include a body (1xx, 204, 304), do not get that\ndefault.\n\nSetting a status >= 400 via [DotResp.SetStatus], [DotResp.ReturnStatus], or\n[DotResp.RespondWith] is visible via [ResponseStatus] so [Finalizer] plugins\nsuch as dotsql roll back uncommitted transactions by default.",
 		Members: map[string]MemberDoc{
 			"AddHeader":    {Signature: "AddHeader(field, val string) string", Doc: "AddHeader adds a header field value, appending val to\nexisting values for that field. It returns an\nempty string."},
 			"DelHeader":    {Signature: "DelHeader(field string) string", Doc: "DelHeader deletes a header field. It returns an empty string."},
 			"RespondWith":  {Signature: "RespondWith(status int, body any) (string, error)", Doc: "RespondWith discards any template output buffered so far and finishes the\nrequest with the given HTTP status and body. Unlike [DotResp.ReturnStatus],\nthe template buffer is not sent. body is required (pass \"\" for an empty\nbody). Supported types: string, template.HTML, []byte.\n\nHeaders set on .Resp before RespondWith (Location, Content-Type, etc.) are\nkept. If body is template.HTML, non-empty, and Content-Type is unset, it\ndefaults to text/html; charset=utf-8. Empty bodies do not force a\nContent-Type."},
-			"ReturnStatus": {Signature: "ReturnStatus(status int) (string, error)", Doc: "ReturnStatus sets the HTTP response status and exits template rendering\nimmediately. Unlike [DotResp.RespondWith], the template buffer is kept and\nwritten as the response body."},
+			"ReturnStatus": {Signature: "ReturnStatus(status int) (string, error)", Doc: "ReturnStatus sets the HTTP response status and exits template rendering\nimmediately. Unlike [DotResp.RespondWith], the template buffer is kept and\nwritten as the response body. Statuses >= 400 cause transaction finalizers\nsuch as dotsql to roll back uncommitted work by default."},
 			"ServeContent": {Signature: "ServeContent(filePath string, modtime time.Time, content any) (string, error)", Doc: "ServeContent aborts execution of the template and instead responds to the\nrequest with content with any headers set by AddHeader and SetHeader so far\nbut ignoring SetStatus. content must be a string, []byte, or io.ReadSeeker."},
 			"SetHeader":    {Signature: "SetHeader(field, val string) string", Doc: "SetHeader sets a header field value, overwriting any\nother values for that field. It returns an\nempty string."},
-			"SetStatus":    {Signature: "SetStatus(status int) (string, error)", Doc: "SetStatus sets the HTTP response status. It returns an empty string."},
+			"SetStatus":    {Signature: "SetStatus(status int) (string, error)", Doc: "SetStatus sets the HTTP response status. Statuses >= 400 cause transaction\nfinalizers such as dotsql to roll back uncommitted work by default. It\nreturns an empty string."},
 		},
 	}
 }
@@ -55,7 +55,7 @@ func (*dotFlushProvider) Docs() PluginDocs {
 		Members: map[string]MemberDoc{
 			"Flush":             {Signature: "Flush() string", Doc: "Flush flushes any content waiting to be written to the client."},
 			"Repeat":            {Signature: "Repeat(max ...int) iter.Seq[int]", Doc: "Repeat generates numbers from 0 through max (inclusive), using math.MaxInt\nif no max is provided. Stops early if the request or server context is\ncancelled, or if max < 0."},
-			"SendSSE":           {Signature: "SendSSE(args ...string) (string, error)", Doc: "SendSSE sends an sse message by formatting the provided args as an sse event:\n\nRequires 1-4 args: event, data, id, retry"},
+			"SendSSE":           {Signature: "SendSSE(args ...string) (string, error)", Doc: "SendSSE formats and flushes a Server-Sent Events message using 1-4 args:\nevent, data, id, retry. When event is non-empty and data is empty, an empty\n\"data:\" line is still emitted so browser EventSource listeners fire."},
 			"Sleep":             {Signature: "Sleep(ms int) (string, error)", Doc: "Sleep sleeps for ms milliseconds. Template execution is aborted if the\nrequest is canceled or the server receives a stop signal."},
 			"WaitForServerStop": {Signature: "WaitForServerStop() (string, error)", Doc: "WaitForServerStop blocks template execution until the server receives a stop\nsignal, then continues to allow sending a final response before the request\nis closed. Template execution is aborted if the client cancels the request."},
 		},

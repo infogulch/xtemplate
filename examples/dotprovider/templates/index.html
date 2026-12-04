@@ -22,10 +22,12 @@
 </html>
 
 {{define "GET /products/{id}"}}
+{{$p := .Shop.Product (.Req.PathValue "id" | toInt)}}
+{{if eq $p.ID 0}}
+{{.Resp.RespondWith 404 "product not found"}}
+{{end}}
 <div class="product">
     <h2>Product Detail</h2>
-    {{with .Shop.Product (.Req.PathValue "id" | atoi)}}
-    <p>{{.Name}} costs {{.Price}}</p>
-    {{end}}
+    <p>{{$p.Name}} costs {{$p.Price}}</p>
 </div>
 {{end}}

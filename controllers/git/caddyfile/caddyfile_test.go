@@ -50,8 +50,10 @@ func TestGitCaddyfile_Errors(t *testing.T) {
 		"unknown key":      "\t\tbogus val",
 		"missing repo arg": "\t\trepo",
 		"missing ref arg":  "\t\tref",
-		"missing int arg":  "\t\tinterval",
-		"missing path arg": "\t\tpath",
+		"missing int arg":   "\t\tinterval",
+		"negative interval": "\t\tinterval -5s",
+		"bad interval":      "\t\tinterval nope",
+		"missing path arg":  "\t\tpath",
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {

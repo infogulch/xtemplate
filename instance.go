@@ -2,6 +2,7 @@ package xtemplate
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -89,14 +90,19 @@ func (config Config) Instance() (_ *Instance, err error) {
 	return config.buildInstance()
 }
 
-// Check validates templates, routes, providers, and config without running
-// provider Initializers or INIT templates (safe for offline CI and editors).
+// Check validates templates, routes, plugins, and config without running
+// plugin Initializers or INIT templates (safe for offline CI and editors).
 // Forces Minify to false so diagnostics report original file and line numbers.
 func (config Config) Check() error {
 	config.SetDefaults()
 	config.cloneSlices()
 	noMinify := false
 	config.Minify = &noMinify
+	for _, encoding := range config.Precompress {
+		if _, ok := encodingExts[encoding]; !ok {
+			return errors.Join(fmt.Errorf("unsupported encoding: %s", encoding), onCloseFunc(&config.onClose)())
+		}
+	}
 	config.Precompress = nil
 
 	if config.TemplateFS == nil {
@@ -154,7 +160,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 		config: *config,
 		id:     nextInstanceIdentity.Add(1),
 	}
-	// Clone onClose so provider Closer appends during this build stay on this instance.
+	// Clone onClose so plugin Closer appends during this build stay on this instance.
 	inst.config.onClose = slices.Clone(inst.config.onClose)
 	inst.closeOnce = sync.OnceValue(onCloseFunc(&inst.config.onClose))
 	defer func() {
@@ -273,15 +279,15 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 	var metaHandlers []MetaHandler
 
 	{
-		rawProviders, err := resolvePlugins(build.config.PluginsRaw)
+		rawPlugins, err := resolvePlugins(build.config.PluginsRaw)
 		if err != nil {
 			return nil, err
 		}
-		goProviders, err := materializeFactories(build.config.Plugins)
+		goPlugins, err := materializeFactories(build.config.Plugins)
 		if err != nil {
 			return nil, err
 		}
-		userProviders := append(rawProviders, goProviders...)
+		userPlugins := append(rawPlugins, goPlugins...)
 
 		seen := map[string]bool{
 			dcInstance.FieldName(): true,
@@ -290,7 +296,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 			dcResp.FieldName():     true,
 			dcFlush.FieldName():    true,
 		}
-		for _, p := range userProviders {
+		for _, p := range userPlugins {
 			dp, isDot := p.(DotProvider)
 			mw, isMW := p.(Middleware)
 			mh, isMeta := p.(MetaHandler)
@@ -325,7 +331,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 		for _, mh := range metaHandlers {
 			handled, err := mh.HandleMeta(cloneRouteInfos(build.routeInfos))
 			if err != nil {
-				return nil, fmt.Errorf("failed to handle meta for provider %s: %w", providerName(mh), err)
+				return nil, fmt.Errorf("failed to handle meta for plugin %s: %w", pluginName(mh), err)
 			}
 			for _, name := range handled {
 				claimedMeta[name] = true
@@ -335,31 +341,31 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 			for _, m := range ri.Meta {
 				if !claimedMeta[m.Name] {
 					if ri.Pattern != "" {
-						return nil, fmt.Errorf("xtemplate: unhandled meta %q on route %q (%s): no configured provider claims it", m.Name, ri.Pattern, ri.Path)
+						return nil, fmt.Errorf("xtemplate: unhandled meta %q on route %q (%s): no configured plugin claims it", m.Name, ri.Pattern, ri.Path)
 					}
-					return nil, fmt.Errorf("xtemplate: unhandled meta %q in %s: no configured provider claims it", m.Name, ri.Path)
+					return nil, fmt.Errorf("xtemplate: unhandled meta %q in %s: no configured plugin claims it", m.Name, ri.Path)
 				}
 			}
 		}
 
 		if !checkOnly {
-			// Process all providers for initialization and closing.
-			allProviders := slices.Concat([]Plugin{dcInstance, dcReq, dcVars, dcResp, dcFlush}, userProviders)
-			for _, p := range allProviders {
+			// Process all plugins for initialization and closing.
+			allPlugins := slices.Concat([]Plugin{dcInstance, dcReq, dcVars, dcResp, dcFlush}, userPlugins)
+			for _, p := range allPlugins {
 				if di, ok := p.(Initializer); ok {
 					start := time.Now()
 					err := di.Init(build.config.Ctx)
-					build.config.Logger.Debug("initialized provider", "name", providerName(p), "type", reflect.TypeOf(p).String(), "duration", time.Since(start))
+					build.config.Logger.Debug("initialized plugin", "name", pluginName(p), "type", reflect.TypeOf(p).String(), "duration", time.Since(start))
 					if err != nil {
-						return nil, fmt.Errorf("failed to initialize provider %s: %w", providerName(p), err)
+						return nil, fmt.Errorf("failed to initialize plugin %s: %w", pluginName(p), err)
 					}
 				}
-				// Any provider that implements Closer is added to the close list after initialization.
+				// Any plugin that implements Closer is added to the close list after initialization.
 				if dc, ok := p.(Closer); ok {
 					inst.config.onClose = append(inst.config.onClose, func() error {
 						err := dc.Close()
 						if err != nil {
-							err = fmt.Errorf("failed to close provider %s (%T): %w", providerName(p), p, err)
+							err = fmt.Errorf("failed to close plugin %s (%T): %w", pluginName(p), p, err)
 						}
 						return err
 					})
@@ -393,12 +399,12 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 	// Validate CrossOrigin config (and wrap router when not checkOnly).
 	var h http.Handler = build.router
 	if !checkOnly {
-		// Wrap router with Middleware providers in config slice order (first = outermost),
-		// keeping CrossOriginProtection at the outer edge outside the provider list.
+		// Wrap router with Middleware plugins in config slice order (first = outermost),
+		// keeping CrossOriginProtection at the outer edge outside the plugin list.
 		for _, mw := range slices.Backward(middlewares) {
 			wrapped := mw.Wrap(h)
 			if wrapped == nil {
-				return nil, fmt.Errorf("xtemplate: middleware provider %T Wrap returned nil handler", mw)
+				return nil, fmt.Errorf("xtemplate: middleware plugin %T Wrap returned nil handler", mw)
 			}
 			h = wrapped
 		}
@@ -425,28 +431,56 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 	}
 
 	{
-		// Invoke all initialization templates, aka any template whose name starts
-		// with "INIT ".
+		// Invoke all initialization templates (any template whose name starts
+		// with "INIT ") in deterministic (file path, declaration offset) order,
+		// threading the instance context and logger so slow queries remain
+		// cancellable on Shutdown.
+		var initTmpls []*template.Template
+		for _, tmpl := range build.templates.Templates() {
+			if strings.HasPrefix(tmpl.Name(), "INIT ") {
+				initTmpls = append(initTmpls, tmpl)
+			}
+		}
+		initTemplatePos := func(t *template.Template) (string, int) {
+			if t.Tree == nil {
+				return "", 0
+			}
+			pos := 0
+			if t.Tree.Root != nil {
+				pos = int(t.Tree.Root.Pos)
+			}
+			return t.Tree.ParseName, pos
+		}
+		slices.SortFunc(initTmpls, func(a, b *template.Template) int {
+			aFile, aPos := initTemplatePos(a)
+			bFile, bPos := initTemplatePos(b)
+			return cmp.Or(
+				cmp.Compare(aFile, bFile),
+				cmp.Compare(aPos, bPos),
+				cmp.Compare(a.Name(), b.Name()),
+			)
+		})
+		initCtx := context.WithValue(build.config.Ctx, loggerKey, build.config.Logger)
+		buf := new(bytes.Buffer)
 		makeDot := func() (*reflect.Value, error) {
-			w, r := httptest.NewRecorder(), httptest.NewRequest("", "/", nil)
+			w := httptest.NewRecorder()
+			r := httptest.NewRequestWithContext(initCtx, http.MethodGet, "/", nil)
+			r = requestWithRenderState(r, buf)
 			return build.bufferDot.value(w, r)
 		}
 		cleanup := build.bufferDot.cleanup
-		buf := new(bytes.Buffer)
-		for _, tmpl := range build.templates.Templates() {
+		for _, tmpl := range initTmpls {
 			buf.Reset()
-			if strings.HasPrefix(tmpl.Name(), "INIT ") {
-				val, err := makeDot()
-				if err != nil {
-					return nil, fmt.Errorf("failed to initialize dot value: %w", err)
-				}
-				err = tmpl.Execute(buf, *val)
-				if err = cleanup(val, err); err != nil {
-					return nil, fmt.Errorf("initialization template '%s' failed: %w", tmpl.Name(), err)
-				}
-				build.config.Logger.Debug("executed initialization template", slog.String("template_name", tmpl.Name()), slog.Int("rendered_len", buf.Len()))
-				build.stats.InitializationTemplates += 1
+			val, err := makeDot()
+			if err != nil {
+				return nil, fmt.Errorf("failed to initialize dot value: %w", err)
 			}
+			err = tmpl.Execute(buf, *val)
+			if err = cleanup(val, err); err != nil {
+				return nil, fmt.Errorf("initialization template '%s' failed: %w", tmpl.Name(), err)
+			}
+			build.config.Logger.Debug("executed initialization template", slog.String("template_name", tmpl.Name()), slog.Int("rendered_len", buf.Len()))
+			build.stats.InitializationTemplates += 1
 		}
 	}
 
@@ -464,7 +498,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 	return build.Instance, nil
 }
 
-func providerName(p Plugin) string {
+func pluginName(p Plugin) string {
 	if dp, ok := p.(DotProvider); ok {
 		return dp.FieldName()
 	}
@@ -484,7 +518,7 @@ func (x *Instance) ID() int64 {
 	return x.id
 }
 
-// Close releases instance-scoped provider resources ([Closer]), then runs
+// Close releases instance-scoped plugin resources ([Closer]), then runs
 // [WithOnClose] callbacks. Invocations after the first return a memoized result
 // and do not call [Closer.Close] or [WithOnClose] callbacks again.
 //
