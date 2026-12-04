@@ -8,6 +8,7 @@ import (
 
 	"github.com/infogulch/xtemplate"
 	"github.com/infogulch/xtemplate/internal/analyze"
+	"github.com/infogulch/xtemplate/plugins/dotauthz"
 	"github.com/spf13/afero"
 )
 
@@ -22,9 +23,17 @@ func memFS(t *testing.T, files map[string]string) afero.Fs {
 	return fs
 }
 
-type sampleDocVal struct{}
+type customKey string
+
+type sampleDocVal struct {
+	AnyMap  map[any]string
+	TypedK  map[customKey]string
+	Ch      chan string
+}
 
 func (*sampleDocVal) Greet(name string) string { return "hi " + name }
+func (*sampleDocVal) NoOut()                   {}
+func (*sampleDocVal) ErrOnly() error           { return nil }
 
 type sampleDocProvider struct {
 	initCalled bool
@@ -146,5 +155,83 @@ func TestAnalyze_ContinuesPastParseErrorAndValidatesLocalVars(t *testing.T) {
 	if !sawBroken || !sawLocalVar || !sawMissing || !sawMeta {
 		t.Fatalf("missing expected diagnostics (broken=%v localVar=%v missing=%v meta=%v): %+v",
 			sawBroken, sawLocalVar, sawMissing, sawMeta, a.Diagnostics)
+	}
+}
+
+func TestAnalyze_ScopingCallablesStaticSiblingsAndRouteLocation(t *testing.T) {
+	prov := &sampleDocProvider{}
+	fs := memFS(t, map[string]string{
+		"app.js":      "console.log(1);",
+		"app.js.gz":   "fake-gzip-bytes",
+		"app.js.br":   "fake-br-bytes",
+		".authz.html": `{{meta "authz" "public GET /app.js"}}`,
+		"index.html": `{{meta "authz" "public"}}
+{{define "part"}}ok{{end}}
+{{template "part" .}}
+{{(.Sample.ErrOnly).Error}}
+{{.Sample.AnyMap.Foo}}
+{{range $idx, $item := .Sample.Ch}}{{$idx}}{{end}}
+{{$v := .Sample}}{{if .Req}}{{$v = .Req}}{{end}}{{$v}}
+{{if $scoped := .Sample}}{{$scoped.Greet "in"}}{{else}}{{$scoped.Greet "else"}}{{end}}`,
+		"secret.html": `<p>missing authz meta</p>`,
+		"void.html": `{{meta "authz" "public"}}
+{{.Sample.NoOut}}
+{{.Sample.TypedK.Foo}}`,
+	})
+
+	cfg, err := xtemplate.New().Options(
+		xtemplate.WithTemplateFS(fs),
+		xtemplate.WithPlugin(func() xtemplate.Plugin { return prov }),
+		dotauthz.WithAuthz(dotauthz.DotAuthzConfig{Name: "Authz"}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := analyze.Config(cfg)
+	if err != nil {
+		t.Fatalf("analyze.Config() error = %v", err)
+	}
+
+	foundPartRef := false
+	for _, ref := range a.Refs {
+		if ref.File == "/index.html" && ref.Target == "part" {
+			got := a.Files["/index.html"].Content[ref.StartOffset:ref.EndOffset]
+			if got != `"part"` {
+				t.Errorf("TemplateRef span text = %q, want %q", got, `"part"`)
+			}
+			foundPartRef = true
+		}
+	}
+	if !foundPartRef {
+		t.Fatal("missing TemplateRef for part")
+	}
+
+	var sawSecretUncovered, sawVoidMethod, sawTypedMapKey, sawAppGzUncovered, sawIndexErr bool
+	for _, d := range a.Diagnostics {
+		if strings.Contains(d.Message, "app.js.gz") || strings.Contains(d.Message, "app.js.br") {
+			sawAppGzUncovered = true
+		}
+		if d.File == "/secret.html" && strings.Contains(d.Message, "GET /secret") {
+			sawSecretUncovered = true
+		}
+		if d.File == "/void.html" && strings.Contains(d.Message, `incompatible return signature`) {
+			sawVoidMethod = true
+		}
+		if d.File == "/void.html" && strings.Contains(d.Message, `map key is analyze_test.customKey`) {
+			sawTypedMapKey = true
+		}
+		if d.File == "/index.html" {
+			sawIndexErr = true
+		}
+	}
+	if sawAppGzUncovered {
+		t.Fatalf("compressed static siblings should not register duplicate routes: %+v", a.Diagnostics)
+	}
+	if sawIndexErr {
+		t.Fatalf("expected zero diagnostics in index.html, got: %+v", a.Diagnostics)
+	}
+	if !sawSecretUncovered || !sawVoidMethod || !sawTypedMapKey {
+		t.Fatalf("expected secret uncovered (%v), void NoOut (%v), and typed map key (%v) diagnostics; got %+v",
+			sawSecretUncovered, sawVoidMethod, sawTypedMapKey, a.Diagnostics)
 	}
 }

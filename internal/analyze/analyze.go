@@ -167,6 +167,7 @@ func Workspace(in WorkspaceInput) (*Analysis, error) {
 	tmplSet := template.New(".").Delims(in.LDelim, in.RDelim).Funcs(in.Funcs)
 	router := http.NewServeMux()
 	templateKinds := make(map[string]DotKind)
+	staticPaths := make(map[string]bool)
 	var routeInfos []RouteInfo
 
 	type metaOrigin struct {
@@ -192,10 +193,23 @@ func Workspace(in WorkspaceInput) (*Analysis, error) {
 			if base := path.Base(path_); len(base) > 0 && base[0] == '.' {
 				return nil
 			}
-			identityPath := path.Clean("/" + path_)
-			pattern := "GET " + identityPath
-			_ = catch("", func() { router.HandleFunc(pattern, func(http.ResponseWriter, *http.Request) {}) })
-			routeInfos = append(routeInfos, RouteInfo{Pattern: pattern, Path: identityPath})
+			ext := path.Ext(path_)
+			cleanStatic := path.Clean("/" + path_)
+			if (ext == ".gz" || ext == ".zst" || ext == ".br") && staticPaths[strings.TrimSuffix(cleanStatic, ext)] {
+				return nil
+			}
+			staticPaths[cleanStatic] = true
+			pattern := "GET " + cleanStatic
+			if routeErr := catch(fmt.Sprintf("add handler to servemux '%s'", pattern), func() {
+				router.HandleFunc(pattern, func(http.ResponseWriter, *http.Request) {})
+			}); routeErr != nil {
+				res.Diagnostics = append(res.Diagnostics, Diagnostic{
+					File:    cleanStatic,
+					Message: routeErr.Error(),
+				})
+				return nil
+			}
+			routeInfos = append(routeInfos, RouteInfo{Pattern: pattern, Path: cleanStatic})
 			return nil
 		}
 
@@ -252,7 +266,7 @@ func Workspace(in WorkspaceInput) (*Analysis, error) {
 				continue
 			}
 
-			defStart, defEnd := findDefineSpan(content, cleanPath, name, tree)
+			defStart, defEnd := findDefineSpan(content, in.RDelim, cleanPath, name, tree)
 			def := TemplateDef{
 				Name:        name,
 				File:        cleanPath,
@@ -351,11 +365,20 @@ func Workspace(in WorkspaceInput) (*Analysis, error) {
 		}
 		return nil
 	}); err != nil {
-		return nil, fmt.Errorf("error scanning files: %w", err)
+		res.Diagnostics = append(res.Diagnostics, Diagnostic{
+			Message: fmt.Sprintf("error scanning files: %v", err),
+		})
 	}
 
 	for _, pattern := range in.ExtraPatterns {
-		_ = catch("", func() { router.HandleFunc(pattern, func(http.ResponseWriter, *http.Request) {}) })
+		if routeErr := catch(fmt.Sprintf("add custom handler to servemux '%s'", pattern), func() {
+			router.HandleFunc(pattern, func(http.ResponseWriter, *http.Request) {})
+		}); routeErr != nil {
+			res.Diagnostics = append(res.Diagnostics, Diagnostic{
+				Message: routeErr.Error(),
+			})
+			continue
+		}
 		routeInfos = append(routeInfos, RouteInfo{Pattern: pattern})
 	}
 
@@ -365,7 +388,7 @@ func Workspace(in WorkspaceInput) (*Analysis, error) {
 		claimed, mhErrs := in.HandleMeta(routeInfos)
 		maps.Copy(claimedMeta, claimed)
 		for _, mhErr := range mhErrs {
-			diagFile, diagStart, diagEnd := locateErrorInFiles(res.Files, mhErr)
+			diagFile, diagStart, diagEnd := locateErrorInFiles(res.Files, res.Defs, routeInfos, mhErr)
 			res.Diagnostics = append(res.Diagnostics, Diagnostic{
 				File:        diagFile,
 				StartOffset: diagStart,
@@ -416,14 +439,13 @@ func Workspace(in WorkspaceInput) (*Analysis, error) {
 			}
 			endOffset := len(fa.Content)
 			if name != cleanPath {
-				_, defEnd := findDefineSpan(fa.Content, cleanPath, name, tree)
-				if defEnd > int(tree.Root.Pos) {
-					endOffset = defEnd
-				}
+				_, defEnd := findDefineSpan(fa.Content, in.RDelim, cleanPath, name, tree)
+				endOffset = defEnd
 			}
 			v.tree = tree
 			v.file = cleanPath
 			v.tmplName = name
+			v.content = fa.Content
 			prevRefs := len(v.refs)
 			prevScopes := len(v.scopes)
 			v.validateList(tree.Root, rootType, rootType, nil, endOffset)
@@ -465,23 +487,75 @@ func catch(description string, fn func()) (err error) {
 	return
 }
 
-func findDefineSpan(content, filePath, name string, tree *parse.Tree) (int, int) {
+func findDefineSpan(content, rdelim, filePath, name string, tree *parse.Tree) (int, int) {
 	if name == filePath {
 		return 0, len(content)
 	}
 	if tree == nil || tree.Root == nil {
 		return 0, 0
 	}
+	if rdelim == "" {
+		rdelim = "}}"
+	}
 	bodyStart := min(int(tree.Root.Pos), len(content))
 	headerStart := bodyStart
-	if idx := strings.LastIndex(content[:bodyStart], "define"); idx >= 0 {
-		headerStart = idx
+	defIdx := strings.LastIndex(content[:bodyStart], "define")
+	blkIdx := strings.LastIndex(content[:bodyStart], "block")
+	if best := max(defIdx, blkIdx); best >= 0 {
+		headerStart = best
 	}
-	bodyEnd := listEndOffset(tree.Root)
+	bodyEnd := realNodeEnd(content, rdelim, tree.Root)
 	if bodyEnd < bodyStart {
 		bodyEnd = bodyStart
 	}
-	return headerStart, bodyEnd
+	if idx := strings.Index(content[bodyEnd:], rdelim); idx >= 0 {
+		bodyEnd = bodyEnd + idx + len(rdelim)
+	}
+	return headerStart, min(bodyEnd, len(content))
+}
+
+func realNodeEnd(content, rdelim string, node parse.Node) int {
+	if node == nil {
+		return 0
+	}
+	switch n := node.(type) {
+	case *parse.ListNode:
+		if n == nil || len(n.Nodes) == 0 {
+			if n == nil {
+				return 0
+			}
+			return min(int(n.Pos), len(content))
+		}
+		return realNodeEnd(content, rdelim, n.Nodes[len(n.Nodes)-1])
+	case *parse.TextNode:
+		return min(int(n.Pos)+len(n.Text), len(content))
+	case *parse.CommentNode:
+		return min(int(n.Pos)+len(n.Text), len(content))
+	case *parse.ActionNode, *parse.TemplateNode, *parse.BreakNode, *parse.ContinueNode:
+		pos := min(max(int(node.Position()), 0), len(content))
+		if idx := strings.Index(content[pos:], rdelim); idx >= 0 {
+			return pos + idx + len(rdelim)
+		}
+		return len(content)
+	case *parse.IfNode:
+		return realBranchEnd(content, rdelim, &n.BranchNode)
+	case *parse.WithNode:
+		return realBranchEnd(content, rdelim, &n.BranchNode)
+	case *parse.RangeNode:
+		return realBranchEnd(content, rdelim, &n.BranchNode)
+	default:
+		_, end := nodeSpan(node)
+		return min(end, len(content))
+	}
+}
+
+func realBranchEnd(content, rdelim string, b *parse.BranchNode) int {
+	sub := max(int(b.Pos), realNodeEnd(content, rdelim, b.List), realNodeEnd(content, rdelim, b.ElseList))
+	sub = min(max(sub, 0), len(content))
+	if idx := strings.Index(content[sub:], rdelim); idx >= 0 {
+		return sub + idx + len(rdelim)
+	}
+	return len(content)
 }
 
 var parseErrLineRe = regexp.MustCompile(`:(\d+):`)
@@ -522,29 +596,69 @@ func lineBounds(content string, oneBasedLine int) (int, int) {
 	for i := 0; i < len(content); i++ {
 		if line == oneBasedLine {
 			end := strings.IndexByte(content[i:], '\n')
+			var stop int
 			if end < 0 {
-				return i, len(content)
+				stop = len(content)
+			} else {
+				stop = i + end
 			}
-			return i, i + end
+			if stop > i && content[stop-1] == '\r' {
+				stop--
+			}
+			return i, stop
 		}
 		if content[i] == '\n' {
 			line++
 			start = i + 1
 		}
 	}
-	return start, len(content)
+	stop := len(content)
+	if stop > start && content[stop-1] == '\r' {
+		stop--
+	}
+	return start, stop
 }
 
-func locateErrorInFiles(files map[string]*FileAnalysis, err error) (string, int, int) {
+func locateErrorInFiles(files map[string]*FileAnalysis, defs map[string][]TemplateDef, routes []RouteInfo, err error) (string, int, int) {
 	if err == nil {
 		return "", 0, 0
 	}
 	msg := err.Error()
-	for _, p := range slices.Sorted(maps.Keys(files)) {
+	paths := slices.Collect(maps.Keys(files))
+	slices.SortFunc(paths, func(a, b string) int {
+		if len(a) != len(b) {
+			return len(b) - len(a)
+		}
+		return strings.Compare(a, b)
+	})
+	for _, p := range paths {
 		if strings.Contains(msg, p) {
 			fa := files[p]
 			start, end := parseErrorOffset(fa.Content, err)
 			return p, start, end
+		}
+	}
+	sortedRoutes := slices.Clone(routes)
+	slices.SortFunc(sortedRoutes, func(a, b RouteInfo) int {
+		if len(a.Pattern) != len(b.Pattern) {
+			return len(b.Pattern) - len(a.Pattern)
+		}
+		return strings.Compare(a.Pattern, b.Pattern)
+	})
+	for _, ri := range sortedRoutes {
+		if ri.Pattern == "" || ri.Path == "" || !strings.Contains(msg, ri.Pattern) {
+			continue
+		}
+		if fa, ok := files[ri.Path]; ok {
+			for _, dl := range defs {
+				for _, d := range dl {
+					if d.File == ri.Path && d.RoutePattern == ri.Pattern && d.Name != d.File {
+						return ri.Path, d.StartOffset, min(d.StartOffset+len("define ")+len(d.Name)+2, len(fa.Content))
+					}
+				}
+			}
+			start, end := parseErrorOffset(fa.Content, err)
+			return ri.Path, start, end
 		}
 	}
 	return "", 0, 0

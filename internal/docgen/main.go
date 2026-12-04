@@ -47,7 +47,13 @@ func main() {
 }
 
 func run() error {
-	if err := generateRoot(); err != nil {
+	return runWith(".", func(path string, src []byte) error {
+		return os.WriteFile(path, src, 0o644)
+	})
+}
+
+func runWith(repoRoot string, writeSink func(path string, src []byte) error) error {
+	if err := generateRoot(repoRoot, writeSink); err != nil {
 		return err
 	}
 
@@ -66,14 +72,14 @@ func run() error {
 			metaDocs: map[string]memberInfo{
 				"authz": {
 					Signature: `meta "authz" <clause>...`,
-					Doc:       `Declares route or hidden-file authorization policy for dotauthz. Route clauses: "public", "authenticated", "deny", "allow <role>...", "query <SQL>", "role_query <SQL>", "params <param>...", "check". Hidden-file clauses: "role <name> <implied...>", "pattern <mux-pattern>" (followed by route clauses), or standalone "public|authenticated|deny|check <mux-pattern>".`,
+					Doc:       `Declares route or hidden-file authorization policy for dotauthz. Route clauses: "public", "authenticated", "deny", "allow <role>...", "query <SQL>", "role_query <SQL>", "params <param>...", "check" (invokes DotAuthzConfig.Check only on rules that explicitly declare "check"). Hidden-file clauses: "role <name> <implied...>", "pattern <mux-pattern>" (followed by route clauses), or standalone "public|authenticated|deny|check <mux-pattern>".`,
 				},
 			},
 		},
 	}
 
 	for _, t := range targets {
-		if err := generateProvider(t); err != nil {
+		if err := generateProvider(repoRoot, t, writeSink); err != nil {
 			return err
 		}
 	}
@@ -99,15 +105,18 @@ func parsePackage(dir string) (*token.FileSet, *doc.Package, map[string]string, 
 		fileSlice = append(fileSlice, f)
 	}
 	// Scan unexported xtemplateFuncs before doc.NewFromFiles prunes unexported decls.
-	funcMapping := scanFuncMap(fileSlice, "xtemplateFuncs")
-	dpkg, err := doc.NewFromFiles(fset, fileSlice, dir, doc.PreserveAST|doc.AllDecls)
+	funcMapping, err := scanFuncMap(fileSlice, "xtemplateFuncs")
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("scan %s: %w", dir, err)
+	}
+	dpkg, err := doc.NewFromFiles(fset, fileSlice, filepath.ToSlash(dir), doc.PreserveAST|doc.AllDecls)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("doc %s: %w", dir, err)
 	}
 	return fset, dpkg, funcMapping, nil
 }
 
-func scanFuncMap(files []*ast.File, varName string) map[string]string {
+func scanFuncMap(files []*ast.File, varName string) (map[string]string, error) {
 	mapping := make(map[string]string)
 	for _, f := range files {
 		for _, decl := range f.Decls {
@@ -130,20 +139,23 @@ func scanFuncMap(files []*ast.File, varName string) map[string]string {
 						continue
 					}
 					kLit, ok1 := kv.Key.(*ast.BasicLit)
-					vIdent, ok2 := kv.Value.(*ast.Ident)
-					if !ok1 || !ok2 {
-						continue
+					if !ok1 {
+						return nil, fmt.Errorf("%s entry key must be string literal, got %T", varName, kv.Key)
 					}
 					key, err := strconv.Unquote(kLit.Value)
 					if err != nil {
-						continue
+						return nil, fmt.Errorf("%s unquote key %s: %w", varName, kLit.Value, err)
+					}
+					vIdent, ok2 := kv.Value.(*ast.Ident)
+					if !ok2 {
+						return nil, fmt.Errorf("%s[%q] must reference a named function identifier for doc extraction, got %T", varName, key, kv.Value)
 					}
 					mapping[key] = vIdent.Name
 				}
 			}
 		}
 	}
-	return mapping
+	return mapping, nil
 }
 
 func extractType(fset *token.FileSet, dpkg *doc.Package, name string) (typeInfo, error) {
@@ -218,8 +230,8 @@ func extractRootFuncs(fset *token.FileSet, dpkg *doc.Package, mapping map[string
 	return out, nil
 }
 
-func generateRoot() error {
-	fset, dpkg, files, err := parsePackage(".")
+func generateRoot(repoRoot string, writeSink func(path string, src []byte) error) error {
+	fset, dpkg, files, err := parsePackage(repoRoot)
 	if err != nil {
 		return err
 	}
@@ -244,6 +256,14 @@ func generateRoot() error {
 		if err != nil {
 			return err
 		}
+		// DotX.Template's leading `base` parameter is injected at parse time by
+		// RewriteRelativeTemplates; template authors write .X.Template "name" dot.
+		if b.valueType == "DotX" {
+			if m, ok := ti.Members["Template"]; ok {
+				m.Signature = "Template(name string, dot any) (template.HTML, error)"
+				ti.Members["Template"] = m
+			}
+		}
 		fmt.Fprintf(&buf, "func (%s) Docs() PluginDocs {\n\treturn PluginDocs{\n", b.providerType)
 		fmt.Fprintf(&buf, "\t\tDoc: %s,\n", strconv.Quote(ti.Doc))
 		writeMembersMap(&buf, "Members", "MemberDoc", ti.Members)
@@ -262,11 +282,12 @@ func generateRoot() error {
 	}
 	buf.WriteString("\t}\n}\n")
 
-	return writeFormatted("docs_gen.go", buf.Bytes())
+	return writeFormatted(filepath.Join(repoRoot, "docs_gen.go"), buf.Bytes(), writeSink)
 }
 
-func generateProvider(t providerTarget) error {
-	fset, dpkg, _, err := parsePackage(t.dir)
+func generateProvider(repoRoot string, t providerTarget, writeSink func(path string, src []byte) error) error {
+	pkgDir := filepath.Join(repoRoot, filepath.FromSlash(t.dir))
+	fset, dpkg, _, err := parsePackage(pkgDir)
 	if err != nil {
 		return err
 	}
@@ -297,10 +318,16 @@ func generateProvider(t providerTarget) error {
 		buf.WriteString("\tif p.Writable {\n\t\treturn xtemplate.PluginDocs{\n")
 		fmt.Fprintf(&buf, "\t\t\tDoc: %s,\n", strconv.Quote(rwDoc))
 		writeMembersMap(&buf, "Members", "xtemplate.MemberDoc", merged)
+		if len(t.metaDocs) > 0 {
+			writeMembersMap(&buf, "Meta", "xtemplate.MemberDoc", t.metaDocs)
+		}
 		buf.WriteString("\t\t}\n\t}\n")
 		buf.WriteString("\treturn xtemplate.PluginDocs{\n")
 		fmt.Fprintf(&buf, "\t\tDoc: %s,\n", strconv.Quote(base.Doc))
 		writeMembersMap(&buf, "Members", "xtemplate.MemberDoc", base.Members)
+		if len(t.metaDocs) > 0 {
+			writeMembersMap(&buf, "Meta", "xtemplate.MemberDoc", t.metaDocs)
+		}
 		buf.WriteString("\t}\n}\n")
 	} else {
 		fmt.Fprintf(&buf, "// Docs returns template-facing documentation for %s.\n", t.configType)
@@ -314,7 +341,7 @@ func generateProvider(t providerTarget) error {
 		buf.WriteString("\t}\n}\n")
 	}
 
-	return writeFormatted(filepath.Join(t.dir, "docs_gen.go"), buf.Bytes())
+	return writeFormatted(filepath.Join(pkgDir, "docs_gen.go"), buf.Bytes(), writeSink)
 }
 
 func writeMembersMap(buf *bytes.Buffer, fieldName, elemType string, members map[string]memberInfo) {
@@ -347,10 +374,10 @@ func cleanDoc(s string) string {
 	return strings.TrimSpace(s)
 }
 
-func writeFormatted(path string, src []byte) error {
+func writeFormatted(path string, src []byte, writeSink func(path string, src []byte) error) error {
 	formatted, err := format.Source(src)
 	if err != nil {
 		return fmt.Errorf("format %s: %w\n%s", path, err, src)
 	}
-	return os.WriteFile(path, formatted, 0o644)
+	return writeSink(path, formatted)
 }

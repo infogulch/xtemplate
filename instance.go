@@ -98,6 +98,11 @@ func (config Config) Check() error {
 	config.cloneSlices()
 	noMinify := false
 	config.Minify = &noMinify
+	for _, encoding := range config.Precompress {
+		if _, ok := encodingExts[encoding]; !ok {
+			return errors.Join(fmt.Errorf("unsupported encoding: %s", encoding), onCloseFunc(&config.onClose)())
+		}
+	}
 	config.Precompress = nil
 
 	if config.TemplateFS == nil {

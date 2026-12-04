@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"html/template"
 	"maps"
+	"net/http"
+	"slices"
 
 	"github.com/go-sprout/sprout/sprigin"
 	"github.com/infogulch/xtemplate/internal/analyze"
@@ -38,7 +40,32 @@ func analyzeConfig(raw any) (_ *analyze.Analysis, err error) {
 	config.cloneSlices()
 	noMinify := false
 	config.Minify = &noMinify
+	var configDiags []analyze.Diagnostic
+	for _, encoding := range config.Precompress {
+		if _, ok := encodingExts[encoding]; !ok {
+			configDiags = append(configDiags, analyze.Diagnostic{
+				Message: fmt.Sprintf("unsupported encoding: %s", encoding),
+			})
+		}
+	}
 	config.Precompress = nil
+	if !config.CrossOrigin.Disabled {
+		cop := http.NewCrossOriginProtection()
+		for _, origin := range config.CrossOrigin.TrustedOrigins {
+			if copErr := cop.AddTrustedOrigin(origin); copErr != nil {
+				configDiags = append(configDiags, analyze.Diagnostic{
+					Message: fmt.Sprintf("xtemplate: invalid trusted origin %q: %v", origin, copErr),
+				})
+			}
+		}
+		for _, pattern := range config.CrossOrigin.InsecureBypassPatterns {
+			if copErr := catch("invalid insecure bypass pattern", func() { cop.AddInsecureBypassPattern(pattern) }); copErr != nil {
+				configDiags = append(configDiags, analyze.Diagnostic{
+					Message: fmt.Sprintf("xtemplate: invalid insecure bypass pattern %q: %v", pattern, copErr),
+				})
+			}
+		}
+	}
 
 	origOnCloseLen := len(config.onClose)
 	defer func() {
@@ -150,11 +177,11 @@ func analyzeConfig(raw any) (_ *analyze.Analysis, err error) {
 		recordDocs(p)
 	}
 
-	bufferDot, err := makeDot(append([]DotProvider{dcInstance, dcReq, dcVars, dcResp}, dotProviders...))
+	bufferDot, err := makeDot(slices.Concat([]DotProvider{dcInstance, dcReq, dcVars}, dotProviders, []DotProvider{dcResp}))
 	if err != nil {
 		return nil, err
 	}
-	flusherDot, err := makeDot(append([]DotProvider{dcInstance, dcReq, dcVars, dcFlush}, dotProviders...))
+	flusherDot, err := makeDot(slices.Concat([]DotProvider{dcInstance, dcReq, dcVars}, dotProviders, []DotProvider{dcFlush}))
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +196,7 @@ func analyzeConfig(raw any) (_ *analyze.Analysis, err error) {
 		extraPatterns[i] = r.Pattern
 	}
 
-	return analyze.Workspace(analyze.WorkspaceInput{
+	res, err := analyze.Workspace(analyze.WorkspaceInput{
 		TemplateFS:        config.TemplateFS,
 		TemplateExtension: config.TemplateExtension,
 		LDelim:            config.LDelim,
@@ -202,6 +229,13 @@ func analyzeConfig(raw any) (_ *analyze.Analysis, err error) {
 			return claimed, errs
 		},
 	})
+	if err != nil {
+		return nil, err
+	}
+	if len(configDiags) > 0 {
+		res.Diagnostics = append(configDiags, res.Diagnostics...)
+	}
+	return res, nil
 }
 
 func toAnalyzePluginDocs(pd PluginDocs) analyze.PluginDocs {

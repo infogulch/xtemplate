@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"syscall"
@@ -47,8 +49,12 @@ func (a *Config) logLevel() slog.Level {
 
 // SetDefaults sets the default values for this Config.
 func (a *Config) SetDefaults() *Config {
+	return a.setDefaultsWith(os.Stdout)
+}
+
+func (a *Config) setDefaultsWith(logOut io.Writer) *Config {
 	a.Listen = defaultListenAddress
-	a.Logger = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: a.logLevel()}))
+	a.Logger = slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: a.logLevel()}))
 	a.Config.SetDefaults()
 	return a
 }
@@ -168,7 +174,7 @@ func Check(args []string, overrides ...xtemplate.Option) error {
 		extra = append(extra, xtemplate.WithTemplateDir(args[0]))
 		args = args[1:]
 	}
-	config, err := LoadConfig(args)
+	config, err := loadConfig(args, "", io.Discard, os.Stdout, true)
 	if err != nil {
 		return err
 	}
@@ -179,24 +185,30 @@ func Check(args []string, overrides ...xtemplate.Option) error {
 	return config.Check()
 }
 
+var errHelpOrVersion = errors.New("help or version printed")
+
 // LoadConfig merges configuration: CLI flags > inline JSON > files > defaults.
 // Pipeline: defaults → pass0 bootstrap → merge JSON → materialize controller
 // (CLI type > JSON > default) → parse CLI (help/version exit via go-arg) →
 // finalize. Pass nil for os.Args[1:].
 func LoadConfig(args []string) (*Config, error) {
+	return loadConfig(args, "", os.Stdout, os.Stdout, true)
+}
+
+func loadConfig(args []string, baseDir string, logOut, helpOut io.Writer, exitOnHelp bool) (*Config, error) {
 	if args == nil {
 		args = os.Args[1:]
 	}
 
 	config := &Config{}
-	config.SetDefaults()
+	config.setDefaultsWith(logOut)
 
 	p0, err := scanPass0(args)
 	if err != nil {
 		return config, err
 	}
 
-	if err := mergeJSON(config, p0.configFiles, p0.configs); err != nil {
+	if err := mergeJSON(config, p0.configFiles, p0.configs, baseDir); err != nil {
 		return config, err
 	}
 
@@ -206,11 +218,11 @@ func LoadConfig(args []string) (*Config, error) {
 		return config, err
 	}
 
-	if err := parseCLI(config, config.Controller, args); err != nil {
+	if err := parseCLI(config, config.Controller, args, helpOut, exitOnHelp); err != nil {
 		return config, err
 	}
 
-	finalize(config, effectiveType)
+	finalize(config, effectiveType, logOut)
 	return config, nil
 }
 
@@ -272,7 +284,7 @@ func flagValues(args []string, names ...string) ([]string, error) {
 }
 
 // mergeJSON applies config files then inline fragments in order. Later sources win.
-func mergeJSON(config *Config, configFiles, configs []string) error {
+func mergeJSON(config *Config, configFiles, configs []string, baseDir string) error {
 	apply := func(data []byte, origin string) error {
 		if err := json.Unmarshal(data, config); err != nil {
 			return fmt.Errorf("%s: %w", origin, err)
@@ -280,7 +292,8 @@ func mergeJSON(config *Config, configFiles, configs []string) error {
 		return nil
 	}
 	for _, name := range configFiles {
-		data, err := os.ReadFile(name)
+		path := resolveRelativeFile(name, baseDir)
+		data, err := os.ReadFile(path)
 		if err != nil {
 			return fmt.Errorf("failed to read config file %q: %w", name, err)
 		}
@@ -296,10 +309,20 @@ func mergeJSON(config *Config, configFiles, configs []string) error {
 	return nil
 }
 
+func resolveRelativeFile(name, baseDir string) string {
+	if baseDir == "" || filepath.IsAbs(name) || fileExists(name) {
+		return name
+	}
+	if cand := filepath.Join(baseDir, name); fileExists(cand) {
+		return cand
+	}
+	return name
+}
+
 // parseCLI binds argv into app config and the already-materialized controller.
 // typeFlag absorbs --controller-type so go-arg does not reject it.
-// --help / --version print and exit like arg.MustParse; other errors are returned.
-func parseCLI(config *Config, controller xtemplate.Controller, args []string) error {
+// --help / --version print to helpOut and either exit (exitOnHelp) or return errHelpOrVersion.
+func parseCLI(config *Config, controller xtemplate.Controller, args []string, helpOut io.Writer, exitOnHelp bool) error {
 	var typeFlag controllerTypeFlag
 	parser, err := arg.NewParser(arg.Config{}, config, controller, &typeFlag)
 	if err != nil {
@@ -307,13 +330,17 @@ func parseCLI(config *Config, controller xtemplate.Controller, args []string) er
 	}
 	switch err := parser.Parse(args); {
 	case errors.Is(err, arg.ErrHelp):
-		parser.WriteHelp(os.Stdout)
-		os.Exit(0)
-		return nil
+		parser.WriteHelp(helpOut)
+		if exitOnHelp {
+			os.Exit(0)
+		}
+		return errHelpOrVersion
 	case errors.Is(err, arg.ErrVersion):
-		_, _ = fmt.Fprintln(os.Stdout, config.Version())
-		os.Exit(0)
-		return nil
+		_, _ = fmt.Fprintln(helpOut, config.Version())
+		if exitOnHelp {
+			os.Exit(0)
+		}
+		return errHelpOrVersion
 	case err != nil:
 		return fmt.Errorf("failed to parse cli flags: %w", err)
 	}
@@ -321,8 +348,8 @@ func parseCLI(config *Config, controller xtemplate.Controller, args []string) er
 }
 
 // finalize rebuilds the logger after flags/JSON so --log-level applies.
-func finalize(config *Config, effectiveType string) {
-	config.Logger = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: config.logLevel()}))
+func finalize(config *Config, effectiveType string, logOut io.Writer) {
+	config.Logger = slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: config.logLevel()}))
 	config.Logger.Debug("loaded configuration", slog.String("controller_type", effectiveType), slog.Any("listen", config.Listen))
 }
 

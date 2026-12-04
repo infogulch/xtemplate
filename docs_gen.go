@@ -8,7 +8,7 @@ func (dotXProvider) Docs() PluginDocs {
 		Members: map[string]MemberDoc{
 			"Func":           {Signature: "Func(name string) any", Doc: "Func returns a function by name to call manually. Can be used in combination\nwith the call and try funcs."},
 			"StaticFileHash": {Signature: "StaticFileHash(urlpath string) (string, error)", Doc: "StaticFileHash returns the sha-384 hash of the named asset file to be used\nfor integrity or caching behavior."},
-			"Template":       {Signature: "Template(base, name string, dot any) (template.HTML, error)", Doc: "Template invokes the named template with the given dot value, returning the\nresult as an HTML string.\n\nRelative paths prefixed with \"./\" or \"../\" resolve against base (the caller's\ntemplate file path). Template calls to .X.Template, $.X.Template, and\ntry .X \"Template\" automatically prepend the current file path as base at\nparse time, so templates write {{.X.Template \"name\" .}}."},
+			"Template":       {Signature: "Template(name string, dot any) (template.HTML, error)", Doc: "Template invokes the named template with the given dot value, returning the\nresult as an HTML string.\n\nRelative paths prefixed with \"./\" or \"../\" resolve against base (the caller's\ntemplate file path). Template calls to .X.Template, $.X.Template, and\ntry .X \"Template\" automatically prepend the current file path as base at\nparse time, so templates write {{.X.Template \"name\" .}}."},
 		},
 	}
 }

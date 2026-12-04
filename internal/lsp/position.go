@@ -40,10 +40,11 @@ func (li *lineIndex) offsetToPos(offset int) Position {
 	utf16Col := 0
 	for i := start; i < offset; {
 		r, size := utf8.DecodeRuneInString(li.content[i:offset])
-		utf16Col += utf16.RuneLen(r)
-		if utf16.RuneLen(r) < 0 {
-			utf16Col++
+		n := utf16.RuneLen(r)
+		if n < 0 {
+			n = 1
 		}
+		utf16Col += n
 		i += size
 	}
 	return Position{Line: line, Character: utf16Col}

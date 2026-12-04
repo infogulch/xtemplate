@@ -442,3 +442,61 @@ func TestLoadConfig_ShortInlineFlagsAndServe(t *testing.T) {
 		t.Fatalf("Serve returned %v, want nil", err)
 	}
 }
+
+type blockingReader struct{}
+
+func (blockingReader) Read([]byte) (int, error) {
+	panic("LSP preflight flags should not read from stdin")
+}
+
+func TestLSP_PreflightFlagsAndWorkspaceConfigResolution(t *testing.T) {
+	var out bytes.Buffer
+	if err := LSP([]string{"--help"}, blockingReader{}, &out); err != nil {
+		t.Fatalf("LSP(--help): %v", err)
+	}
+	if !strings.Contains(out.String(), "Usage:") {
+		t.Fatalf("expected help output, got %q", out.String())
+	}
+
+	out.Reset()
+	if err := LSP([]string{"--version"}, blockingReader{}, &out); err != nil {
+		t.Fatalf("LSP(--version): %v", err)
+	}
+	if strings.TrimSpace(out.String()) == "" {
+		t.Fatal("expected non-empty version output")
+	}
+
+	if err := LSP([]string{"--no-such-flag"}, blockingReader{}, &out); err == nil {
+		t.Fatal("expected error for unknown flag in LSP")
+	}
+
+	// Relative -f resolved against workspaceRoot (with debug log_level: -8 not polluting stdout).
+	ws := t.TempDir()
+	sub := filepath.Join(ws, "sub")
+	if err := os.MkdirAll(filepath.Join(sub, "templates"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "config.json"), []byte(`{"log_level":-8,"template_extension":".tmpl"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, tplDir, err := loadLSPConfig(ws, "", []string{"-f", "sub/config.json"}, nil)
+	if err != nil {
+		t.Fatalf("loadLSPConfig relative -f: %v", err)
+	}
+	if cfg.TemplateExtension != ".tmpl" || tplDir != filepath.Join(sub, "templates") {
+		t.Fatalf("cfg.TemplateExtension=%q tplDir=%q", cfg.TemplateExtension, tplDir)
+	}
+
+	// Bare workspaceRoot without templates/ subdir falls back to workspaceRoot.
+	bareWS := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bareWS, "index.html"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, bareTplDir, err := loadLSPConfig(bareWS, "", nil, nil)
+	if err != nil {
+		t.Fatalf("loadLSPConfig bare workspace: %v", err)
+	}
+	if bareTplDir != bareWS {
+		t.Fatalf("bareTplDir = %q, want %q", bareTplDir, bareWS)
+	}
+}
