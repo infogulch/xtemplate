@@ -1,2 +1,3 @@
 # sqlite database created at runtime
 *.sqlite
+*.sqlite-*

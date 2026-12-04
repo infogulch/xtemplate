@@ -1,5 +1,9 @@
+.git
 go.work*
 dist
+docs
+examples
+*_test.go
 Dockerfile
 .dockerignore
 .gitignore

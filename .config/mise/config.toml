@@ -7,10 +7,10 @@
 
 [tools]
 go = "1.26"
-hurl = "latest"
-"aqua:nushell/nushell" = "latest"
+hurl = "8.0.1"
+"aqua:nushell/nushell" = "0.113.1"
 golangci-lint = "v2.15.0"
-"go:github.com/caddyserver/xcaddy/cmd/xcaddy" = "latest"
+"go:github.com/caddyserver/xcaddy/cmd/xcaddy" = "0.4.6"
 
 # Align Go module/build paths on local dev and CI (Windows uses USERPROFILE).
 [env]

@@ -30,9 +30,9 @@ start() {
     (
         cd "$root/examples/$name" || exit 1
         if [ -n "$cfg" ]; then
-            exec "$bin" --config-file config.json --listen ":$port"
+            exec "$bin" --config-file config.json --listen "127.0.0.1:$port"
         else
-            exec "$bin" --listen ":$port"
+            exec "$bin" --listen "127.0.0.1:$port"
         fi
     ) >"$logs/$name.log" 2>&1 &
     pids+=($!)
