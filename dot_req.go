@@ -7,18 +7,29 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"sync"
 )
+
+var dotReqPool = sync.Pool{
+	New: func() any { return &DotReq{} },
+}
 
 type dotReqProvider struct{}
 
 func (dotReqProvider) FieldName() string { return "Req" }
 func (dotReqProvider) Prototype() any    { return &DotReq{} }
 func (dotReqProvider) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return &DotReq{r}, nil
+	dr := dotReqPool.Get().(*DotReq)
+	dr.Request = r
+	return dr, nil
 }
 func (dotReqProvider) Finalize(v any, err error) error {
-	if r, ok := v.(*DotReq); ok && r != nil && r.Request != nil && r.MultipartForm != nil {
-		_ = r.MultipartForm.RemoveAll()
+	if r, ok := v.(*DotReq); ok && r != nil {
+		if r.Request != nil && r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+		r.Request = nil
+		dotReqPool.Put(r)
 	}
 	return err
 }

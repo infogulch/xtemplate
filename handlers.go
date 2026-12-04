@@ -61,7 +61,7 @@ func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.Ha
 			}
 		}()
 
-		err = tmpl.Execute(buf, *dot)
+		err = tmpl.Execute(buf, dot.boxed)
 
 		cleaned = true
 		if err = server.bufferDot.cleanup(dot, err); err != nil {
@@ -117,7 +117,7 @@ func flushingTemplateHandler(server *Instance, tmpl *template.Template) http.Han
 			}
 		}()
 
-		err = tmpl.Execute(w, *dot)
+		err = tmpl.Execute(w, dot.boxed)
 
 		cleaned = true
 		if err = server.flusherDot.cleanup(dot, err); err != nil {

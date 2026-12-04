@@ -462,7 +462,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 		})
 		initCtx := context.WithValue(build.config.Ctx, loggerKey, build.config.Logger)
 		buf := new(bytes.Buffer)
-		makeDot := func() (*reflect.Value, error) {
+		makeDot := func() (*pooledDot, error) {
 			w := httptest.NewRecorder()
 			r := httptest.NewRequestWithContext(initCtx, http.MethodGet, "/", nil)
 			r, _ = attachRenderBuf(r, buf)
@@ -475,7 +475,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 			if err != nil {
 				return nil, fmt.Errorf("failed to initialize dot value: %w", err)
 			}
-			err = tmpl.Execute(buf, *val)
+			err = tmpl.Execute(buf, val.boxed)
 			if err = cleanup(val, err); err != nil {
 				return nil, fmt.Errorf("initialization template '%s' failed: %w", tmpl.Name(), err)
 			}

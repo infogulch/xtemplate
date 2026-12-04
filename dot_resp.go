@@ -12,13 +12,14 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
 // Default media types for rendered and RespondWith responses.
 const (
-	htmlUTF8ContentType   = "text/html; charset=utf-8"
-	plainUTF8ContentType  = "text/plain; charset=utf-8"
+	htmlUTF8ContentType    = "text/html; charset=utf-8"
+	plainUTF8ContentType   = "text/plain; charset=utf-8"
 	octetStreamContentType = "application/octet-stream"
 )
 
@@ -29,6 +30,26 @@ const (
 // write the template buffer or call http.Error.
 var errResponseServed = errors.New("response already served")
 
+var dotRespPool = sync.Pool{
+	New: func() any {
+		return &DotResp{Header: make(http.Header, 4), pooled: true}
+	},
+}
+
+func putDotResp(d *DotResp) {
+	if !d.pooled {
+		return
+	}
+	hdr := d.Header
+	if hdr == nil || len(hdr) > 32 {
+		hdr = make(http.Header, 4)
+	} else {
+		clear(hdr)
+	}
+	*d = DotResp{Header: hdr, pooled: true}
+	dotRespPool.Put(d)
+}
+
 type dotRespProvider struct{}
 
 func (dotRespProvider) FieldName() string { return "Resp" }
@@ -36,27 +57,28 @@ func (dotRespProvider) Prototype() any {
 	return &DotResp{Header: make(http.Header)}
 }
 func (dotRespProvider) Value(w http.ResponseWriter, r *http.Request) (any, error) {
-	var hdr, initial http.Header
+	d := dotRespPool.Get().(*DotResp)
 	if w != nil {
-		initial = w.Header().Clone()
-		hdr = w.Header().Clone()
-	} else {
-		hdr = make(http.Header)
+		if wh := w.Header(); len(wh) > 0 {
+			d.initial = wh.Clone()
+			for k, vals := range wh {
+				d.Header[k] = slices.Clone(vals)
+			}
+		}
 	}
-	var st *requestState
 	if r != nil {
-		st, _ = r.Context().Value(requestStateKey{}).(*requestState)
+		d.state, _ = r.Context().Value(requestStateKey{}).(*requestState)
 	}
-	return &DotResp{
-		Header:  hdr,
-		initial: initial,
-		state:   st,
-		status:  http.StatusOK,
-		w:       w, r: r,
-	}, nil
+	d.status = http.StatusOK
+	d.w = w
+	d.r = r
+	return d, nil
 }
 
 func syncResponseHeaders(dst, current, initial http.Header) {
+	if len(initial) == 0 && len(current) == 0 {
+		return
+	}
 	for k := range initial {
 		if _, ok := current[k]; !ok {
 			delete(dst, k)
@@ -69,6 +91,7 @@ func syncResponseHeaders(dst, current, initial http.Header) {
 
 func (dotRespProvider) Finalize(v any, err error) error {
 	d := v.(*DotResp)
+	defer putDotResp(d)
 	if d.served {
 		// ServeContent already wrote the full response (including WriteHeader).
 		// Do not write headers or status again, but log any downstream finalize error.
@@ -214,6 +237,9 @@ type DotResp struct {
 	initial http.Header
 	state   *requestState
 	status  int
+	// pooled is true when this DotResp came from dotRespPool and should be
+	// returned in Finalize.
+	pooled bool
 	// served is true when ServeContent already wrote the full response to w.
 	served bool
 	// replace is true when RespondWith should commit status+body in Finalize
