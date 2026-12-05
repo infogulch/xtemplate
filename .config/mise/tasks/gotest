@@ -1,8 +1,0 @@
-#!/usr/bin/env nu
-#MISE description="Run Go unit tests with the race detector"
-use ../lib.nu *
-cd $env.ROOT
-
-let cover = ($env.DIST_DIR | path join cover.out)
-^go test -race $"-coverprofile=($cover)" ./...
-^go tool cover $"-func=($cover)" | lines | last

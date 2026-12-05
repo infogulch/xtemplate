@@ -12,36 +12,13 @@ permissions:
 
 jobs:
   build:
-    # Pin ubuntu-24.04 until upstream hurl ships a Linux binary compatible with
-    # Ubuntu 26.04's libxml2.so.16 (hurl 8.1.0 dynamically links libxml2.so.2;
-    # see Orange-OpenSource/hurl#5426).
+    # Pin ubuntu-24.04 until hurl supports Ubuntu 26.04's libxml2.so.16 (Orange-OpenSource/hurl#5426).
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-        with:
-          # Full history + tags so `git describe` can derive the version.
-          fetch-depth: 0
-
-      # Installs tools pinned by mise, from cache if available. Also exports
-      # project [env] (notably GOPATH=~/.local/go) into GITHUB_ENV so Go and the
-      # prebuild cache paths agree.
-      - uses: jdx/mise-action@v4
-
-      # prebuild exports the Docker BuildKit layer cache via `--cache-to
-      # type=local`, which requires the containerd image store.
-      # GitHub runners ship with it disabled, so enable it before any build. This
-      # keeps the default driver (images still load into the store for
-      # `docker run`/`docker push`), unlike switching to a docker-container builder.
-      - name: Enable containerd image store
-        run: |
-          echo '{ "features": { "containerd-snapshotter": true } }' | sudo tee /etc/docker/daemon.json
-          sudo systemctl restart docker
-
-      - name: Save/restore prebuild cache
-        uses: ./.github/actions/ci-cache
-
+        with: { fetch-depth: 0 } # full history + tags for `git describe`
+      - uses: ./.github/actions/ci-cache
       - run: mise run ci
-
       - name: Archive test results
         uses: actions/upload-artifact@v7
         if: always()
@@ -50,40 +27,27 @@ jobs:
           path: |
             dist/**/*.log
             dist/**/report/
-
       - uses: infogulch/upload-zip-artifacts@v1
-        with:
-          path: "dist/*.zip"
-
+        with: { path: "dist/*.zip" }
       - name: Upload release archives
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v7
-        with:
-          name: release-dist
-          path: "dist/*.zip"
+        with: { name: release-dist, path: "dist/*.zip" }
 
-  # Run the native test suite (lint, go test -race, CLI, Caddy, and all examples)
-  # across all other supported platforms (linux/arm64, darwin/arm64, windows/amd64).
   test-platforms:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04-arm
-            name: linux-arm64
-          - os: macos-latest
-            name: darwin-arm64
-          - os: windows-latest
-            name: windows-amd64
+          - { os: ubuntu-24.04-arm, name: linux-arm64 }
+          - { os: macos-latest, name: darwin-arm64 }
+          - { os: windows-latest, name: windows-amd64 }
     name: test (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
+        with: { fetch-depth: 0 }
       - uses: jdx/mise-action@v4
-
       - name: Cache Go build and modules
         uses: actions/cache@v5
         with:
@@ -93,12 +57,8 @@ jobs:
             ~/AppData/Local/go-build
             ~/.local/go/pkg/mod
           key: go-${{ matrix.name }}-${{ hashFiles('go.mod', 'go.sum') }}
-          restore-keys: |
-            go-${{ matrix.name }}-
-
-      - name: Run native test suite
-        run: mise run test-native
-
+          restore-keys: go-${{ matrix.name }}-
+      - run: mise run test-native
       - name: Archive test results
         uses: actions/upload-artifact@v7
         if: failure()
@@ -116,50 +76,25 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - uses: jdx/mise-action@v4
-
-      - name: Enable containerd image store
-        run: |
-          echo '{ "features": { "containerd-snapshotter": true } }' | sudo tee /etc/docker/daemon.json
-          sudo systemctl restart docker
-
-      - name: Restore prebuild cache
-        uses: ./.github/actions/ci-cache
-
-      - name: Check Docker Hub secret
-        id: dockerhub_secret
+        with: { fetch-depth: 0 }
+      - uses: ./.github/actions/ci-cache
+      - id: dockerhub
         env:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          if [ -n "$DOCKERHUB_TOKEN" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::DOCKERHUB_TOKEN is not configured; skipping Docker Hub push"
-            echo "available=false" >> "$GITHUB_OUTPUT"
-          fi
-
+          [ -n "$DOCKERHUB_TOKEN" ] && echo "ok=1" >> "$GITHUB_OUTPUT" || echo "::warning::DOCKERHUB_TOKEN is not configured; skipping Docker Hub push"
       - name: Login to Docker Hub
-        if: steps.dockerhub_secret.outputs.available == 'true'
+        if: steps.dockerhub.outputs.ok == '1'
         uses: docker/login-action@v4
         with:
           username: ${{ github.repository_owner }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-
       - name: Build and push Docker image
-        if: steps.dockerhub_secret.outputs.available == 'true'
-        run: |
-          mise run build-docker
-          mise run push-docker
-
+        if: steps.dockerhub.outputs.ok == '1'
+        run: mise run build-docker && mise run push-docker
       - name: Download release archives
         uses: actions/download-artifact@v5
-        with:
-          name: release-dist
-          path: dist
-
+        with: { name: release-dist, path: dist }
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:

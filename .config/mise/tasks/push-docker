@@ -1,8 +1,0 @@
-#!/usr/bin/env nu
-#MISE description="Push the xtemplate Docker image tags (run after build-docker)"
-use ../lib.nu *
-cd $env.ROOT
-
-for tag in (xt-image-tags) {
-    ^docker push $tag
-}

@@ -1,6 +1,0 @@
-#!/usr/bin/env nu
-#MISE description="Run the dotprovider example (http://localhost:9006)"
-#MISE depends=["build-example-dotprovider"]
-use ../lib.nu *
-cd ($env.ROOT | path join examples dotprovider)
-^(xt-bin example-dotprovider) --config-file config.json --listen 127.0.0.1:9006

@@ -1,5 +1,0 @@
-#!/usr/bin/env nu
-#MISE description="Run the embedded example (http://localhost:9005)"
-#MISE depends=["build-example-embedded"]
-use ../lib.nu *
-^(xt-bin example-embedded) --listen 127.0.0.1:9005

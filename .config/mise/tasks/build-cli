@@ -1,8 +1,0 @@
-#!/usr/bin/env nu
-#MISE description="Build the xtemplate CLI binary into dist/"
-use ../lib.nu *
-cd $env.ROOT
-
-# Use the default buildmode so the build reuses the prebuild cache on every
-# platform (forcing -buildmode=exe defeats it on darwin; see the dist task).
-^go build -ldflags (xt-ldflags) -o (xt-bin xtemplate) ./cmd/xtemplate

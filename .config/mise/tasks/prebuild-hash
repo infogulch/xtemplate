@@ -1,6 +1,0 @@
-#!/usr/bin/env nu
-#MISE description="Print content hash of go version + go.mod+go.sum for cache keys"
-use ../lib.nu *
-cd $env.ROOT
-
-xt-prebuild-hash
