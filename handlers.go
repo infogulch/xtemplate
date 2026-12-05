@@ -34,18 +34,19 @@ func putBuf(buf *bytes.Buffer) {
 
 func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		log := Logger(r.Context())
-
 		buf := bufPool.Get().(*bytes.Buffer)
 		buf.Reset()
-		defer putBuf(buf)
 		// Finalize calls WriteHeader before buf is written. Attach render state to
 		// the request first so commit and Finalizer plugins can inspect buf/status.
-		r = requestWithRenderState(r, buf)
+		r, st := attachRenderBuf(r, buf)
+		defer func() {
+			st.renderBuf = nil
+			putBuf(buf)
+		}()
 
 		dot, err := server.bufferDot.value(w, r)
 		if err != nil {
-			log.Error("failed to initialize dot value", slog.Any("error", err))
+			Logger(r.Context()).Error("failed to initialize dot value", slog.Any("error", err))
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return
 		}
@@ -60,7 +61,7 @@ func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.Ha
 			}
 		}()
 
-		err = tmpl.Execute(buf, *dot)
+		err = tmpl.Execute(buf, dot.boxed)
 
 		cleaned = true
 		if err = server.bufferDot.cleanup(dot, err); err != nil {
@@ -72,10 +73,10 @@ func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.Ha
 			var es StatusError
 			if errors.As(err, &es) {
 				// Finalize already applied the intended status; do not overwrite with 500.
-				log.Warn("template returned error status", slog.Int("status", int(es)), slog.Any("error", err))
+				Logger(r.Context()).Warn("template returned error status", slog.Int("status", int(es)), slog.Any("error", err))
 				return
 			}
-			log.Warn("error executing template", slog.Any("error", err))
+			Logger(r.Context()).Warn("error executing template", slog.Any("error", err))
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return
 		}
@@ -86,8 +87,6 @@ func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.Ha
 
 func flushingTemplateHandler(server *Instance, tmpl *template.Template) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		log := Logger(r.Context())
-
 		// SSE routes only serve text/event-stream. Negotiate Accept (RFC 7231):
 		// require an explicit text/event-stream entry with q > 0. Do not treat
 		// missing Accept or */* as enough — that would turn browser navigations
@@ -103,7 +102,7 @@ func flushingTemplateHandler(server *Instance, tmpl *template.Template) http.Han
 
 		dot, err := server.flusherDot.value(w, r)
 		if err != nil {
-			log.Error("failed to initialize dot value", slog.Any("error", err))
+			Logger(r.Context()).Error("failed to initialize dot value", slog.Any("error", err))
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return
 		}
@@ -118,7 +117,7 @@ func flushingTemplateHandler(server *Instance, tmpl *template.Template) http.Han
 			}
 		}()
 
-		err = tmpl.Execute(w, *dot)
+		err = tmpl.Execute(w, dot.boxed)
 
 		cleaned = true
 		if err = server.flusherDot.cleanup(dot, err); err != nil {
@@ -127,9 +126,9 @@ func flushingTemplateHandler(server *Instance, tmpl *template.Template) http.Han
 			// after Content-Type is set; log only.
 			var es StatusError
 			if errors.As(err, &es) {
-				log.Info("SSE template returned error status after stream start", slog.Int("status", int(es)), slog.Any("error", err))
+				Logger(r.Context()).Info("SSE template returned error status after stream start", slog.Int("status", int(es)), slog.Any("error", err))
 			} else {
-				log.Info("error executing template", slog.Any("error", err))
+				Logger(r.Context()).Info("error executing template", slog.Any("error", err))
 			}
 			return
 		}
@@ -138,22 +137,23 @@ func flushingTemplateHandler(server *Instance, tmpl *template.Template) http.Han
 
 func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		log := Logger(r.Context())
-
 		urlpath := path.Clean(r.URL.Path)
 		if urlpath != fileinfo.identityPath {
 			// should not happen; we only add handlers for existent files
-			log.LogAttrs(r.Context(), slog.LevelWarn, "tried to serve a file that doesn't exist")
+			Logger(r.Context()).LogAttrs(r.Context(), slog.LevelWarn, "tried to serve a file that doesn't exist")
 			http.NotFound(w, r)
 			return
 		}
 
 		// If the request provides a hash, check that it matches. If not, we don't have that file.
-		queryhash := r.URL.Query().Get("hash")
-		if queryhash != "" && queryhash != fileinfo.hash {
-			log.LogAttrs(r.Context(), slog.LevelDebug, "request for file with wrong hash query parameter", slog.String("expected", fileinfo.hash), slog.String("queryhash", queryhash))
-			http.NotFound(w, r)
-			return
+		var queryhash string
+		if r.URL.RawQuery != "" {
+			queryhash = r.URL.Query().Get("hash")
+			if queryhash != "" && queryhash != fileinfo.hash {
+				Logger(r.Context()).LogAttrs(r.Context(), slog.LevelDebug, "request for file with wrong hash query parameter", slog.String("expected", fileinfo.hash), slog.String("queryhash", queryhash))
+				http.NotFound(w, r)
+				return
+			}
 		}
 
 		// negotiate encoding between the client's q value preference and fileinfo.encodings ordering (prefer earlier listed encodings first)
@@ -161,19 +161,21 @@ func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 		if encoding == nil {
 			// The client refused every encoding we can serve (e.g. identity;q=0
 			// with no acceptable alternative); per RFC 7231 respond 406.
-			log.LogAttrs(r.Context(), slog.LevelDebug, "no acceptable encoding for request", slog.Any("error", err))
+			Logger(r.Context()).LogAttrs(r.Context(), slog.LevelDebug, "no acceptable encoding for request", slog.Any("error", err))
 			http.Error(w, "not acceptable", http.StatusNotAcceptable)
 			return
 		}
 		if err != nil {
 			// We still selected an encoding despite an anomaly (e.g. identity missing).
-			log.LogAttrs(r.Context(), slog.LevelWarn, "encoding negotiation anomaly", slog.Any("error", err))
+			Logger(r.Context()).LogAttrs(r.Context(), slog.LevelWarn, "encoding negotiation anomaly", slog.Any("error", err))
 		}
 
-		log.LogAttrs(r.Context(), slog.LevelDebug, "serving file request", slog.String("encoding", encoding.encoding), slog.String("contenttype", fileinfo.contentType))
+		if log := Logger(r.Context()); log.Enabled(r.Context(), slog.LevelDebug) {
+			log.LogAttrs(r.Context(), slog.LevelDebug, "serving file request", slog.String("encoding", encoding.encoding), slog.String("contenttype", fileinfo.contentType))
+		}
 		file, err := fs.Open(encoding.path)
 		if err != nil {
-			log.LogAttrs(r.Context(), slog.LevelWarn, "failed to open file", slog.Any("error", err), slog.String("encoding.path", encoding.path), slog.String("requestpath", r.URL.Path))
+			Logger(r.Context()).LogAttrs(r.Context(), slog.LevelWarn, "failed to open file", slog.Any("error", err), slog.String("encoding.path", encoding.path), slog.String("requestpath", r.URL.Path))
 			http.Error(w, "internal server error", 500)
 			return
 		}
@@ -183,17 +185,13 @@ func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 		{
 			stat, err := file.Stat()
 			if err != nil {
-				log.LogAttrs(r.Context(), slog.LevelError, "error getting stat of file", slog.Any("error", err))
+				Logger(r.Context()).LogAttrs(r.Context(), slog.LevelError, "error getting stat of file", slog.Any("error", err))
 			} else if modtime := stat.ModTime(); !modtime.Equal(encoding.modtime) {
-				log.LogAttrs(r.Context(), slog.LevelWarn, "file maybe modified since loading", slog.Time("expected-modtime", encoding.modtime), slog.Time("actual-modtime", modtime))
+				Logger(r.Context()).LogAttrs(r.Context(), slog.LevelWarn, "file maybe modified since loading", slog.Time("expected-modtime", encoding.modtime), slog.Time("actual-modtime", modtime))
 			}
 		}
 
-		etag := fileinfo.hash
-		if encoding.encoding != "identity" {
-			etag += "-" + encoding.encoding
-		}
-		w.Header().Add("Etag", `"`+etag+`"`)
+		w.Header().Add("Etag", encoding.etag)
 		w.Header().Add("Content-Type", fileinfo.contentType)
 		if encoding.encoding != "identity" {
 			w.Header().Add("Content-Encoding", encoding.encoding)

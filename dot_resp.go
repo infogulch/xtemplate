@@ -12,13 +12,14 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
 // Default media types for rendered and RespondWith responses.
 const (
-	htmlUTF8ContentType   = "text/html; charset=utf-8"
-	plainUTF8ContentType  = "text/plain; charset=utf-8"
+	htmlUTF8ContentType    = "text/html; charset=utf-8"
+	plainUTF8ContentType   = "text/plain; charset=utf-8"
 	octetStreamContentType = "application/octet-stream"
 )
 
@@ -29,6 +30,26 @@ const (
 // write the template buffer or call http.Error.
 var errResponseServed = errors.New("response already served")
 
+var dotRespPool = sync.Pool{
+	New: func() any {
+		return &DotResp{Header: make(http.Header, 4), pooled: true}
+	},
+}
+
+func putDotResp(d *DotResp) {
+	if !d.pooled {
+		return
+	}
+	hdr := d.Header
+	if hdr == nil || len(hdr) > 32 {
+		hdr = make(http.Header, 4)
+	} else {
+		clear(hdr)
+	}
+	*d = DotResp{Header: hdr, pooled: true}
+	dotRespPool.Put(d)
+}
+
 type dotRespProvider struct{}
 
 func (dotRespProvider) FieldName() string { return "Resp" }
@@ -36,28 +57,28 @@ func (dotRespProvider) Prototype() any {
 	return &DotResp{Header: make(http.Header)}
 }
 func (dotRespProvider) Value(w http.ResponseWriter, r *http.Request) (any, error) {
-	var hdr, initial http.Header
+	d := dotRespPool.Get().(*DotResp)
 	if w != nil {
-		initial = w.Header().Clone()
-		hdr = w.Header().Clone()
-	} else {
-		hdr = make(http.Header)
+		if wh := w.Header(); len(wh) > 0 {
+			d.initial = wh.Clone()
+			for k, vals := range wh {
+				d.Header[k] = slices.Clone(vals)
+			}
+		}
 	}
-	var st *renderState
 	if r != nil {
-		st, _ = r.Context().Value(renderStateKey{}).(*renderState)
+		d.state, _ = r.Context().Value(requestStateKey{}).(*requestState)
 	}
-	return &DotResp{
-		Header:  hdr,
-		initial: initial,
-		state:   st,
-		status:  http.StatusOK,
-		w:       w, r: r,
-		log: Logger(r.Context()),
-	}, nil
+	d.status = http.StatusOK
+	d.w = w
+	d.r = r
+	return d, nil
 }
 
 func syncResponseHeaders(dst, current, initial http.Header) {
+	if len(initial) == 0 && len(current) == 0 {
+		return
+	}
 	for k := range initial {
 		if _, ok := current[k]; !ok {
 			delete(dst, k)
@@ -70,11 +91,12 @@ func syncResponseHeaders(dst, current, initial http.Header) {
 
 func (dotRespProvider) Finalize(v any, err error) error {
 	d := v.(*DotResp)
+	defer putDotResp(d)
 	if d.served {
 		// ServeContent already wrote the full response (including WriteHeader).
 		// Do not write headers or status again, but log any downstream finalize error.
-		if err != nil && d.log != nil {
-			d.log.Error("finalize error after ServeContent", slog.Any("error", err))
+		if err != nil {
+			d.logger().Error("finalize error after ServeContent", slog.Any("error", err))
 		}
 		return errResponseServed
 	}
@@ -98,6 +120,16 @@ func (dotRespProvider) Finalize(v any, err error) error {
 		}
 		return errResponseServed
 	}
+	if err == nil {
+		// WriteHeader commits the header map before the handler writes the
+		// buffer. A Content-Type set afterwards is invisible to httptest's
+		// snapshot, and browsers render a missing type as plain text when
+		// X-Content-Type-Options: nosniff is set. Choose the default now.
+		syncResponseHeaders(d.w.Header(), d.Header, d.initial)
+		setDefaultHTMLContentType(d.w.Header(), d.status, d.renderBufLen())
+		d.w.WriteHeader(d.status)
+		return nil
+	}
 	var errSt StatusError
 	if errors.As(err, &errSt) {
 		// Apply intended client status; handler must not overwrite with 500.
@@ -108,14 +140,6 @@ func (dotRespProvider) Finalize(v any, err error) error {
 		}
 		syncResponseHeaders(d.w.Header(), d.Header, d.initial)
 		d.w.WriteHeader(status)
-	} else if err == nil {
-		// WriteHeader commits the header map before the handler writes the
-		// buffer. A Content-Type set afterwards is invisible to httptest's
-		// snapshot, and browsers render a missing type as plain text when
-		// X-Content-Type-Options: nosniff is set. Choose the default now.
-		syncResponseHeaders(d.w.Header(), d.Header, d.initial)
-		setDefaultHTMLContentType(d.w.Header(), d.status, renderBufLen(d.r))
-		d.w.WriteHeader(d.status)
 	}
 	return err
 }
@@ -124,21 +148,21 @@ func validHTTPStatus(status int) bool {
 	return status >= 100 && status <= 999
 }
 
-// renderStateKey carries the buffered handler's render buffer and scheduled
-// HTTP status on the request context so Finalize and [ResponseStatus] can
-// inspect them without reflecting into the pooled dot struct.
-type renderStateKey struct{}
-
-type renderState struct {
-	buf    *bytes.Buffer
-	status int
-}
-
-func requestWithRenderState(r *http.Request, buf *bytes.Buffer) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), renderStateKey{}, &renderState{
-		buf:    buf,
-		status: http.StatusOK,
-	}))
+// attachRenderBuf records the buffered handler's output buffer on the request's
+// requestState (reusing the state attached by Instance.tryServeHTTP so the hot
+// path avoids an extra context.Context wrapper and Request.WithContext copy).
+func attachRenderBuf(r *http.Request, buf *bytes.Buffer) (*http.Request, *requestState) {
+	if st, ok := r.Context().Value(requestStateKey{}).(*requestState); ok && st != nil {
+		st.renderBuf = buf
+		st.renderStatus = http.StatusOK
+		return r, st
+	}
+	st := &requestState{
+		baseCtx:      r.Context(),
+		renderBuf:    buf,
+		renderStatus: http.StatusOK,
+	}
+	return r.WithContext(st), st
 }
 
 // ResponseStatus returns the buffered HTTP status code currently scheduled via
@@ -149,8 +173,8 @@ func ResponseStatus(ctx context.Context) int {
 	if ctx == nil {
 		return http.StatusOK
 	}
-	if st, ok := ctx.Value(renderStateKey{}).(*renderState); ok && st != nil && st.status != 0 {
-		return st.status
+	if st, ok := ctx.Value(requestStateKey{}).(*requestState); ok && st != nil && st.renderStatus != 0 {
+		return st.renderStatus
 	}
 	return http.StatusOK
 }
@@ -158,15 +182,15 @@ func ResponseStatus(ctx context.Context) int {
 // renderBufLen is the trimmed size of the buffered page. Whitespace-only
 // output counts as empty: action-only templates emit newlines between actions
 // but have no representation. Missing buffer (direct Finalize, INIT) is empty.
-func renderBufLen(r *http.Request) int {
-	if r == nil {
+func (d *DotResp) renderBufLen() int {
+	st := d.state
+	if st == nil && d.r != nil {
+		st, _ = d.r.Context().Value(requestStateKey{}).(*requestState)
+	}
+	if st == nil || st.renderBuf == nil {
 		return 0
 	}
-	st, ok := r.Context().Value(renderStateKey{}).(*renderState)
-	if !ok || st == nil || st.buf == nil {
-		return 0
-	}
-	return len(bytes.TrimSpace(st.buf.Bytes()))
+	return len(bytes.TrimSpace(st.renderBuf.Bytes()))
 }
 
 // statusAllowsBody reports whether status may include a message body.
@@ -211,8 +235,11 @@ var (
 type DotResp struct {
 	http.Header
 	initial http.Header
-	state   *renderState
+	state   *requestState
 	status  int
+	// pooled is true when this DotResp came from dotRespPool and should be
+	// returned in Finalize.
+	pooled bool
 	// served is true when ServeContent already wrote the full response to w.
 	served bool
 	// replace is true when RespondWith should commit status+body in Finalize
@@ -226,10 +253,20 @@ type DotResp struct {
 	log         *slog.Logger
 }
 
+func (d *DotResp) logger() *slog.Logger {
+	if d.log != nil {
+		return d.log
+	}
+	if d.r != nil {
+		return Logger(d.r.Context())
+	}
+	return slog.Default()
+}
+
 func (d *DotResp) setStatus(status int) {
 	d.status = status
 	if d.state != nil {
-		d.state.status = status
+		d.state.renderStatus = status
 	}
 }
 
@@ -251,7 +288,7 @@ func (d *DotResp) ServeContent(filePath string, modtime time.Time, content any) 
 		return "", fmt.Errorf("ServeContent: unsupported content type %T (want string, []byte, or io.ReadSeeker)", content)
 	}
 	filePath = path.Clean(filePath)
-	d.log.Debug("serving content response", slog.String("path", filePath))
+	d.logger().Debug("serving content response", slog.String("path", filePath))
 	syncResponseHeaders(d.w.Header(), d.Header, d.initial)
 	http.ServeContent(d.w, d.r, filePath, modtime, reader)
 	d.served = true
@@ -296,7 +333,7 @@ func (d *DotResp) RespondWith(status int, body any) (string, error) {
 	d.replaceBody = b
 	d.replaceHTML = isHTML
 	d.replaceType = mediaType
-	d.log.Debug("respond-with replacement response", slog.Int("status", status), slog.Int("body_len", len(b)))
+	d.logger().Debug("respond-with replacement response", slog.Int("status", status), slog.Int("body_len", len(b)))
 	return "", ReturnError{}
 }
 

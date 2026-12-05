@@ -186,7 +186,17 @@ func makeDot(dps []DotProvider) (dot, error) {
 		}
 	}
 	typ := reflect.StructOf(fields)
-	return dot{dps, finalizers, typ, &sync.Pool{New: func() any { v := reflect.New(typ).Elem(); return &v }}}, nil
+	return dot{dps, finalizers, typ, &sync.Pool{New: func() any {
+		v := reflect.New(typ).Elem()
+		return &pooledDot{Value: v, boxed: v}
+	}}}, nil
+}
+
+type pooledDot struct {
+	reflect.Value
+	// boxed holds Value pre-boxed as any so tmpl.Execute(w, pd.boxed) avoids
+	// heap-allocating a reflect.Value copy on every request.
+	boxed any
 }
 
 type dot struct {
@@ -201,9 +211,9 @@ type finalizer struct {
 	Finalizer
 }
 
-func (d *dot) value(w http.ResponseWriter, r *http.Request) (val *reflect.Value, err error) {
-	val = d.pool.Get().(*reflect.Value)
-	val.SetZero()
+func (d *dot) value(w http.ResponseWriter, r *http.Request) (pd *pooledDot, err error) {
+	pd = d.pool.Get().(*pooledDot)
+	pd.SetZero()
 	for i, dp := range d.dps {
 		var a any
 		a, err = dp.Value(w, r)
@@ -212,23 +222,24 @@ func (d *dot) value(w http.ResponseWriter, r *http.Request) (val *reflect.Value,
 			// Unwind the dot providers that were already constructed for this request
 			// (only fields before index i have been set) so they don't leak
 			// resources, e.g. an open DB transaction whose Finalize rolls back.
-			err = finalizeUpTo(d.finalizers, i, val, err)
-			val.SetZero()
-			d.pool.Put(val)
-			val = nil
+			err = finalizeUpTo(d.finalizers, i, &pd.Value, err)
+			pd.SetZero()
+			d.pool.Put(pd)
+			pd = nil
 			return
 		}
 		rv := reflect.ValueOf(a)
-		fieldType := val.Field(i).Type()
-		if !rv.IsValid() || !rv.Type().AssignableTo(fieldType) {
+		field := pd.Field(i)
+		fieldType := field.Type()
+		if !rv.IsValid() || (rv.Type() != fieldType && !rv.Type().AssignableTo(fieldType)) {
 			err = fmt.Errorf("dot provider %s returned %T, want assignable to %s", dp.FieldName(), a, fieldType)
-			err = finalizeUpTo(d.finalizers, i, val, err)
-			val.SetZero()
-			d.pool.Put(val)
-			val = nil
+			err = finalizeUpTo(d.finalizers, i, &pd.Value, err)
+			pd.SetZero()
+			d.pool.Put(pd)
+			pd = nil
 			return
 		}
-		val.Field(i).Set(rv)
+		field.Set(rv)
 	}
 	return
 }
@@ -246,9 +257,9 @@ func finalizeUpTo(finalizers []finalizer, limit int, v *reflect.Value, err error
 	return err
 }
 
-func (d *dot) cleanup(v *reflect.Value, err error) error {
-	err = finalizeUpTo(d.finalizers, len(d.dps), v, err)
-	v.SetZero()
-	d.pool.Put(v)
+func (d *dot) cleanup(pd *pooledDot, err error) error {
+	err = finalizeUpTo(d.finalizers, len(d.dps), &pd.Value, err)
+	pd.SetZero()
+	d.pool.Put(pd)
 	return err
 }
