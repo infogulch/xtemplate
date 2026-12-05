@@ -1,5 +1,0 @@
-#!/usr/bin/env nu
-#MISE description="Build, serve, and integration-test the authz example"
-#MISE depends=["build-cli"]
-use ../lib.nu *
-serve-and-test-example authz

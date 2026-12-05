@@ -1,5 +1,0 @@
-#!/usr/bin/env nu
-#MISE description="Build the embedded example binary into dist/"
-use ../lib.nu *
-cd $env.ROOT
-^go build -o (xt-bin example-embedded) ./examples/embedded

@@ -1,30 +1,32 @@
-name: "CI prebuild cache"
-description: |
-  Compute content hash of go.mod+go.sum, restore Go build cache and the
-  Docker BuildKit layer cache, run mise prebuild, then save caches on
-  miss.  All heavy lifting for the dependency-prebuild phase.
+name: "CI setup & prebuild cache"
+description: Install mise tools, enable Docker containerd image store, and restore/save the prebuild cache.
 
 runs:
   using: "composite"
   steps:
-    - name: Compute prebuild cache key
-      id: prebuild
-      shell: bash
-      env:
-        MISE_TASK_OUTPUT: quiet
-      run: echo "key=$(mise run prebuild-hash)" >> $GITHUB_OUTPUT
+    - uses: jdx/mise-action@v4
 
-    - name: Restore prebuild cache
-      id: cache
+    # Enable containerd image store so `docker build --cache-to type=local` works on the default driver.
+    - name: Enable containerd image store
+      shell: bash
+      run: |
+        echo '{ "features": { "containerd-snapshotter": true } }' | sudo tee /etc/docker/daemon.json
+        sudo systemctl restart docker
+
+    - id: prebuild
+      shell: bash
+      run: echo "key=prebuild-v3-$(mise run prebuild-hash)" >> "$GITHUB_OUTPUT"
+
+    - id: cache
       uses: actions/cache/restore@v5
       with:
         path: |
           ~/.cache/go-build
           ~/.local/go/pkg/mod
           dist/buildx-cache
-        key: prebuild-v3-${{ steps.prebuild.outputs.key }}
+        key: ${{ steps.prebuild.outputs.key }}
 
-    - name: Run prebuild (downloads modules, precompiles deps, exports build cache)
+    - name: Run prebuild
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
       run: mise run prebuild
@@ -37,4 +39,4 @@ runs:
           ~/.cache/go-build
           ~/.local/go/pkg/mod
           dist/buildx-cache
-        key: prebuild-v3-${{ steps.prebuild.outputs.key }}
+        key: ${{ steps.prebuild.outputs.key }}

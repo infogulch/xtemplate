@@ -1,6 +1,0 @@
-#!/usr/bin/env nu
-#MISE description="Run golangci-lint on Go sources"
-use ../lib.nu *
-cd $env.ROOT
-
-^golangci-lint run ./...

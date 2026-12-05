@@ -1,6 +1,0 @@
-#!/usr/bin/env nu
-#MISE description="Run the sse-chat example (http://localhost:9002)"
-#MISE depends=["build-cli"]
-use ../lib.nu *
-cd ($env.ROOT | path join examples sse-chat)
-^(xt-bin xtemplate) --config-file config.json --listen 127.0.0.1:9002

@@ -1,6 +1,0 @@
-#!/usr/bin/env nu
-#MISE description="Run the contacts example (http://localhost:9001)"
-#MISE depends=["build-cli"]
-use ../lib.nu *
-cd ($env.ROOT | path join examples contacts)
-^(xt-bin xtemplate) --config-file config.json --listen 127.0.0.1:9001

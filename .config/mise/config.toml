@@ -1,9 +1,5 @@
 # mise configuration for xtemplate.
-#
-# Tooling is pinned here so local and CI runs use identical versions, and tasks
-# live as standalone Nushell scripts under .config/mise/tasks/ (parse-checkable
-# with `nu --ide-check`, runnable on their own). Run `mise tasks` to list them,
-# `mise run <task>` to execute one, and `mise run ci` for the full pipeline.
+# Tooling is pinned here; task logic lives in .config/mise/ci.nu (and examples.sh).
 
 [tools]
 go = "1.26"
@@ -16,42 +12,56 @@ golangci-lint = "v2.15.0"
 [env]
 GOPATH = "{{ env.HOME | default(value=env.USERPROFILE) }}/.local/go"
 
-[tasks.lint]
-description = "Run lint checks"
-depends = ["lint-nu", "lint-go"]
-
-[tasks.test-native]
-description = "Run all native (non-Docker) lint and test tasks"
-depends = ["lint", "gotest", "test-caddy", "test-cli", "test-examples"]
-
-[tasks.test]
-description = "Run all tests and lints"
-depends = ["test-native", "test-docker"]
-
-# Build, serve, and integration-test every app under examples/. Each
-# test-example-<name> task is a standalone Nushell script under tasks/; they run
-# in parallel on ephemeral ports. See examples/README.md.
-[tasks.test-examples]
-description = "Integration-test every example app under examples/"
-depends = [
-    "test-example-hub",
-    "test-example-contacts",
-    "test-example-sse-chat",
-    "test-example-blog",
-    "test-example-filebrowser",
-    "test-example-embedded",
-    "test-example-dotprovider",
-    "test-example-datastar",
-    "test-example-authz",
-]
-
-# The full pipeline. `depends` run first (in parallel where independent); only
-# if they all succeed do the `depends_post` artifact builds run. This replaces
-# the CUE `pass` gate.
-[tasks.ci]
-description = "Full pipeline: lint + test every target, then build artifacts"
-depends = ["test"]
-depends_post = ["dist", "build-docker"]
-
 [settings.task]
 output = "keep-order"
+
+[tasks]
+lint              = { description = "Run lint checks", depends = ["lint-nu", "lint-go"] }
+test-native       = { description = "Run all native (non-Docker) lint and test tasks", depends = ["lint", "gotest", "test-caddy", "test-cli", "test-examples"] }
+test              = { description = "Run all tests and lints", depends = ["test-native", "test-docker"] }
+ci                = { description = "Full pipeline: lint + test every target, then build artifacts", depends = ["test"], depends_post = ["dist", "build-docker"] }
+
+lint-go           = { description = "Run golangci-lint on Go sources", run = "golangci-lint run ./..." }
+lint-nu           = { description = "Parse-check the nu CI script", run = "nu .config/mise/ci.nu lint-nu" }
+gotest            = { description = "Run Go unit tests with the race detector", run = "nu .config/mise/ci.nu gotest" }
+build-cli         = { description = "Build the xtemplate CLI binary into dist/", run = "nu .config/mise/ci.nu build-cli" }
+build-caddy       = { description = "Build Caddy with the xtemplate module via xcaddy", run = "nu .config/mise/ci.nu build-caddy" }
+build-docker      = { description = "Build and tag the production Docker image", run = "nu .config/mise/ci.nu build-docker" }
+push-docker       = { description = "Push the xtemplate Docker image tags (run after build-docker)", run = "nu .config/mise/ci.nu push-docker" }
+dist              = { description = "Cross-compile release archives for all platforms", run = "nu .config/mise/ci.nu dist" }
+run-hurl          = { description = "Run the hurl suite against an already-running server", run = "nu .config/mise/ci.nu run-hurl" }
+test-cli          = { description = "Build, serve, and integration-test the CLI binary", depends = ["build-cli"], run = "nu .config/mise/ci.nu test-cli" }
+test-caddy        = { description = "Build and integration-test the Caddy module (JSON + Caddyfile)", depends = ["build-caddy"], run = "nu .config/mise/ci.nu test-caddy" }
+test-docker       = { description = "Build and integration-test the Docker image", run = "nu .config/mise/ci.nu test-docker" }
+prebuild          = { description = "Download Go modules, pre-compile deps, and export Docker BuildKit cache", run = "nu .config/mise/ci.nu prebuild" }
+prebuild-hash     = { description = "Print content hash of go version + go.mod + go.sum for cache keys", quiet = true, raw = true, run = "nu .config/mise/ci.nu prebuild-hash" }
+prebuild-save     = { description = "Save Go build cache and Docker BuildKit cache to ~/.cache/xtemplate", run = "nu .config/mise/ci.nu prebuild-save" }
+prebuild-restore  = { description = "Restore Go build cache and Docker BuildKit cache from ~/.cache/xtemplate", run = "nu .config/mise/ci.nu prebuild-restore" }
+clean             = { description = "Aggressively clean all build outputs", run = "nu .config/mise/ci.nu clean" }
+push              = { description = "Push each unpushed commit individually so CI runs on every commit", run = "nu .config/mise/ci.nu push" }
+
+# Example apps (custom Go examples have their own build task; CLI examples share build-cli).
+examples                  = { description = "Run all example apps at once; browse them at http://localhost:9000", depends = ["build-cli", "build-example-embedded", "build-example-dotprovider"], run = "bash .config/mise/examples.sh" }
+test-examples             = { description = "Integration-test every example app under examples/", depends = ["test-example-hub", "test-example-contacts", "test-example-sse-chat", "test-example-blog", "test-example-filebrowser", "test-example-embedded", "test-example-dotprovider", "test-example-datastar", "test-example-authz"] }
+build-example-embedded    = { description = "Build the embedded example binary into dist/", run = "nu .config/mise/ci.nu build-example embedded" }
+build-example-dotprovider = { description = "Build the dotprovider example binary into dist/", run = "nu .config/mise/ci.nu build-example dotprovider" }
+
+example-hub               = { description = "Run the hub example landing page (http://localhost:9000)", depends = ["build-cli"], run = "nu .config/mise/ci.nu example hub" }
+example-contacts          = { description = "Run the contacts example (http://localhost:9001)", depends = ["build-cli"], run = "nu .config/mise/ci.nu example contacts" }
+example-sse-chat          = { description = "Run the sse-chat example (http://localhost:9002)", depends = ["build-cli"], run = "nu .config/mise/ci.nu example sse-chat" }
+example-blog              = { description = "Run the blog example (http://localhost:9003)", depends = ["build-cli"], run = "nu .config/mise/ci.nu example blog" }
+example-filebrowser       = { description = "Run the filebrowser example (http://localhost:9004)", depends = ["build-cli"], run = "nu .config/mise/ci.nu example filebrowser" }
+example-embedded          = { description = "Run the embedded example (http://localhost:9005)", depends = ["build-example-embedded"], run = "nu .config/mise/ci.nu example embedded" }
+example-dotprovider       = { description = "Run the dotprovider example (http://localhost:9006)", depends = ["build-example-dotprovider"], run = "nu .config/mise/ci.nu example dotprovider" }
+example-datastar          = { description = "Run the datastar example (http://localhost:9007)", depends = ["build-cli"], run = "nu .config/mise/ci.nu example datastar" }
+example-authz             = { description = "Run the authz example (http://localhost:9008)", depends = ["build-cli"], run = "nu .config/mise/ci.nu example authz" }
+
+test-example-hub          = { description = "Build, serve, and integration-test the hub example", depends = ["build-cli"], run = "nu .config/mise/ci.nu test-example hub" }
+test-example-contacts     = { description = "Build, serve, and integration-test the contacts example", depends = ["build-cli"], run = "nu .config/mise/ci.nu test-example contacts" }
+test-example-sse-chat     = { description = "Build, serve, and integration-test the sse-chat example", depends = ["build-cli"], run = "nu .config/mise/ci.nu test-example sse-chat" }
+test-example-blog         = { description = "Build, serve, and integration-test the blog example", depends = ["build-cli"], run = "nu .config/mise/ci.nu test-example blog" }
+test-example-filebrowser  = { description = "Build, serve, and integration-test the filebrowser example", depends = ["build-cli"], run = "nu .config/mise/ci.nu test-example filebrowser" }
+test-example-embedded     = { description = "Build, serve, and integration-test the embedded example", depends = ["build-example-embedded"], run = "nu .config/mise/ci.nu test-example embedded" }
+test-example-dotprovider  = { description = "Build, serve, and integration-test the dotprovider example", depends = ["build-example-dotprovider"], run = "nu .config/mise/ci.nu test-example dotprovider" }
+test-example-datastar     = { description = "Build, serve, and integration-test the datastar example", depends = ["build-cli"], run = "nu .config/mise/ci.nu test-example datastar" }
+test-example-authz        = { description = "Build, serve, and integration-test the authz example", depends = ["build-cli"], run = "nu .config/mise/ci.nu test-example authz" }
