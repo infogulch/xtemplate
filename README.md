@@ -1,5 +1,7 @@
 # xtemplate
 
+<!-- symlinked /AGENTS.md → /README.md -->
+
 **Hypermedia web apps from a directory of Go templates.**
 
 xtemplate is a Go server that treats templates as handlers: file-based routing, a request-scoped dot context, and first-class static files; no separate application layer.
@@ -138,4 +140,8 @@ xtemplate
 
 ## Contributing
 
-Development setup, repo map, and tests: [CONTRIBUTING.md](CONTRIBUTING.md).
+Contributors and coding agents: read [CONTRIBUTING.md](CONTRIBUTING.md) (repo map, invariants, dev setup), [CONTEXT.md](CONTEXT.md) (canonical domain glossary), and [docs/adr/](docs/adr/) before making code changes.
+
+- **Verify changes:** Run `mise ci` before finishing (and `go generate ./...` whenever changing exported methods or doc comments on built-in dot types, `xtemplateFuncs`, or core plugins).
+- **Docs style:** Do not hard-wrap Markdown prose (one paragraph or list item per line); keep the glossary and ADRs in sync with domain or architectural changes.
+- **Git & PRs:** Keep commits small, atomic, and signed (`git commit -S` / `git rebase -S`). PRs merge into `master` via merge commits (not squashed), so squash fixups before merging.
