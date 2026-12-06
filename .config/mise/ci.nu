@@ -62,15 +62,18 @@ def new-run-dir [tag: string, --example: string = ""]: nothing -> string {
 }
 
 # Wait for a server on `:0` to log its bound port (matches xtemplate slog and Caddy JSON).
+# 30s ceiling handles Windows CI cold-start / Defender scan contention under parallel tasks.
 def wait-listen-port [log: string] {
-    for _ in 1..50 {
+    for _ in 1..300 {
         if ($log | path exists) {
             let m = (open --raw $log | parse --regex '(?:actual_address":"|address=)[^" \r\n]*:(?<port>[0-9]+)')
             if not ($m | is-empty) { return ($m | last | get port | into int) }
         }
         sleep 100ms
     }
-    error make --unspanned { msg: $"server did not report a listen address in ($log)" }
+    let body = if ($log | path exists) { open --raw $log | str trim } else { "" }
+    let detail = if ($body | is-empty) { " (log empty or missing)" } else { $"\n($body)" }
+    error make --unspanned { msg: $"server did not report a listen address in ($log)($detail)" }
 }
 
 # Wait for readiness on /, then run hurl tests (remapping hardcoded localhost:8080 to $port).
