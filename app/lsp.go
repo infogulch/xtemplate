@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/infogulch/xtemplate"
+	"github.com/infogulch/xtemplate/internal/ctrlhook"
 	"github.com/infogulch/xtemplate/internal/lsp"
 	"github.com/spf13/afero"
 )
@@ -55,7 +56,7 @@ func preflightLSPFlags(flagArgs []string, w io.Writer) (bool, error) {
 	// without reading the config file yet.
 	tmp := &Config{}
 	tmp.setDefaultsWith(io.Discard)
-	if _, err := tmp.MaterializeController(p0.controllerType); err != nil {
+	if _, err := ctrlhook.Materialize(&tmp.Config, p0.controllerType); err != nil {
 		return false, err
 	}
 	err = parseCLI(tmp, tmp.Controller, flagArgs, w, false)

@@ -25,12 +25,11 @@ func New() (c *Config) {
 
 type Config struct {
 	// Controller is the optional Controller (JSON key "controller").
-	// Resolved from ControllerRaw by [Config.MaterializeController] (LoadConfig /
-	// Server.construct). Instance requires TemplateFS instead and rejects
-	// Controller / ControllerRaw.
+	// Resolved from ControllerRaw automatically by Server / app.LoadConfig.
+	// Instance requires TemplateFS instead and rejects Controller / ControllerRaw.
 	Controller Controller `json:"-" arg:"-"`
 
-	// ControllerRaw is the JSON "controller" object until MaterializeController.
+	// ControllerRaw is the JSON "controller" object before resolution.
 	ControllerRaw json.RawMessage `json:"controller,omitempty" arg:"-"`
 
 	// TemplateFS is the private build-root FS (not JSON). Sticky after controller

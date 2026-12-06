@@ -22,7 +22,7 @@ Optional controllers (blank-import to register):
 | `github.com/infogulch/xtemplate/controllers/watchfs` | `watchfs` |
 | `github.com/infogulch/xtemplate/controllers/git` | `git` |
 
-Core `DefaultControllerType` is `"os"`. Set it in `main` if you want another default.
+Core `DefaultControllerType` is `"os"` so library embeds have no background watchers by default. Set it once during startup (in `main` or `init`, before constructing a `Server` or calling `app.LoadConfig`) if your binary should default to another registered controller such as `"watchfs"`; controller packages themselves only call `RegisterController` and never mutate it.
 
 ## Minimal main
 

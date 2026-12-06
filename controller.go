@@ -7,7 +7,15 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+
+	"github.com/infogulch/xtemplate/internal/ctrlhook"
 )
+
+func init() {
+	ctrlhook.Register(func(raw any, preferType string) (string, error) {
+		return raw.(*Config).materializeController(preferType)
+	})
+}
 
 // Controller is attached once per Server by [Config.Server]:
 //
@@ -20,15 +28,24 @@ type Controller interface {
 	Start(server *Server) error
 }
 
-// DefaultControllerType is used when no controller or TemplateFS is configured.
-// Core default is "os". Binaries may reassign (e.g. cmd/xtemplate sets "watchfs").
+// DefaultControllerType names the controller type instantiated when a [Config]
+// sets neither Controller, ControllerRaw, nor TemplateFS.
+//
+// Core defaults to "os" so embedding libraries have no background watchers by
+// default. Product composition roots (such as cmd/xtemplate, caddy/standard, or
+// custom binaries built with app.Main) reassign this during startup (in init or
+// main, before constructing a Server or calling app.LoadConfig) to select a
+// different product default such as "watchfs" or a custom controller. Controller
+// packages themselves must only call [RegisterController] and never mutate
+// DefaultControllerType.
 var DefaultControllerType = "os"
 
 // controllerRegistry maps type-string → constructor.
 // Written only in init(), read-only afterward.
 var controllerRegistry = map[string]func() Controller{}
 
-// RegisterController makes a controller type available to [Config.MaterializeController].
+// RegisterController makes a controller type available for JSON ("controller")
+// and CLI (--controller-type) resolution.
 // Call from init(). Panics on empty name, nil constructor, or duplicate registration.
 func RegisterController(name string, ctor func() Controller) {
 	if name == "" {
@@ -105,7 +122,7 @@ func resolveController(raw json.RawMessage) (Controller, error) {
 	return s, nil
 }
 
-// MaterializeController ensures c.Controller is set and c.ControllerRaw is nil.
+// materializeController ensures c.Controller is set and c.ControllerRaw is nil.
 // The returned string is the selected type name when known (from Raw, preferType,
 // or DefaultControllerType). Empty when Controller was already set (name unknown).
 //
@@ -118,7 +135,7 @@ func resolveController(raw json.RawMessage) (Controller, error) {
 //     "missing type".
 // If still no Controller, creates newController(preferType), or
 // DefaultControllerType when preferType is empty.
-func (c *Config) MaterializeController(preferType string) (string, error) {
+func (c *Config) materializeController(preferType string) (string, error) {
 	if c.Controller != nil {
 		c.ControllerRaw = nil
 		return "", nil

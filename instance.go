@@ -128,7 +128,7 @@ func (c *Config) resolveOfflineTemplateFS(caller string) error {
 		c.ControllerRaw = nil
 		return nil
 	}
-	if _, err := c.MaterializeController(""); err != nil {
+	if _, err := c.materializeController(""); err != nil {
 		return err
 	}
 	ctrl := c.Controller

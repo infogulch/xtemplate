@@ -16,6 +16,7 @@ import (
 
 	"github.com/infogulch/xtemplate"
 	"github.com/infogulch/xtemplate/internal/analyze"
+	"github.com/infogulch/xtemplate/internal/ctrlhook"
 
 	"github.com/alexflint/go-arg"
 )
@@ -250,7 +251,7 @@ func loadConfig(args []string, baseDir string, logOut, helpOut io.Writer, exitOn
 	}
 
 	// Empty controllerType means no CLI override (JSON / default win).
-	effectiveType, err := config.MaterializeController(p0.controllerType)
+	effectiveType, err := ctrlhook.Materialize(&config.Config, p0.controllerType)
 	if err != nil {
 		return config, err
 	}

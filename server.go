@@ -103,7 +103,7 @@ func (server *Server) construct() (err error) {
 		server.config.Controller = nil
 		server.config.ControllerRaw = nil
 	} else {
-		if _, err = server.config.MaterializeController(""); err != nil {
+		if _, err = server.config.materializeController(""); err != nil {
 			return err
 		}
 		if server.config.Controller != nil {

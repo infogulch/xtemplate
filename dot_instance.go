@@ -82,9 +82,15 @@ func (c DotX) Func(name string) any {
 	return c.instance.funcs[name]
 }
 
-// ReturnError is a sentinel value that indicates a successful/normal exit but
-// causes template execution to stop immediately. Used by funcs and dot field
-// methods to perform custom actions.
+// ReturnError is a sentinel error that halts template execution immediately as
+// a successful early return rather than an HTTP 500 error.
+//
+// Built-in helpers (return, .Resp.ReturnStatus, .Resp.RespondWith,
+// .Resp.ServeContent, and cancelled .Flush waits) return ReturnError{}. It is
+// exported so custom [DotProvider] methods and [WithFuncMaps] functions can
+// also stop rendering cleanly (for example, an auth helper that sets a redirect
+// response and exits the template). xtemplate recognizes it via [errors.As] in
+// template finalization.
 type ReturnError struct{}
 
 func (ReturnError) Error() string { return "returned" }
