@@ -125,22 +125,14 @@ func (d *DotSQLConfig) Close() error {
 // when a write should persist even on a 4xx/5xx response.
 type DotSQL struct {
 	db       *sql.DB
-	log      *slog.Logger
 	ctx      context.Context
 	opt      *sql.TxOptions
 	tx       *sql.Tx
 	openRows []*sql.Rows
 }
 
-func (c *DotSQL) logger() *slog.Logger {
-	if c.log == nil {
-		c.log = xtemplate.Logger(c.ctx)
-	}
-	return c.log
-}
-
-func (c *DotSQL) logQuery(op, query string, paramCount int, start time.Time, err error) {
-	c.logger().LogAttrs(c.ctx, slog.LevelDebug, op,
+func (c *DotSQL) logQuery(log *slog.Logger, op, query string, paramCount int, start time.Time, err error) {
+	log.LogAttrs(c.ctx, slog.LevelDebug, op,
 		slog.String("query", query),
 		slog.Int("param_count", paramCount),
 		slog.Any("error", err),
@@ -183,9 +175,9 @@ func (c *DotSQL) Exec(query string, params ...any) (result sql.Result, err error
 		return
 	}
 
-	if c.logger().Enabled(c.ctx, slog.LevelDebug) {
+	if log, ok := xtemplate.LoggerIf(c.ctx, slog.LevelDebug); ok {
 		start := time.Now()
-		defer func() { c.logQuery("Exec", query, len(params), start, err) }()
+		defer func() { c.logQuery(log, "Exec", query, len(params), start, err) }()
 	}
 
 	return c.tx.ExecContext(c.ctx, query, params...)
@@ -207,16 +199,16 @@ func (c *DotSQL) QueryRows(query string, params ...any) (iter.Seq[map[string]any
 		return nil, err
 	}
 
-	debug := c.logger().Enabled(c.ctx, slog.LevelDebug)
+	log, _ := xtemplate.LoggerIf(c.ctx, slog.LevelDebug)
 	var start time.Time
-	if debug {
+	if log != nil {
 		start = time.Now()
 	}
 
 	result, err := c.tx.QueryContext(c.ctx, query, params...)
 	if err != nil {
-		if debug {
-			c.logQuery("QueryRows", query, len(params), start, err)
+		if log != nil {
+			c.logQuery(log, "QueryRows", query, len(params), start, err)
 		}
 		return nil, fmt.Errorf("failed to execute query: %w", err)
 	}
@@ -224,8 +216,8 @@ func (c *DotSQL) QueryRows(query string, params ...any) (iter.Seq[map[string]any
 	columns, err := result.Columns()
 	if err != nil {
 		_ = result.Close()
-		if debug {
-			c.logQuery("QueryRows", query, len(params), start, err)
+		if log != nil {
+			c.logQuery(log, "QueryRows", query, len(params), start, err)
 		}
 		return nil, err
 	}
@@ -237,8 +229,8 @@ func (c *DotSQL) QueryRows(query string, params ...any) (iter.Seq[map[string]any
 		defer func() {
 			c.removeOpenRows(result)
 			_ = result.Close()
-			if debug {
-				c.logQuery("QueryRows", query, len(params), start, err)
+			if log != nil {
+				c.logQuery(log, "QueryRows", query, len(params), start, err)
 			}
 		}()
 
@@ -272,9 +264,9 @@ func (c *DotSQL) querySingleRow(op, query string, params ...any) (columns []stri
 		return nil, nil, err
 	}
 
-	if c.logger().Enabled(c.ctx, slog.LevelDebug) {
+	if log, ok := xtemplate.LoggerIf(c.ctx, slog.LevelDebug); ok {
 		start := time.Now()
-		defer func() { c.logQuery(op, query, len(params), start, err) }()
+		defer func() { c.logQuery(log, op, query, len(params), start, err) }()
 	}
 
 	result, err := c.tx.QueryContext(c.ctx, query, params...)
@@ -351,7 +343,7 @@ func (c *DotSQL) commit() error {
 	c.closeOpenRows()
 	if c.tx != nil {
 		err := c.tx.Commit()
-		if log := c.logger(); log.Enabled(c.ctx, slog.LevelDebug) {
+		if log, ok := xtemplate.LoggerIf(c.ctx, slog.LevelDebug); ok {
 			log.LogAttrs(c.ctx, slog.LevelDebug, "commit", slog.Any("error", err))
 		}
 		c.tx = nil
@@ -371,7 +363,7 @@ func (c *DotSQL) rollback() error {
 	c.closeOpenRows()
 	if c.tx != nil {
 		err := c.tx.Rollback()
-		if log := c.logger(); log.Enabled(c.ctx, slog.LevelDebug) {
+		if log, ok := xtemplate.LoggerIf(c.ctx, slog.LevelDebug); ok {
 			log.LogAttrs(c.ctx, slog.LevelDebug, "rollback", slog.Any("error", err))
 		}
 		c.tx = nil

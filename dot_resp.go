@@ -96,7 +96,7 @@ func (dotRespProvider) Finalize(v any, err error) error {
 		// ServeContent already wrote the full response (including WriteHeader).
 		// Do not write headers or status again, but log any downstream finalize error.
 		if err != nil {
-			d.logger().Error("finalize error after ServeContent", slog.Any("error", err))
+			Logger(d.ctx()).Error("finalize error after ServeContent", slog.Any("error", err))
 		}
 		return errResponseServed
 	}
@@ -252,11 +252,11 @@ type DotResp struct {
 	r           *http.Request
 }
 
-func (d *DotResp) logger() *slog.Logger {
+func (d *DotResp) ctx() context.Context {
 	if d.r != nil {
-		return Logger(d.r.Context())
+		return d.r.Context()
 	}
-	return slog.Default()
+	return nil
 }
 
 func (d *DotResp) setStatus(status int) {
@@ -284,7 +284,9 @@ func (d *DotResp) ServeContent(filePath string, modtime time.Time, content any) 
 		return "", fmt.Errorf("ServeContent: unsupported content type %T (want string, []byte, or io.ReadSeeker)", content)
 	}
 	filePath = path.Clean(filePath)
-	d.logger().Debug("serving content response", slog.String("path", filePath))
+	if log, ok := LoggerIf(d.ctx(), slog.LevelDebug); ok {
+		log.Debug("serving content response", slog.String("path", filePath))
+	}
 	syncResponseHeaders(d.w.Header(), d.Header, d.initial)
 	http.ServeContent(d.w, d.r, filePath, modtime, reader)
 	d.served = true
@@ -329,7 +331,9 @@ func (d *DotResp) RespondWith(status int, body any) (string, error) {
 	d.replaceBody = b
 	d.replaceHTML = isHTML
 	d.replaceType = mediaType
-	d.logger().Debug("respond-with replacement response", slog.Int("status", status), slog.Int("body_len", len(b)))
+	if log, ok := LoggerIf(d.ctx(), slog.LevelDebug); ok {
+		log.Debug("respond-with replacement response", slog.Int("status", status), slog.Int("body_len", len(b)))
+	}
 	return "", ReturnError{}
 }
 

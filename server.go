@@ -47,8 +47,12 @@ func (server *Server) Context() context.Context {
 	return server.serverCtx
 }
 
-// Logger returns the server logger (xtemplate group applied at construction).
+// Logger returns the server logger (xtemplate group applied at construction),
+// falling back to [slog.Default] if unset.
 func (server *Server) Logger() *slog.Logger {
+	if server == nil || server.config.Logger == nil {
+		return slog.Default()
+	}
 	return server.config.Logger
 }
 

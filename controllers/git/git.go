@@ -71,11 +71,7 @@ func (s *Controller) Start(server *xtemplate.Server) error {
 	if _, err := exec.LookPath("git"); err != nil {
 		return fmt.Errorf("xtemplate: git controller requires git binary in PATH: %w", err)
 	}
-	log := server.Logger()
-	if log == nil {
-		log = slog.Default()
-	}
-	log = log.WithGroup("controller")
+	log := server.Logger().WithGroup("controller")
 	interval := s.Interval.Duration()
 	if interval < 0 {
 		return fmt.Errorf("xtemplate: git controller interval must not be negative, got %s", s.Interval)

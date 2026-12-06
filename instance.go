@@ -805,6 +805,9 @@ var loggerKey = loggerType{}
 func Logger(ctx context.Context) *slog.Logger {
 	if ctx != nil {
 		if st, ok := ctx.Value(requestStateKey{}).(*requestState); ok && st != nil && st.baseLog != nil {
+			if st.baseLog.Handler() == slog.DiscardHandler {
+				return st.baseLog
+			}
 			return st.logger()
 		}
 		if log, ok := ctx.Value(loggerKey).(*slog.Logger); ok && log != nil {
@@ -812,6 +815,26 @@ func Logger(ctx context.Context) *slog.Logger {
 		}
 	}
 	return slog.Default()
+}
+
+// LoggerIf returns the request-scoped logger and true when logging at level is
+// enabled on ctx, or (nil, false) otherwise. Checking level against the base
+// logger before constructing the lazy per-request wrapper avoids allocating on
+// disabled hot paths.
+func LoggerIf(ctx context.Context, level slog.Level) (*slog.Logger, bool) {
+	if ctx != nil {
+		if st, ok := ctx.Value(requestStateKey{}).(*requestState); ok && st != nil && st.baseLog != nil {
+			if !st.baseLog.Enabled(ctx, level) {
+				return nil, false
+			}
+			return st.logger(), true
+		}
+	}
+	log := Logger(ctx)
+	if !log.Enabled(ctx, level) {
+		return nil, false
+	}
+	return log, true
 }
 
 func cloneRouteInfos(src []RouteInfo) []RouteInfo {

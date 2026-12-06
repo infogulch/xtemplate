@@ -128,10 +128,11 @@ func flushingTemplateHandler(server *Instance, tmpl *template.Template) http.Han
 
 func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
 		urlpath := path.Clean(r.URL.Path)
 		if urlpath != fileinfo.identityPath {
 			// should not happen; we only add handlers for existent files
-			Logger(r.Context()).LogAttrs(r.Context(), slog.LevelWarn, "tried to serve a file that doesn't exist")
+			Logger(ctx).Warn("tried to serve a file that doesn't exist")
 			http.NotFound(w, r)
 			return
 		}
@@ -141,7 +142,9 @@ func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 		if r.URL.RawQuery != "" {
 			queryhash = r.URL.Query().Get("hash")
 			if queryhash != "" && queryhash != fileinfo.hash {
-				Logger(r.Context()).LogAttrs(r.Context(), slog.LevelDebug, "request for file with wrong hash query parameter", slog.String("expected", fileinfo.hash), slog.String("queryhash", queryhash))
+				if log, ok := LoggerIf(ctx, slog.LevelDebug); ok {
+					log.Debug("request for file with wrong hash query parameter", slog.String("expected", fileinfo.hash), slog.String("queryhash", queryhash))
+				}
 				http.NotFound(w, r)
 				return
 			}
@@ -152,21 +155,23 @@ func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 		if encoding == nil {
 			// The client refused every encoding we can serve (e.g. identity;q=0
 			// with no acceptable alternative); per RFC 7231 respond 406.
-			Logger(r.Context()).LogAttrs(r.Context(), slog.LevelDebug, "no acceptable encoding for request", slog.Any("error", err))
+			if log, ok := LoggerIf(ctx, slog.LevelDebug); ok {
+				log.Debug("no acceptable encoding for request", slog.Any("error", err))
+			}
 			http.Error(w, "not acceptable", http.StatusNotAcceptable)
 			return
 		}
 		if err != nil {
 			// We still selected an encoding despite an anomaly (e.g. identity missing).
-			Logger(r.Context()).LogAttrs(r.Context(), slog.LevelWarn, "encoding negotiation anomaly", slog.Any("error", err))
+			Logger(ctx).Warn("encoding negotiation anomaly", slog.Any("error", err))
 		}
 
-		if log := Logger(r.Context()); log.Enabled(r.Context(), slog.LevelDebug) {
-			log.LogAttrs(r.Context(), slog.LevelDebug, "serving file request", slog.String("encoding", encoding.encoding), slog.String("contenttype", fileinfo.contentType))
+		if log, ok := LoggerIf(ctx, slog.LevelDebug); ok {
+			log.LogAttrs(ctx, slog.LevelDebug, "serving file request", slog.String("encoding", encoding.encoding), slog.String("contenttype", fileinfo.contentType))
 		}
 		file, err := fs.Open(encoding.path)
 		if err != nil {
-			Logger(r.Context()).LogAttrs(r.Context(), slog.LevelWarn, "failed to open file", slog.Any("error", err), slog.String("encoding.path", encoding.path), slog.String("requestpath", r.URL.Path))
+			Logger(ctx).Warn("failed to open file", slog.Any("error", err), slog.String("encoding.path", encoding.path), slog.String("requestpath", r.URL.Path))
 			http.Error(w, "internal server error", 500)
 			return
 		}
@@ -176,9 +181,9 @@ func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 		{
 			stat, err := file.Stat()
 			if err != nil {
-				Logger(r.Context()).LogAttrs(r.Context(), slog.LevelError, "error getting stat of file", slog.Any("error", err))
+				Logger(ctx).Error("error getting stat of file", slog.Any("error", err))
 			} else if modtime := stat.ModTime(); !modtime.Equal(encoding.modtime) {
-				Logger(r.Context()).LogAttrs(r.Context(), slog.LevelWarn, "file maybe modified since loading", slog.Time("expected-modtime", encoding.modtime), slog.Time("actual-modtime", modtime))
+				Logger(ctx).Warn("file maybe modified since loading", slog.Time("expected-modtime", encoding.modtime), slog.Time("actual-modtime", modtime))
 			}
 		}
 

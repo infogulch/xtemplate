@@ -213,7 +213,7 @@ func (p *DotFSConfig) Value(w http.ResponseWriter, r *http.Request) (any, error)
 	opened := make([]afero.File, 0)
 	base := DotFS{
 		fs:     p.FS,
-		log:    xtemplate.Logger(r.Context()),
+		ctx:    r.Context(),
 		opened: &opened,
 	}
 	if p.Writable {
@@ -250,7 +250,7 @@ func (p *DotFSConfig) Finalize(a any, err error) error {
 	}
 	*d.opened = nil
 	if len(errs) != 0 {
-		d.log.Warn("failed to close files", slog.Any("errors", errors.Join(errs...)))
+		xtemplate.Logger(d.ctx).Warn("failed to close files", slog.Any("errors", errors.Join(errs...)))
 	}
 	return err
 }
@@ -260,7 +260,7 @@ func (p *DotFSConfig) Finalize(a any, err error) error {
 // writable: true.
 type DotFS struct {
 	fs  afero.Fs
-	log *slog.Logger
+	ctx context.Context
 	// opened is a request-scoped slice pointer shared across Chroot copies so
 	// every file opened during template execution is closed in Finalize without
 	// hashing arbitrary afero.File interface values in a map.
@@ -293,7 +293,7 @@ func (d DotFS) Chroot(dir string) (DotFS, error) {
 	}
 	return DotFS{
 		fs:     &subFS{base: d.fs, prefix: clean},
-		log:    d.log,
+		ctx:    d.ctx,
 		opened: d.opened,
 	}, nil
 }
@@ -423,7 +423,9 @@ func (d DotFS) Open(filename string) (afero.File, error) {
 		return nil, fmt.Errorf("failed to open file at path %#v: %w", filename, err)
 	}
 
-	d.log.Debug("opened file", slog.String("filename", filename))
+	if log, ok := xtemplate.LoggerIf(d.ctx, slog.LevelDebug); ok {
+		log.Debug("opened file", slog.String("filename", filename))
+	}
 	if d.opened != nil {
 		*d.opened = append(*d.opened, file)
 	}

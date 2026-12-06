@@ -631,3 +631,71 @@ func TestRequestIDAndLogger_LazySemantics(t *testing.T) {
 		t.Fatalf("log serve.requestid with upstream = %#v, want %q", serve["requestid"], upstreamID)
 	}
 }
+
+func TestLoggerIf(t *testing.T) {
+	var logBuf bytes.Buffer
+	baseLog := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	var debugOK, infoOK, lazyAllocated bool
+	inst := buildInstance(t, map[string]string{"index.html": "ok"},
+		WithLogger(baseLog),
+		WithHandler("GET /check", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := r.Context()
+			var log *slog.Logger
+			log, debugOK = LoggerIf(ctx, slog.LevelDebug)
+			if log != nil {
+				t.Errorf("LoggerIf(Debug) returned non-nil logger at Info level")
+			}
+			// Disabled LoggerIf must not allocate requestState.lazyLog.
+			st := ctx.Value(requestStateKey{}).(*requestState)
+			lazyAllocated = st.lazyLog != nil
+
+			if log, ok := LoggerIf(ctx, slog.LevelInfo); ok {
+				infoOK = true
+				log.Info("enabled")
+			}
+			_, _ = w.Write([]byte("ok"))
+		})),
+	)
+
+	w := doRequest(inst, http.MethodGet, "/check")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", w.Code)
+	}
+	if debugOK {
+		t.Error("LoggerIf(Debug) = true at Info level, want false")
+	}
+	if lazyAllocated {
+		t.Error("disabled LoggerIf(Debug) allocated requestState.lazyLog")
+	}
+	if !infoOK || !strings.Contains(logBuf.String(), `"msg":"enabled"`) {
+		t.Fatalf("LoggerIf(Info) failed to emit log: infoOK=%v buf=%q", infoOK, logBuf.String())
+	}
+
+	// DiscardHandler fast-path avoids allocating lazyLog even via Logger(ctx).
+	discardLog := slog.New(slog.DiscardHandler)
+	discardInst := buildInstance(t, map[string]string{"index.html": "ok"},
+		WithLogger(discardLog),
+		WithHandler("GET /discard", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := r.Context()
+			st := ctx.Value(requestStateKey{}).(*requestState)
+			if got := Logger(ctx); got != st.baseLog || st.lazyLog != nil {
+				t.Errorf("Logger(ctx) with DiscardHandler allocated lazyLog=%v (got %p, want %p)", st.lazyLog, got, st.baseLog)
+			}
+			if log, ok := LoggerIf(ctx, slog.LevelError); ok || log != nil {
+				t.Errorf("LoggerIf(Error) with DiscardHandler = (%v, %v), want (nil, false)", log, ok)
+			}
+			_, _ = w.Write([]byte("ok"))
+		})),
+	)
+	doRequest(discardInst, http.MethodGet, "/discard")
+
+	// Fallback path for non-request contexts (e.g. INIT templates or nil ctx).
+	initCtx := context.WithValue(context.Background(), loggerKey, baseLog)
+	if log, ok := LoggerIf(initCtx, slog.LevelDebug); ok || log != nil {
+		t.Errorf("LoggerIf(initCtx, Debug) = (%v, %v), want (nil, false)", log, ok)
+	}
+	if log, ok := LoggerIf(initCtx, slog.LevelWarn); !ok || log != baseLog {
+		t.Errorf("LoggerIf(initCtx, Warn) = (%v, %v), want (%v, true)", log, ok, baseLog)
+	}
+}
