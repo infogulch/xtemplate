@@ -250,13 +250,9 @@ type DotResp struct {
 	replaceType string
 	w           http.ResponseWriter
 	r           *http.Request
-	log         *slog.Logger
 }
 
 func (d *DotResp) logger() *slog.Logger {
-	if d.log != nil {
-		return d.log
-	}
 	if d.r != nil {
 		return Logger(d.r.Context())
 	}

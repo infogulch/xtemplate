@@ -211,37 +211,31 @@ type finalizer struct {
 	Finalizer
 }
 
-func (d *dot) value(w http.ResponseWriter, r *http.Request) (pd *pooledDot, err error) {
-	pd = d.pool.Get().(*pooledDot)
+func (d *dot) value(w http.ResponseWriter, r *http.Request) (*pooledDot, error) {
+	pd := d.pool.Get().(*pooledDot)
 	pd.SetZero()
+	unwind := func(limit int, err error) (*pooledDot, error) {
+		// Unwind dot providers already constructed (fields < limit) so they don't
+		// leak resources, e.g. an open DB transaction whose Finalize rolls back.
+		err = finalizeUpTo(d.finalizers, limit, &pd.Value, err)
+		pd.SetZero()
+		d.pool.Put(pd)
+		return nil, err
+	}
 	for i, dp := range d.dps {
-		var a any
-		a, err = dp.Value(w, r)
+		a, err := dp.Value(w, r)
 		if err != nil {
-			err = fmt.Errorf("failed to construct dot value for %s (%v): %w", dp.FieldName(), dp, err)
-			// Unwind the dot providers that were already constructed for this request
-			// (only fields before index i have been set) so they don't leak
-			// resources, e.g. an open DB transaction whose Finalize rolls back.
-			err = finalizeUpTo(d.finalizers, i, &pd.Value, err)
-			pd.SetZero()
-			d.pool.Put(pd)
-			pd = nil
-			return
+			return unwind(i, fmt.Errorf("failed to construct dot value for %s (%v): %w", dp.FieldName(), dp, err))
 		}
 		rv := reflect.ValueOf(a)
 		field := pd.Field(i)
 		fieldType := field.Type()
 		if !rv.IsValid() || (rv.Type() != fieldType && !rv.Type().AssignableTo(fieldType)) {
-			err = fmt.Errorf("dot provider %s returned %T, want assignable to %s", dp.FieldName(), a, fieldType)
-			err = finalizeUpTo(d.finalizers, i, &pd.Value, err)
-			pd.SetZero()
-			d.pool.Put(pd)
-			pd = nil
-			return
+			return unwind(i, fmt.Errorf("dot provider %s returned %T, want assignable to %s", dp.FieldName(), a, fieldType))
 		}
 		field.Set(rv)
 	}
-	return
+	return pd, nil
 }
 
 // finalizeUpTo runs Finalize for every Finalizer whose field index is < limit,

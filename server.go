@@ -85,7 +85,13 @@ func (config Config) Server() (*Server, error) {
 // construct resolves the controller, applies Init sticky options, and loads the
 // first Instance when TemplateFS is set. No mutex: Server is not published yet.
 // Caller owns serverCancel on error.
-func (server *Server) construct() error {
+func (server *Server) construct() (err error) {
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, onCloseFunc(&server.config.onClose)())
+		}
+	}()
+
 	// When TemplateFS is already set explicitly (e.g. WithTemplateFS / WithTemplateDir
 	// override on app.Main), it takes precedence over any default or configured
 	// controller (matching Check and Analyze).
@@ -93,26 +99,23 @@ func (server *Server) construct() error {
 		server.config.Controller = nil
 		server.config.ControllerRaw = nil
 	} else {
-		if _, err := server.config.MaterializeController(""); err != nil {
-			return errors.Join(err, onCloseFunc(&server.config.onClose)())
+		if _, err = server.config.MaterializeController(""); err != nil {
+			return err
 		}
 		if server.config.Controller != nil {
 			log := server.config.Logger.WithGroup("controller")
 			sticky, err := server.config.Controller.Init(server.serverCtx, log)
 			if err != nil {
-				return errors.Join(err, onCloseFunc(&server.config.onClose)())
+				return err
 			}
 			if _, err = server.config.Options(sticky...); err != nil {
-				return errors.Join(err, onCloseFunc(&server.config.onClose)())
+				return err
 			}
 		}
 	}
 
 	if server.config.TemplateFS != nil {
-		if err := server.Reload(); err != nil {
-			return errors.Join(err, onCloseFunc(&server.config.onClose)())
-		}
-		return nil
+		return server.Reload()
 	}
 	server.config.Logger.Info("TemplateFS not set, server will respond with 503 until the first successful reload")
 	return nil
@@ -193,7 +196,7 @@ func (server *Server) Reload(options ...Option) error {
 	if old != nil {
 		defer server.retireWG.Done()
 		graceCtx, graceCancel := context.WithTimeout(context.Background(), defaultGrace)
-		server.retire(old, oldCancel, graceCtx)
+		_ = server.retire(old, oldCancel, graceCtx, "error closing previous instance plugins")
 		graceCancel()
 	}
 	return nil
@@ -306,22 +309,18 @@ func (server *Server) Shutdown(ctx context.Context) error {
 	}
 	server.mutex.Unlock()
 
-	// Cancel instance explicitly as well (no-op if already cancelled via serverCtx).
-	if oldCancel != nil {
-		oldCancel()
-	}
-
 	var closeErr error
 	if old != nil {
-		old.waitInFlight(ctx)
-		if err := old.Close(); err != nil {
-			server.config.Logger.Warn("error closing instance plugins on shutdown", slog.Any("error", err))
-			closeErr = err
+		closeErr = server.retire(old, oldCancel, ctx, "error closing instance plugins on shutdown")
+	} else {
+		if oldCancel != nil {
+			oldCancel()
 		}
-	} else if len(unownedSticky) > 0 {
-		if err := onCloseFunc(&unownedSticky)(); err != nil {
-			server.config.Logger.Warn("error running server onClose on shutdown", slog.Any("error", err))
-			closeErr = err
+		if len(unownedSticky) > 0 {
+			if err := onCloseFunc(&unownedSticky)(); err != nil {
+				server.config.Logger.Warn("error running server onClose on shutdown", slog.Any("error", err))
+				closeErr = err
+			}
 		}
 	}
 
@@ -338,15 +337,17 @@ func (server *Server) Stop() {
 
 // retire cancels an instance, waits for in-flight requests (or grace), then Closes.
 // Caller must not hold server.mutex.
-func (server *Server) retire(old *Instance, oldCancel context.CancelFunc, graceCtx context.Context) {
+func (server *Server) retire(old *Instance, oldCancel context.CancelFunc, graceCtx context.Context, warnMsg string) error {
 	if old == nil {
-		return
+		return nil
 	}
 	if oldCancel != nil {
 		oldCancel()
 	}
 	old.waitInFlight(graceCtx)
 	if err := old.Close(); err != nil {
-		server.config.Logger.Warn("error closing previous instance plugins", slog.Any("error", err))
+		server.config.Logger.Warn(warnMsg, slog.Any("error", err))
+		return err
 	}
+	return nil
 }

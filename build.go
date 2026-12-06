@@ -178,7 +178,7 @@ func (b *builder) addStaticFileHandler(path_ string) error {
 
 		pattern := "GET " + identityPath
 		handler := staticFileHandler(b.config.TemplateFS, file)
-		if err = catch(fmt.Sprintf("add handler to servemux '%s'", pattern), func() { b.router.HandleFunc(pattern, handler) }); err != nil {
+		if err = analyze.Catch(fmt.Sprintf("add handler to servemux '%s'", pattern), func() { b.router.HandleFunc(pattern, handler) }); err != nil {
 			return err
 		}
 		b.stats.StaticFiles += 1
@@ -213,16 +213,6 @@ func (b *builder) addStaticFileHandler(path_ string) error {
 		b.config.Logger.Debug("added static file encoding", slog.String("path", identityPath), slog.String("filepath", path_), slog.String("encoding", encoding), slog.Int64("size", size), slog.Time("modtime", stat.ModTime()))
 	}
 	return nil
-}
-
-func catch(description string, fn func()) (err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("failed to %s: %v", description, r)
-		}
-	}()
-	fn()
-	return
 }
 
 func (b *builder) addTemplateHandler(path_ string) error {
@@ -260,73 +250,23 @@ func (b *builder) addTemplateHandler(path_ string) error {
 		}
 		b.stats.TemplateDefinitions += 1
 
-		var pattern string
-		var handler http.HandlerFunc
-		if name == path_ {
-			// don't register routes to hidden files
-			_, file := path.Split(path_)
-			if len(file) > 0 && file[0] == '.' {
-				metas, err := analyze.ExtractMeta(tree, true)
-				if err != nil {
-					return err
-				}
-				if len(metas) > 0 {
-					b.routeInfos = append(b.routeInfos, RouteInfo{Path: path_, Meta: fromAnalyzeMetas(metas)})
-				}
-				b.templateKinds[name] = analyze.DotKindDynamic
-				continue
-			}
-			b.templateKinds[name] = analyze.DotKindBuffer
-			// strip the extension from the handled path
-			routePath := strings.TrimSuffix(path_, b.config.TemplateExtension)
-			// files named 'index' handle requests to the directory
-			base := path.Base(routePath)
-			switch base {
-			case "index", "index{$}":
-				// index handles the directory at its canonical trailing-slash URL as an
-				// exact match. ServeMux auto-redirects the slashless form (/dir -> /dir/).
-				// It is NOT a subtree, so unmatched sub-paths fall through to 404; use a
-				// path variable (e.g. {path...}) for catch-all behavior.
-				dir := path.Clean(path.Dir(routePath))
-				if dir == "/" {
-					routePath = "/{$}"
-				} else {
-					routePath = dir + "/{$}"
-				}
-			default:
-				routePath = path.Clean(routePath)
-			}
-			pattern = "GET " + routePath
-			handler = bufferingTemplateHandler(b.Instance, tmpl)
-		} else if matches := analyze.RouteMatcher.FindStringSubmatch(name); len(matches) == 3 {
-			method, routePath := matches[1], matches[2]
-			if method == "SSE" {
-				// Pseudo-method: flushing handler registered as GET.
-				b.templateKinds[name] = analyze.DotKindFlusher
-				pattern = "GET " + routePath
-				handler = flushingTemplateHandler(b.Instance, tmpl)
-			} else {
-				b.templateKinds[name] = analyze.DotKindBuffer
-				pattern = method + " " + routePath
-				handler = bufferingTemplateHandler(b.Instance, tmpl)
-			}
-		} else {
-			if _, err := analyze.ExtractMeta(tree, false); err != nil {
-				return err
-			}
-			if strings.HasPrefix(name, "INIT ") {
-				b.templateKinds[name] = analyze.DotKindBuffer
-			} else {
-				b.templateKinds[name] = analyze.DotKindDynamic
-			}
-			continue
-		}
-
-		metas, err := analyze.ExtractMeta(tree, true)
+		kind, pattern, allowMeta := analyze.ClassifyTemplate(path_, name, b.config.TemplateExtension)
+		b.templateKinds[name] = kind
+		metas, err := analyze.ExtractMeta(tree, allowMeta)
 		if err != nil {
 			return err
 		}
-		if err = catch(fmt.Sprintf("add handler to servemux '%s'", pattern), func() { b.router.HandleFunc(pattern, handler) }); err != nil {
+		if pattern == "" {
+			if len(metas) > 0 {
+				b.routeInfos = append(b.routeInfos, RouteInfo{Path: path_, Meta: fromAnalyzeMetas(metas)})
+			}
+			continue
+		}
+		handler := bufferingTemplateHandler(b.Instance, tmpl)
+		if kind == analyze.DotKindFlusher {
+			handler = flushingTemplateHandler(b.Instance, tmpl)
+		}
+		if err = analyze.Catch(fmt.Sprintf("add handler to servemux '%s'", pattern), func() { b.router.HandleFunc(pattern, handler) }); err != nil {
 			return err
 		}
 		b.routes = append(b.routes, Route{pattern, handler})
