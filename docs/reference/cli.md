@@ -51,7 +51,7 @@ When both JSON `"controller"."type"` and `--controller-type` are set, **CLI wins
 | `-4` | `Debug` | Everything: incoming request headers, SQL queries and durations, template/static internals |
 | `-2` *(default)* | `Debug+2` | Per-request `"request served"` access log (status, duration, bytes, pattern) plus lifecycle logs |
 | `0` | `Info` | Instance load, reload, and shutdown lifecycle only (quiet during normal requests) |
-| `4` | `Warn` | Warnings (deprecated Sprig calls, template execution errors) and errors |
+| `4` | `Warn` | Warnings (deprecated Sprout aliases, template execution errors) and errors |
 | `8` | `Error` | Errors only |
 
 ### Core / shared template options
@@ -76,7 +76,7 @@ When both JSON `"controller"."type"` and `--controller-type` are set, **CLI wins
 
 ## Validation (`xtemplate check`)
 
-`xtemplate check` validates templates, routes, and plugin references offline (without starting a server, calling plugin `Initializer`s, or executing `INIT` templates) and exits non-zero on error. Non-fatal warnings (such as deprecated Sprig aliases or container-first argument order) are printed to stderr without failing the exit code. It forces `minify=false` so diagnostics report exact file and line numbers.
+`xtemplate check` validates templates, routes, and plugin references offline (without starting a server, calling plugin `Initializer`s, or executing `INIT` templates) and exits non-zero on error. Non-fatal warnings (such as deprecated Sprout aliases) are printed to stderr without failing the exit code. It forces `minify=false` so diagnostics report exact file and line numbers.
 
 Accepts all standard config flags (`-f`, `-c`, `-t`, `--template-ext`, `--ldelim`, `--rdelim`) plus an optional leading template directory path:
 

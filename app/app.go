@@ -16,6 +16,7 @@ import (
 
 	"github.com/infogulch/xtemplate"
 	"github.com/infogulch/xtemplate/internal/analyze"
+	"github.com/infogulch/xtemplate/internal/ctrlhook"
 
 	"github.com/alexflint/go-arg"
 )
@@ -169,7 +170,7 @@ func Main(overrides ...xtemplate.Option) {
 // Check loads configuration from args, applies overrides, and validates
 // templates, routes, and plugins offline (without running plugin
 // Initializers or INIT templates). Non-fatal warnings (such as deprecated
-// Sprig aliases) are written to stderr without failing the exit code. Accepts
+// Sprout aliases) are written to stderr without failing the exit code. Accepts
 // the same flags as Serve plus an optional leading template directory path
 // (e.g. `xtemplate check ./templates`).
 func Check(args []string, overrides ...xtemplate.Option) error {
@@ -250,7 +251,7 @@ func loadConfig(args []string, baseDir string, logOut, helpOut io.Writer, exitOn
 	}
 
 	// Empty controllerType means no CLI override (JSON / default win).
-	effectiveType, err := config.MaterializeController(p0.controllerType)
+	effectiveType, err := ctrlhook.Materialize(&config.Config, p0.controllerType)
 	if err != nil {
 		return config, err
 	}

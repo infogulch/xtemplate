@@ -62,15 +62,18 @@ def new-run-dir [tag: string, --example: string = ""]: nothing -> string {
 }
 
 # Wait for a server on `:0` to log its bound port (matches xtemplate slog and Caddy JSON).
+# 30s ceiling handles Windows CI cold-start / Defender scan contention under parallel tasks.
 def wait-listen-port [log: string] {
-    for _ in 1..50 {
+    for _ in 1..300 {
         if ($log | path exists) {
             let m = (open --raw $log | parse --regex '(?:actual_address":"|address=)[^" \r\n]*:(?<port>[0-9]+)')
             if not ($m | is-empty) { return ($m | last | get port | into int) }
         }
         sleep 100ms
     }
-    error make --unspanned { msg: $"server did not report a listen address in ($log)" }
+    let body = if ($log | path exists) { open --raw $log | str trim } else { "" }
+    let detail = if ($body | is-empty) { " (log empty or missing)" } else { $"\n($body)" }
+    error make --unspanned { msg: $"server did not report a listen address in ($log)($detail)" }
 }
 
 # Wait for readiness on /, then run hurl tests (remapping hardcoded localhost:8080 to $port).
@@ -142,7 +145,7 @@ def --wrapped "main build-caddy" [...extra: string] {
     cd $work
     # Pin Go toolchain and Caddy version to match go.mod; run under _xcaddy so buildenv_* stays hidden from `go test ./...`.
     with-env { GOTOOLCHAIN: "local" } {
-        (^xcaddy build v2.11.7
+        (^xcaddy build v2.11.9
             --with $"github.com/infogulch/xtemplate=($r)"
             --with $"github.com/infogulch/xtemplate/caddy/standard=($r | path join caddy standard)"
             --with github.com/ncruces/go-sqlite3/driver

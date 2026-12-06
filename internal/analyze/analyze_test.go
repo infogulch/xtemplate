@@ -266,7 +266,7 @@ func TestAnalyze_CollectInfersSliceElementType(t *testing.T) {
 	}
 }
 
-func TestAnalyze_DeprecatedSprigWarnings(t *testing.T) {
+func TestAnalyze_DeprecatedSproutWarningsAndArgOrder(t *testing.T) {
 	fs := memFS(t, map[string]string{
 		"clean.html": `{{dict "a" 1 | toJSON}}
 {{"{}" | fromJSON}}
@@ -276,10 +276,7 @@ func TestAnalyze_DeprecatedSprigWarnings(t *testing.T) {
 {{$d := dict "k" "v"}}{{$d | get "k"}}`,
 		"warn.html": `{{dict "a" 1 | toJson}}
 {{"{}" | fromJson}}
-{{"hi" | upper}}
-{{"42" | atoi}}
-{{$l := list "a"}}{{$l = append $l "b"}}
-{{$d := dict "k" "v"}}{{get $d "k"}}`,
+{{$l := list "a"}}{{$l = $l | mustAppend "b"}}`,
 	})
 	cfg, err := xtemplate.New().Options(xtemplate.WithTemplateFS(fs))
 	if err != nil {
@@ -307,14 +304,7 @@ func TestAnalyze_DeprecatedSprigWarnings(t *testing.T) {
 		gotMsgs = append(gotMsgs, d.Message)
 	}
 
-	for _, want := range []string{
-		`"toJson"`,
-		`"fromJson"`,
-		`"upper"`,
-		`"atoi"`,
-		`Sprig argument order for "append"`,
-		`Sprig argument order for "get"`,
-	} {
+	for _, want := range []string{`"toJson"`, `"fromJson"`, `"mustAppend"`} {
 		found := false
 		for _, m := range gotMsgs {
 			if strings.Contains(m, want) {
@@ -327,10 +317,46 @@ func TestAnalyze_DeprecatedSprigWarnings(t *testing.T) {
 		}
 	}
 
-	// Custom FuncMap overriding a deprecated Sprig alias suppresses its warning.
+	// Container-first argument order fails at runtime under native Sprout and
+	// must be reported as SeverityError (and fail Config.Check()).
+	cfgArgOrder, err := xtemplate.New().Options(xtemplate.WithTemplateFS(memFS(t, map[string]string{
+		"bad.html": `{{$l := list "a"}}{{$l = append $l "b"}}
+{{$d := dict "k" "v"}}{{get $d "k"}}`,
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfgArgOrder.Check(); err == nil {
+		t.Fatal("cfgArgOrder.Check() = nil, want error for container-first argument order")
+	}
+	aArgOrder, err := analyze.Config(cfgArgOrder)
+	if err != nil {
+		t.Fatalf("analyze.Config(argOrder) error = %v", err)
+	}
+	var errMsgs []string
+	for _, d := range aArgOrder.Diagnostics {
+		if d.Severity != analyze.SeverityError {
+			t.Errorf("expected SeverityError for container-first order, got %v for %+v", d.Severity, d)
+		}
+		errMsgs = append(errMsgs, d.Message)
+	}
+	for _, want := range []string{`wrong argument order for "append"`, `wrong argument order for "get"`} {
+		found := false
+		for _, m := range errMsgs {
+			if strings.Contains(m, want) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("missing error containing %q; got: %v", want, errMsgs)
+		}
+	}
+
+	// Custom FuncMap overriding a deprecated Sprout alias suppresses its warning.
 	cfgOverride, err := xtemplate.New().Options(
-		xtemplate.WithTemplateFS(memFS(t, map[string]string{"index.html": `{{upper "hi"}}`})),
-		xtemplate.WithFuncMaps(template.FuncMap{"upper": strings.ToUpper}),
+		xtemplate.WithTemplateFS(memFS(t, map[string]string{"index.html": `{{toJson "hi"}}`})),
+		xtemplate.WithFuncMaps(template.FuncMap{"toJson": func(v any) string { return "" }}),
 	)
 	if err != nil {
 		t.Fatal(err)

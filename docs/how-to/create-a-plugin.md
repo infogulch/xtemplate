@@ -40,6 +40,7 @@ func (shopPlugin) Value(http.ResponseWriter, *http.Request) (any, error) { retur
 - `FieldName` chooses the dot field on the dot context. It must be a unique, non-empty, exported, valid Go identifier (e.g. `Shop`, not `shop` or `""` or `1Shop` or `Shop-Data`) and must not collide with builtins (`X`, `Req`, `Vars`, `Resp`, `Flush`).
 - `Prototype` must return a non-nil value of the same concrete type that `Value` returns. It is discarded after type inference.
 - Methods on the value returned by `Value` are callable from templates (`{{.Shop.Product 1}}`).
+- **Early returns, HTTP status errors, and request helpers:** A dot method (or custom `WithFuncMaps` function) can return `xtemplate.ReturnError{}` to stop template execution immediately as a successful early return (matching `return` and `.Resp.ReturnStatus`, useful for e.g. redirect/auth guards), or wrap `xtemplate.StatusError(code)` to turn an error into a specific HTTP status code. Use `xtemplate.LoggerIf(r.Context(), level)`, `xtemplate.RequestID(r.Context())`, and `xtemplate.ResponseStatus(r.Context())` to access request-scoped logging, ID, and buffered response status.
 
 ### `Middleware` (wrap the HTTP router)
 

@@ -27,7 +27,7 @@ func TestResolveController_Unknown(t *testing.T) {
 
 func TestMaterializeController_FromRaw(t *testing.T) {
 	cfg := &Config{ControllerRaw: json.RawMessage(`{"type":"os","path":"hello"}`)}
-	name, err := cfg.MaterializeController("")
+	name, err := cfg.materializeController("")
 	if err != nil {
 		t.Fatalf("MaterializeController: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestMaterializeController_FromRaw(t *testing.T) {
 
 func TestMaterializeController_PreferTypeMatchKeepsRaw(t *testing.T) {
 	cfg := &Config{ControllerRaw: json.RawMessage(`{"type":"os","path":"from-json"}`)}
-	name, err := cfg.MaterializeController("os")
+	name, err := cfg.materializeController("os")
 	if err != nil {
 		t.Fatalf("MaterializeController: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestMaterializeController_PreferTypeMismatchDiscardsRaw(t *testing.T) {
 	// Non-empty preferType that differs from raw type discards Raw (CLI type wins).
 	// Core only registers "os"; unregistered prefer still proves Raw is dropped first.
 	cfg := &Config{ControllerRaw: json.RawMessage(`{"type":"os","path":"from-json"}`)}
-	name, err := cfg.MaterializeController("not_registered")
+	name, err := cfg.materializeController("not_registered")
 	if err == nil {
 		t.Fatal("expected error for unregistered preferType after discarding raw")
 	}
@@ -86,7 +86,7 @@ func TestMaterializeController_DefaultWhenEmpty(t *testing.T) {
 	t.Cleanup(func() { DefaultControllerType = prev })
 
 	cfg := &Config{}
-	name, err := cfg.MaterializeController("")
+	name, err := cfg.materializeController("")
 	if err != nil {
 		t.Fatalf("MaterializeController: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestMaterializeController_AlreadySetClearsRaw(t *testing.T) {
 		Controller:    existing,
 		ControllerRaw: json.RawMessage(`{"type":"os","path":"ignored"}`),
 	}
-	name, err := cfg.MaterializeController("os")
+	name, err := cfg.materializeController("os")
 	if err != nil {
 		t.Fatalf("MaterializeController: %v", err)
 	}

@@ -1,6 +1,6 @@
 {{- define "link"}}
-{{- $dot := .dot}}{{$_ := unset . "dot"}}
-{{- $href := .href}}{{$_ := unset . "href" }}
+{{- $dot := .dot}}{{$_ := . | unset "dot"}}
+{{- $href := .href}}{{$_ := . | unset "href"}}
 {{- $hash := $dot.X.StaticFileHash $href }}
 <link href="{{ $href }}?hash={{ $hash }}" integrity="{{ $hash }}"{{range $k,$v := .}} {{$k | trustAttr}}="{{$v}}"{{end}}/>
 {{- end}}
