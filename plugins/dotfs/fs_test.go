@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -573,5 +574,23 @@ func TestDotFS_RealOSRootWritableAndReadMethods(t *testing.T) {
 	bigFieldBody, bigCT := multipartBody(t, map[string]string{"huge": strings.Repeat("A", (1<<20)+128)}, nil)
 	if w := postUpload(inst, bigFieldBody, bigCT); w.Code != http.StatusBadRequest {
 		t.Fatalf("oversized non-file form field status=%d, want 400", w.Code)
+	}
+}
+
+func TestDotFS_ReadRejectsMaxInt64(t *testing.T) {
+	mem := afero.NewMemMapFs()
+	if err := afero.WriteFile(mem, "a.txt", []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &dotfs.DotFSConfig{Name: "FS", FS: mem}
+	if err := cfg.Init(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	val, err := cfg.Value(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := val.(dotfs.DotFS).Read("a.txt", math.MaxInt64); err == nil {
+		t.Fatal("expected error for maxBytes == math.MaxInt64, got nil")
 	}
 }

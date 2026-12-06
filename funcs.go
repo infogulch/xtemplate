@@ -51,8 +51,14 @@ var (
 )
 
 // AddBlueMondayPolicy adds a bluemonday policy to the global policy list available to all
-// xtemplate instances.
+// xtemplate instances. Panics on empty name, nil policy, or duplicate name.
 func AddBlueMondayPolicy(name string, policy *bluemonday.Policy) {
+	if name == "" {
+		panic("xtemplate: bluemonday policy name must not be empty")
+	}
+	if policy == nil {
+		panic(fmt.Sprintf("xtemplate: bluemonday policy %q must not be nil", name))
+	}
 	blueMondayMu.Lock()
 	defer blueMondayMu.Unlock()
 	if old, ok := blueMondayPolicies[name]; ok {
@@ -100,8 +106,15 @@ var (
 )
 
 // AddMarkdownConfig adds a custom markdown configuration to xtemplate's
-// markdown config map, shared by all xtemplate instances.
+// markdown config map, shared by all xtemplate instances. Panics on empty name,
+// nil config, or duplicate name.
 func AddMarkdownConfig(name string, md goldmark.Markdown) {
+	if name == "" {
+		panic("xtemplate: markdown config name must not be empty")
+	}
+	if md == nil {
+		panic(fmt.Sprintf("xtemplate: markdown config %q must not be nil", name))
+	}
 	markdownMu.Lock()
 	defer markdownMu.Unlock()
 	if old, ok := markdownConfigs[name]; ok {

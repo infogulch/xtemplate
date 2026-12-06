@@ -39,6 +39,24 @@ type Controller struct {
 	Path string `json:"path,omitempty" arg:"-t,--template-dir" default:"templates"`
 }
 
+func (s *Controller) effective() (interval time.Duration, sub string, err error) {
+	interval = s.Interval.Duration()
+	if interval < 0 {
+		return 0, "", fmt.Errorf("xtemplate: git controller interval must not be negative, got %s", s.Interval)
+	}
+	if interval == 0 {
+		interval = 15 * time.Second
+	}
+	sub = s.Path
+	if sub == "" {
+		sub = "templates"
+	}
+	if _, err := confinedSubdir("", sub); err != nil {
+		return 0, "", err
+	}
+	return interval, sub, nil
+}
+
 // Init validates config. Sticky is nil until the first successful Reload.
 func (s *Controller) Init(_ context.Context, _ *slog.Logger) ([]xtemplate.Option, error) {
 	if s.Repo == "" {
@@ -52,14 +70,7 @@ func (s *Controller) Init(_ context.Context, _ *slog.Logger) ([]xtemplate.Option
 			return nil, err
 		}
 	}
-	if s.Interval.Duration() < 0 {
-		return nil, fmt.Errorf("xtemplate: git controller interval must not be negative, got %s", s.Interval)
-	}
-	sub := s.Path
-	if sub == "" {
-		sub = "templates"
-	}
-	if _, err := confinedSubdir("", sub); err != nil {
+	if _, _, err := s.effective(); err != nil {
 		return nil, err
 	}
 	return nil, nil
@@ -71,18 +82,11 @@ func (s *Controller) Start(server *xtemplate.Server) error {
 	if _, err := exec.LookPath("git"); err != nil {
 		return fmt.Errorf("xtemplate: git controller requires git binary in PATH: %w", err)
 	}
+	interval, sub, err := s.effective()
+	if err != nil {
+		return err
+	}
 	log := server.Logger().WithGroup("controller")
-	interval := s.Interval.Duration()
-	if interval < 0 {
-		return fmt.Errorf("xtemplate: git controller interval must not be negative, got %s", s.Interval)
-	}
-	if interval == 0 {
-		interval = 15 * time.Second
-	}
-	sub := s.Path
-	if sub == "" {
-		sub = "templates"
-	}
 	go s.poll(server.Context(), log, interval, sub, server)
 	return nil
 }

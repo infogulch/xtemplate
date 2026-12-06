@@ -115,6 +115,15 @@ func replyRequest[P any](s *Server, req *rpcRequest, fn func(P) any) error {
 	return s.conn.reply(req.ID, fn(params))
 }
 
+func handleNotification[P any](req *rpcRequest, fn func(P)) error {
+	var params P
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return err
+	}
+	fn(params)
+	return nil
+}
+
 func (s *Server) dispatch(req *rpcRequest) error {
 	switch req.Method {
 	case "initialize":
@@ -130,45 +139,33 @@ func (s *Server) dispatch(req *rpcRequest) error {
 		s.shutdown = true
 		return s.conn.reply(req.ID, nil)
 	case "textDocument/didOpen":
-		var params DidOpenTextDocumentParams
-		if err := json.Unmarshal(req.Params, &params); err != nil {
-			return err
-		}
-		s.openDocs[params.TextDocument.URI] = params.TextDocument.Text
-		s.analyzeAndPublish()
-		return nil
-	case "textDocument/didChange":
-		var params DidChangeTextDocumentParams
-		if err := json.Unmarshal(req.Params, &params); err != nil {
-			return err
-		}
-		if n := len(params.ContentChanges); n > 0 {
-			s.openDocs[params.TextDocument.URI] = params.ContentChanges[n-1].Text
+		return handleNotification(req, func(p DidOpenTextDocumentParams) {
+			s.openDocs[p.TextDocument.URI] = p.TextDocument.Text
 			s.analyzeAndPublish()
-		}
-		return nil
+		})
+	case "textDocument/didChange":
+		return handleNotification(req, func(p DidChangeTextDocumentParams) {
+			if n := len(p.ContentChanges); n > 0 {
+				s.openDocs[p.TextDocument.URI] = p.ContentChanges[n-1].Text
+				s.analyzeAndPublish()
+			}
+		})
 	case "textDocument/didClose":
-		var params DidCloseTextDocumentParams
-		if err := json.Unmarshal(req.Params, &params); err != nil {
-			return err
-		}
-		delete(s.openDocs, params.TextDocument.URI)
-		s.analyzeAndPublish()
-		return nil
+		return handleNotification(req, func(p DidCloseTextDocumentParams) {
+			delete(s.openDocs, p.TextDocument.URI)
+			s.analyzeAndPublish()
+		})
 	case "textDocument/didSave":
-		var params DidSaveTextDocumentParams
-		if err := json.Unmarshal(req.Params, &params); err != nil {
-			return err
-		}
-		if params.Text != nil {
-			s.openDocs[params.TextDocument.URI] = *params.Text
-		}
-		// Reload config when a JSON config file in the workspace is saved.
-		if strings.HasSuffix(uriToPath(params.TextDocument.URI), ".json") {
-			s.reloadConfig()
-		}
-		s.analyzeAndPublish()
-		return nil
+		return handleNotification(req, func(p DidSaveTextDocumentParams) {
+			if p.Text != nil {
+				s.openDocs[p.TextDocument.URI] = *p.Text
+			}
+			// Reload config when a JSON config file in the workspace is saved.
+			if strings.HasSuffix(uriToPath(p.TextDocument.URI), ".json") {
+				s.reloadConfig()
+			}
+			s.analyzeAndPublish()
+		})
 	case "textDocument/completion":
 		return replyRequest(s, req, func(p TextDocumentPositionParams) any { return s.handleCompletion(p) })
 	case "textDocument/hover":
