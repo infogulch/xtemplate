@@ -142,7 +142,7 @@ def --wrapped "main build-caddy" [...extra: string] {
     cd $work
     # Pin Go toolchain and Caddy version to match go.mod; run under _xcaddy so buildenv_* stays hidden from `go test ./...`.
     with-env { GOTOOLCHAIN: "local" } {
-        (^xcaddy build v2.11.7
+        (^xcaddy build v2.11.9
             --with $"github.com/infogulch/xtemplate=($r)"
             --with $"github.com/infogulch/xtemplate/caddy/standard=($r | path join caddy standard)"
             --with github.com/ncruces/go-sqlite3/driver
