@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/dustin/go-humanize"
+	"github.com/microcosm-cc/bluemonday"
+	"github.com/yuin/goldmark"
 )
 
 func TestFuncMarkdown(t *testing.T) {
@@ -302,5 +304,29 @@ func TestFuncCollect(t *testing.T) {
 				t.Errorf("funcCollect(%T): expected error, got nil", bad)
 			}
 		}
+	})
+}
+
+func TestAddPolicyAndMarkdown_Guards(t *testing.T) {
+	assertPanic := func(name string, fn func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Errorf("%s: expected panic, got none", name)
+			}
+		}()
+		fn()
+	}
+	assertPanic("empty bluemonday name", func() {
+		AddBlueMondayPolicy("", bluemonday.StrictPolicy())
+	})
+	assertPanic("nil bluemonday policy", func() {
+		AddBlueMondayPolicy("_test_nil_bm", nil)
+	})
+	assertPanic("empty markdown name", func() {
+		AddMarkdownConfig("", goldmark.New())
+	})
+	assertPanic("nil markdown config", func() {
+		AddMarkdownConfig("_test_nil_md", nil)
 	})
 }

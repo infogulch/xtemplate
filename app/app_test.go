@@ -515,3 +515,12 @@ func TestLSP_PreflightFlagsAndWorkspaceConfigResolution(t *testing.T) {
 		t.Fatalf("bareTplDir = %q, want %q", bareTplDir, bareWS)
 	}
 }
+
+func TestLoadConfig_RejectsUnknownAndTrailingJSON(t *testing.T) {
+	if _, err := LoadConfig([]string{"-c", `{"minfy":true}`}); err == nil {
+		t.Fatal("expected error for unknown top-level JSON field, got nil")
+	}
+	if _, err := LoadConfig([]string{"-c", `{"minify":true} {"listen":":9999"}`}); err == nil {
+		t.Fatal("expected error for trailing JSON content, got nil")
+	}
+}

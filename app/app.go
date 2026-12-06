@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -320,10 +321,16 @@ func flagValues(args []string, names ...string) ([]string, error) {
 }
 
 // mergeJSON applies config files then inline fragments in order. Later sources win.
+// Unknown fields are rejected so misspelled config keys fail closed.
 func mergeJSON(config *Config, configFiles, configs []string, baseDir string) error {
 	apply := func(data []byte, origin string) error {
-		if err := json.Unmarshal(data, config); err != nil {
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(config); err != nil {
 			return fmt.Errorf("%s: %w", origin, err)
+		}
+		if err := dec.Decode(&struct{}{}); err != io.EOF {
+			return fmt.Errorf("%s: unexpected trailing JSON content", origin)
 		}
 		return nil
 	}

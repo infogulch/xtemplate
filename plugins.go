@@ -33,6 +33,33 @@ func RegisterPlugin(name string, ctor PluginFactory) {
 	registry[name] = ctor
 }
 
+// splitJSONType unmarshals a JSON object, extracts and removes its "type" field,
+// and returns the type name alongside the remaining JSON object bytes.
+func splitJSONType(raw json.RawMessage, kind string) (string, []byte, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return "", nil, fmt.Errorf("xtemplate: failed to read %s type: %w", kind, err)
+	}
+	var typ string
+	if rawType, ok := fields["type"]; ok {
+		if err := json.Unmarshal(rawType, &typ); err != nil {
+			return "", nil, fmt.Errorf("xtemplate: failed to read %s type: %w", kind, err)
+		}
+	}
+	delete(fields, "type")
+	cleaned, err := json.Marshal(fields)
+	if err != nil {
+		return "", nil, fmt.Errorf("xtemplate: failed to prepare %s %q config: %w", kind, typ, err)
+	}
+	return typ, cleaned, nil
+}
+
+func decodeStrictJSON(data []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	return dec.Decode(dst)
+}
+
 // resolvePlugins decodes each raw JSON entry by peeking its "type" field,
 // looking up the constructor, and re-decoding into the concrete type with
 // unknown fields rejected so misspelled config keys fail closed.
@@ -42,15 +69,9 @@ func resolvePlugins(raw []json.RawMessage) ([]Plugin, error) {
 	}
 	out := make([]Plugin, 0, len(raw))
 	for _, msg := range raw {
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(msg, &fields); err != nil {
-			return nil, fmt.Errorf("xtemplate: failed to read plugin type: %w", err)
-		}
-		var probeType string
-		if rawType, ok := fields["type"]; ok {
-			if err := json.Unmarshal(rawType, &probeType); err != nil {
-				return nil, fmt.Errorf("xtemplate: failed to read plugin type: %w", err)
-			}
+		probeType, cleaned, err := splitJSONType(msg, "plugin")
+		if err != nil {
+			return nil, err
 		}
 		ctor, ok := registry[probeType]
 		if !ok {
@@ -61,15 +82,8 @@ func resolvePlugins(raw []json.RawMessage) ([]Plugin, error) {
 				return nil, fmt.Errorf("xtemplate: unknown plugin type %q; ensure the plugin package that registers type %q is imported", probeType, probeType)
 			}
 		}
-		delete(fields, "type")
-		cleaned, err := json.Marshal(fields)
-		if err != nil {
-			return nil, fmt.Errorf("xtemplate: failed to prepare plugin %q config: %w", probeType, err)
-		}
 		p := ctor()
-		dec := json.NewDecoder(bytes.NewReader(cleaned))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(p); err != nil {
+		if err := decodeStrictJSON(cleaned, p); err != nil {
 			return nil, fmt.Errorf("xtemplate: failed to decode plugin %q config: %w", probeType, err)
 		}
 		out = append(out, p)

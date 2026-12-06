@@ -29,8 +29,14 @@ var DefaultControllerType = "os"
 var controllerRegistry = map[string]func() Controller{}
 
 // RegisterController makes a controller type available to [Config.MaterializeController].
-// Call from init(). Panics on duplicate registration.
+// Call from init(). Panics on empty name, nil constructor, or duplicate registration.
 func RegisterController(name string, ctor func() Controller) {
+	if name == "" {
+		panic("xtemplate: controller type name must not be empty")
+	}
+	if ctor == nil {
+		panic(fmt.Sprintf("xtemplate: controller type %q registered with nil constructor", name))
+	}
 	if _, exists := controllerRegistry[name]; exists {
 		panic(fmt.Sprintf("xtemplate: controller type %q already registered", name))
 	}
@@ -79,9 +85,10 @@ func controllerTypeFromRaw(raw json.RawMessage) (string, error) {
 }
 
 // resolveController decodes raw JSON by peeking its "type" field, looking up the
-// constructor, and re-decoding into the concrete type.
+// constructor, and re-decoding into the concrete type with unknown fields
+// rejected so misspelled config keys fail closed.
 func resolveController(raw json.RawMessage) (Controller, error) {
-	typ, err := controllerTypeFromRaw(raw)
+	typ, cleaned, err := splitJSONType(raw, "controller")
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +99,7 @@ func resolveController(raw json.RawMessage) (Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(raw, s); err != nil {
+	if err := decodeStrictJSON(cleaned, s); err != nil {
 		return nil, fmt.Errorf("xtemplate: failed to decode controller %q config: %w", typ, err)
 	}
 	return s, nil

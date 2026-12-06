@@ -500,3 +500,28 @@ func (c *syncReloadController) Init(_ context.Context, _ *slog.Logger) ([]Option
 func (c *syncReloadController) Start(server *Server) error {
 	return server.Reload(WithTemplateFS(c.fs))
 }
+
+func TestResolveController_UnknownFieldRejected(t *testing.T) {
+	_, err := resolveController(json.RawMessage(`{"type":"os","path":"templates","typo":"nope"}`))
+	if err == nil || !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("resolveController with unknown field = %v, want unknown field error", err)
+	}
+}
+
+func TestRegisterController_Guards(t *testing.T) {
+	assertPanic := func(name string, fn func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Errorf("%s: expected panic, got none", name)
+			}
+		}()
+		fn()
+	}
+	assertPanic("empty name", func() {
+		RegisterController("", func() Controller { return &OSController{} })
+	})
+	assertPanic("nil ctor", func() {
+		RegisterController("_test_nil_ctrl", nil)
+	})
+}
