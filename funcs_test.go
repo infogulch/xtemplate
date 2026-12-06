@@ -2,6 +2,7 @@ package xtemplate
 
 import (
 	"fmt"
+	"html/template"
 	"iter"
 	"slices"
 	"strings"
@@ -64,25 +65,94 @@ func TestFuncMarkdown(t *testing.T) {
 	})
 }
 
-func TestFuncHumanize(t *testing.T) {
-	t.Run("size", func(t *testing.T) {
-		got, err := funcHumanize("size", "2048000")
+func TestFuncSanitizeHTML(t *testing.T) {
+	raw := `<p>ok</p><script>alert(1)</script>`
+	for _, tc := range []struct {
+		name string
+		in   any
+	}{
+		{"string", raw},
+		{"template.HTML", template.HTML(raw)},
+		{"[]byte", []byte(raw)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := funcSanitizeHTML("ugc", tc.in)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if string(got) != "<p>ok</p>" {
+				t.Errorf("got %q, want %q", got, "<p>ok</p>")
+			}
+		})
+	}
+
+	t.Run("composes with markdown .Body", func(t *testing.T) {
+		doc, err := funcMarkdown("**bold** <script>x()</script>", "unsafe")
 		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
+			t.Fatalf("funcMarkdown: %v", err)
 		}
-		if want := humanize.Bytes(2048000); got != want {
-			t.Errorf("got %q, want %q", got, want)
+		got, err := funcSanitizeHTML("ugc", doc.Body)
+		if err != nil {
+			t.Fatalf("funcSanitizeHTML(doc.Body): %v", err)
+		}
+		if strings.Contains(string(got), "<script>") || !strings.Contains(string(got), "<strong>bold</strong>") {
+			t.Errorf("got %q, want sanitized bold without script", got)
 		}
 	})
 
-	t.Run("time", func(t *testing.T) {
-		stamp := time.Now().Add(-2 * time.Hour).Format(time.RFC1123Z)
-		got, err := funcHumanize("time", stamp)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
+	t.Run("unsupported type errors", func(t *testing.T) {
+		if _, err := funcSanitizeHTML("ugc", 123); err == nil {
+			t.Error("expected error for unsupported type")
 		}
-		if !strings.Contains(got, "ago") {
-			t.Errorf("got %q, expected a relative time containing \"ago\"", got)
+	})
+}
+
+func TestFuncHumanize(t *testing.T) {
+	t.Run("size string and integers", func(t *testing.T) {
+		want := humanize.Bytes(2048000)
+		for _, in := range []any{"2048000", 2048000, int64(2048000), uint64(2048000)} {
+			got, err := funcHumanize("size", in)
+			if err != nil {
+				t.Fatalf("size(%T): unexpected error: %v", in, err)
+			}
+			if got != want {
+				t.Errorf("size(%T) = %q, want %q", in, got, want)
+			}
+		}
+		if _, err := funcHumanize("size", -1); err == nil {
+			t.Error("expected error for negative int size")
+		}
+	})
+
+	t.Run("time formats and time.Time", func(t *testing.T) {
+		past := time.Now().UTC().Add(-2 * time.Hour)
+		for _, tc := range []struct {
+			name   string
+			format string
+			in     any
+		}{
+			{"RFC1123Z", "time", past.Format(time.RFC1123Z)},
+			{"RFC1123", "time", past.Format(time.RFC1123)},
+			{"RFC3339", "time", past.Format(time.RFC3339)},
+			{"RFC3339Nano", "time", past.Format(time.RFC3339Nano)},
+			{"SQLite CURRENT_TIMESTAMP", "time", past.Format("2006-01-02 15:04:05")},
+			{"SQLite with zone", "time", past.Format("2006-01-02 15:04:05Z07:00")},
+			{"time.Time", "time", past},
+			{"*time.Time", "time", &past},
+			{"custom layout", "time:2006/01/02 15:04", past.Format("2006/01/02 15:04")},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				got, err := funcHumanize(tc.format, tc.in)
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if !strings.Contains(got, "ago") {
+					t.Errorf("got %q, expected a relative time containing \"ago\"", got)
+				}
+			})
+		}
+		if _, err := funcHumanize("time", "not-a-timestamp"); err == nil {
+			t.Error("expected error for unparseable timestamp")
 		}
 	})
 
