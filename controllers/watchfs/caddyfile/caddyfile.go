@@ -3,31 +3,16 @@ package caddyfile
 
 import (
 	"encoding/json"
-	"time"
 
-	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
-	xtc "github.com/infogulch/xtemplate/caddy"
+	"github.com/infogulch/xtemplate/internal/caddyutil"
 
 	_ "github.com/infogulch/xtemplate/controllers/watchfs"
 )
 
-func init() {
-	caddy.RegisterModule(watchfsCaddyfile{})
-}
+func init() { caddyutil.RegisterBlockParser("xtemplate.controllers.watchfs", parse) }
 
-type watchfsCaddyfile struct{}
-
-func (watchfsCaddyfile) CaddyModule() caddy.ModuleInfo {
-	return caddy.ModuleInfo{
-		ID:  "xtemplate.controllers.watchfs",
-		New: func() caddy.Module { return new(watchfsCaddyfile) },
-	}
-}
-
-var _ xtc.CaddyfileBlockParser = (*watchfsCaddyfile)(nil)
-
-func (watchfsCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, error) {
+func parse(h httpcaddyfile.Helper) (json.RawMessage, error) {
 	var (
 		path     string
 		debounce string
@@ -40,13 +25,11 @@ func (watchfsCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage,
 				return nil, h.ArgErr()
 			}
 		case "debounce":
-			if !h.AllArgs(&debounce) {
-				return nil, h.ArgErr()
+			s, err := caddyutil.ParseNonNegDuration(h, "debounce")
+			if err != nil {
+				return nil, err
 			}
-			dur, err := time.ParseDuration(debounce)
-			if err != nil || dur < 0 {
-				return nil, h.Errf("debounce must be a non-negative duration, got %q", debounce)
-			}
+			debounce = s
 		case "watch_dirs", "watch":
 			args := h.RemainingArgs()
 			if len(args) == 0 {

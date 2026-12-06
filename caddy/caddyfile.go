@@ -1,11 +1,10 @@
 package caddy
 
 import (
-	"strconv"
-
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 	"github.com/infogulch/xtemplate"
+	"github.com/infogulch/xtemplate/internal/caddyutil"
 )
 
 func init() {
@@ -35,7 +34,7 @@ func parseCaddyfile(h httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, error)
 					return nil, h.ArgErr()
 				}
 			case "minify":
-				b, err := parseBoolArg(h)
+				b, err := caddyutil.ParseBoolArg(h)
 				if err != nil {
 					return nil, err
 				}
@@ -81,7 +80,7 @@ func parseCrossOrigin(h httpcaddyfile.Helper, cors *xtemplate.CrossOriginConfig)
 	for h.NextBlock(1) {
 		switch h.Val() {
 		case "disabled":
-			b, err := parseBoolArg(h)
+			b, err := caddyutil.ParseBoolArg(h)
 			if err != nil {
 				return err
 			}
@@ -103,17 +102,4 @@ func parseCrossOrigin(h httpcaddyfile.Helper, cors *xtemplate.CrossOriginConfig)
 		}
 	}
 	return nil
-}
-
-// parseBoolArg reads a single boolean argument from the current directive.
-func parseBoolArg(h httpcaddyfile.Helper) (bool, error) {
-	var boolstr string
-	if !h.AllArgs(&boolstr) {
-		return false, h.ArgErr()
-	}
-	b, err := strconv.ParseBool(boolstr)
-	if err != nil {
-		return false, h.Errf("arg must be bool, got `%s`: %s", boolstr, err)
-	}
-	return b, nil
 }

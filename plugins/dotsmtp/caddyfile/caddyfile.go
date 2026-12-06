@@ -8,29 +8,15 @@ package caddyfile
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
-	"time"
 
-	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
-	xtc "github.com/infogulch/xtemplate/caddy"
+	"github.com/infogulch/xtemplate/internal/caddyutil"
 	_ "github.com/infogulch/xtemplate/plugins/dotsmtp"
 )
 
-type smtpCaddyfile struct{}
+func init() { caddyutil.RegisterBlockParser("xtemplate.plugins.smtp", parse) }
 
-func init() { caddy.RegisterModule(smtpCaddyfile{}) }
-
-func (smtpCaddyfile) CaddyModule() caddy.ModuleInfo {
-	return caddy.ModuleInfo{
-		ID:  "xtemplate.plugins.smtp",
-		New: func() caddy.Module { return new(smtpCaddyfile) },
-	}
-}
-
-var _ xtc.CaddyfileBlockParser = (*smtpCaddyfile)(nil)
-
-func (smtpCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, error) {
+func parse(h httpcaddyfile.Helper) (json.RawMessage, error) {
 	// Local struct mirrors only the curated JSON subset of DotSMTPConfig.
 	// SendTimeout is emitted as a duration string (e.g. "45s"); the target
 	// field is xtemplate.Duration.
@@ -49,62 +35,49 @@ func (smtpCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, er
 	}
 
 	cfg := &result{}
+	stringFields := map[string]*string{
+		"host":     &cfg.Host,
+		"username": &cfg.Username,
+		"password": &cfg.Password,
+		"auth":     &cfg.Auth,
+		"tls":      &cfg.TLS,
+		"helo":     &cfg.Helo,
+		"from":     &cfg.From,
+	}
 	for h.NextBlock(1) {
 		key := h.Val()
+		if dst, ok := stringFields[key]; ok {
+			if !h.AllArgs(dst) {
+				return nil, h.ArgErr()
+			}
+			continue
+		}
 		switch key {
-		case "host", "username", "password", "auth", "tls", "helo", "from":
-			var s string
-			if !h.AllArgs(&s) {
-				return nil, h.ArgErr()
+		case "port":
+			n, err := caddyutil.ParseNonNegInt(h, "port")
+			if err != nil {
+				return nil, err
 			}
-			switch key {
-			case "host":
-				cfg.Host = s
-			case "username":
-				cfg.Username = s
-			case "password":
-				cfg.Password = s
-			case "auth":
-				cfg.Auth = s
-			case "tls":
-				cfg.TLS = s
-			case "helo":
-				cfg.Helo = s
-			case "from":
-				cfg.From = s
+			if n > 65535 {
+				return nil, h.Errf("port must be between 0 and 65535, got %d", n)
 			}
-		case "port", "max_recipients":
-			var s string
-			if !h.AllArgs(&s) {
-				return nil, h.ArgErr()
+			cfg.Port = n
+		case "max_recipients":
+			n, err := caddyutil.ParseNonNegInt(h, "max_recipients")
+			if err != nil {
+				return nil, err
 			}
-			n, err := strconv.Atoi(s)
-			if err != nil || n < 0 || (key == "port" && n > 65535) {
-				return nil, h.Errf("%s must be a valid non-negative integer, got %q", key, s)
-			}
-			if key == "port" {
-				cfg.Port = n
-			} else {
-				cfg.MaxRecipients = n
-			}
+			cfg.MaxRecipients = n
 		case "max_message_bytes":
-			var s string
-			if !h.AllArgs(&s) {
-				return nil, h.ArgErr()
-			}
-			n, err := strconv.ParseInt(s, 10, 64)
-			if err != nil || n < 0 {
-				return nil, h.Errf("max_message_bytes must be a non-negative integer, got %q", s)
+			n, err := caddyutil.ParseNonNegInt64(h, "max_message_bytes")
+			if err != nil {
+				return nil, err
 			}
 			cfg.MaxMessageBytes = n
 		case "send_timeout":
-			var s string
-			if !h.AllArgs(&s) {
-				return nil, h.ArgErr()
-			}
-			dur, err := time.ParseDuration(s)
-			if err != nil || dur < 0 {
-				return nil, h.Errf("send_timeout must be a non-negative duration (e.g. 30s), got %q", s)
+			s, err := caddyutil.ParseNonNegDuration(h, "send_timeout")
+			if err != nil {
+				return nil, err
 			}
 			cfg.SendTimeout = s
 		default:
