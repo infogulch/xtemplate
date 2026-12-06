@@ -175,11 +175,18 @@ func Check(args []string, overrides ...xtemplate.Option) error {
 	return check(args, os.Stderr, overrides...)
 }
 
+func splitLeadingDir(args []string) (string, []string) {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		return args[0], args[1:]
+	}
+	return "", args
+}
+
 func check(args []string, warnOut io.Writer, overrides ...xtemplate.Option) error {
 	var extra []xtemplate.Option
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		extra = append(extra, xtemplate.WithTemplateDir(args[0]))
-		args = args[1:]
+	if dir, rest := splitLeadingDir(args); dir != "" {
+		extra = append(extra, xtemplate.WithTemplateDir(dir))
+		args = rest
 	}
 	config, err := loadConfig(args, "", io.Discard, os.Stdout, true)
 	if err != nil {
