@@ -37,12 +37,12 @@ type Config struct {
 	TemplateFS afero.Fs `json:"-" arg:"-"`
 
 	// File extension to search for to find template files. Default `.html`.
-	TemplateExtension string `json:"template_extension,omitempty" arg:"--template-ext" default:".html"`
+	TemplateExtension string `json:"template_extension,omitempty" arg:"--template-ext" default:".html" help:"file extension for template files"`
 
 	// Whether html templates are minified at load time. Default `false`.
 	//
 	// This is a *bool to distinguish unset (nil) from explicitly set.
-	Minify *bool `json:"minify,omitempty" arg:"-m,--minify" default:"false"`
+	Minify *bool `json:"minify,omitempty" arg:"-m,--minify" default:"false" help:"minify HTML templates at load time"`
 
 	CrossOrigin CrossOriginConfig `json:"crossorigin" arg:"-"`
 
@@ -53,13 +53,13 @@ type Config struct {
 
 	// Encodings to pre-compress static files into at load time. Supported values:
 	// "gzip", "zstd", "br". Default empty (no pre-compression).
-	Precompress []string `json:"precompress,omitempty" arg:"--precompress,separate"`
+	Precompress []string `json:"precompress,omitempty" arg:"--precompress,separate" help:"static asset encodings to pre-compress (gzip, zstd, br)"`
 
 	// Left template action delimiter. Default `{{`.
-	LDelim string `json:"left,omitempty" arg:"--ldelim" default:"{{"`
+	LDelim string `json:"left,omitempty" arg:"--ldelim" default:"{{" help:"left template action delimiter"`
 
 	// Right template action delimiter. Default `}}`.
-	RDelim string `json:"right,omitempty" arg:"--rdelim" default:"}}"`
+	RDelim string `json:"right,omitempty" arg:"--rdelim" default:"}}" help:"right template action delimiter"`
 
 	// Additional functions to add to the template execution context.
 	FuncMaps []template.FuncMap `json:"-" arg:"-"`

@@ -25,15 +25,17 @@ import (
 // xtemplate.Config for template/server options.
 type Config struct {
 	xtemplate.Config
-	Listen      string   `json:"listen" arg:"-l,--listen"`
-	LogLevel    *int     `json:"log_level" arg:"--log-level" default:"-2"`
-	Configs     []string `json:"-" arg:"-c,--config,separate"`
-	ConfigFiles []string `json:"-" arg:"-f,--config-file,separate"`
+	Listen      string   `json:"listen" arg:"-l,--listen" help:"address to listen on"`
+	LogLevel    *int     `json:"log_level" arg:"--log-level" default:"-2" help:"slog level (-4=debug, -2=access, 0=info, 4=warn, 8=error)"`
+	Configs     []string `json:"-" arg:"-c,--config,separate" help:"inline JSON config fragment (repeatable)"`
+	ConfigFiles []string `json:"-" arg:"-f,--config-file,separate" help:"path to JSON config file (repeatable)"`
+
+	helpMode string
 }
 
 // controllerTypeFlag is kept separate to avoid polluting app.Config.
 type controllerTypeFlag struct {
-	Type string `arg:"--controller-type" help:"template controller type (see DefaultControllerType when omitted)"`
+	Type string `arg:"--controller-type" help:"template controller type (uses this build's default when omitted)"`
 }
 
 // defaultListenAddress allows a build-time override:
@@ -62,8 +64,41 @@ func (a *Config) setDefaultsWith(logOut io.Writer) *Config {
 	return a
 }
 
+// Description is shown at the top of --help.
+func (c Config) Description() string {
+	switch c.helpMode {
+	case "check":
+		return "Validate templates, routes, and plugin references offline without starting a server.\nAccepts an optional leading template directory path (e.g. `xtemplate check ./templates`)."
+	case "lsp":
+		return "Run the xtemplate Language Server Protocol server over stdio for editor tooling.\nAccepts an optional leading template directory path (e.g. `xtemplate lsp ./templates`)."
+	default:
+		return "Hypermedia web server built from a directory of Go templates.\nSubcommands: `check` (validate templates offline), `lsp` (Language Server Protocol over stdio)."
+	}
+}
+
 // Epilogue is shown at the end of --help.
-func (Config) Epilogue() string {
+func (c Config) Epilogue() string {
+	prog := filepath.Base(os.Args[0])
+	switch c.helpMode {
+	case "check":
+		return fmt.Sprintf(`Examples:
+    Validate ./templates with default settings:
+    ❯ %[1]s check
+
+    Validate a specific template directory:
+    ❯ %[1]s check ./public
+
+    Validate templates against plugins declared in config.json:
+    ❯ %[1]s check -f config.json`, prog)
+	case "lsp":
+		return fmt.Sprintf(`Examples:
+    Auto-discover config.json or templates/ in the editor workspace:
+    ❯ %[1]s lsp
+
+    Serve LSP for a specific template directory or config file:
+    ❯ %[1]s lsp ./templates
+    ❯ %[1]s lsp -f config.json`, prog)
+	}
 	controllers := strings.Join(xtemplate.RegisteredControllerTypes(), ", ")
 	if controllers == "" {
 		controllers = "(none registered)"
@@ -91,7 +126,7 @@ Examples:
     ❯ %[3]s check -f config.json
 
     Start the Language Server Protocol server over stdio for editor tooling:
-    ❯ %[3]s lsp`, controllers, def, os.Args[0])
+    ❯ %[3]s lsp`, controllers, def, prog)
 }
 
 // version is stamped at build time for releases via
@@ -190,7 +225,7 @@ func check(args []string, warnOut io.Writer, overrides ...xtemplate.Option) erro
 		extra = append(extra, xtemplate.WithTemplateDir(dir))
 		args = rest
 	}
-	config, err := loadConfig(args, "", io.Discard, os.Stdout, true)
+	config, err := loadConfig(args, "", "check", io.Discard, os.Stdout, true)
 	if err != nil {
 		return err
 	}
@@ -230,16 +265,19 @@ var errHelpOrVersion = errors.New("help or version printed")
 // (CLI type > JSON > default) → parse CLI (help/version exit via go-arg) →
 // finalize. Pass nil for os.Args[1:].
 func LoadConfig(args []string) (*Config, error) {
-	return loadConfig(args, "", os.Stdout, os.Stdout, true)
+	return loadConfig(args, "", "", os.Stdout, os.Stdout, true)
 }
 
-func loadConfig(args []string, baseDir string, logOut, helpOut io.Writer, exitOnHelp bool) (*Config, error) {
+func loadConfig(args []string, baseDir, helpMode string, logOut, helpOut io.Writer, exitOnHelp bool) (*Config, error) {
 	if args == nil {
 		args = os.Args[1:]
 	}
 
-	config := &Config{}
+	config := &Config{helpMode: helpMode}
 	config.setDefaultsWith(logOut)
+	// Leave pointer fields nil until finalize so go-arg uses their struct
+	// `default:"..."` tags cleanly in --help instead of formatting pointer addresses.
+	config.Minify = nil
 
 	p0, err := scanPass0(args)
 	if err != nil {
@@ -368,12 +406,27 @@ func resolveRelativeFile(name, baseDir string) string {
 // --help / --version print to helpOut and either exit (exitOnHelp) or return errHelpOrVersion.
 func parseCLI(config *Config, controller xtemplate.Controller, args []string, helpOut io.Writer, exitOnHelp bool) error {
 	var typeFlag controllerTypeFlag
-	parser, err := arg.NewParser(arg.Config{}, config, controller, &typeFlag)
+	argCfg := arg.Config{Program: filepath.Base(os.Args[0])}
+	if config.helpMode != "" {
+		argCfg.Program += " " + config.helpMode
+	}
+	parser, err := arg.NewParser(argCfg, config, controller, &typeFlag)
 	if err != nil {
 		return err
 	}
 	switch err := parser.Parse(args); {
 	case errors.Is(err, arg.ErrHelp):
+		// Render help from a copy with nil pointer fields so go-arg formats
+		// struct default tags instead of hex pointer addresses even when JSON
+		// config was merged prior to --help.
+		if config.Minify != nil || config.LogLevel != nil {
+			clean := *config
+			clean.Minify = nil
+			clean.LogLevel = nil
+			if hp, hpErr := arg.NewParser(argCfg, &clean, controller, &typeFlag); hpErr == nil {
+				parser = hp
+			}
+		}
 		parser.WriteHelp(helpOut)
 		if exitOnHelp {
 			os.Exit(0)
@@ -391,8 +444,13 @@ func parseCLI(config *Config, controller xtemplate.Controller, args []string, he
 	return nil
 }
 
-// finalize rebuilds the logger after flags/JSON so --log-level applies.
+// finalize fills any remaining defaults and rebuilds the logger after flags/JSON
+// so --log-level applies.
 func finalize(config *Config, effectiveType string, logOut io.Writer) {
+	if config.Minify == nil {
+		defaultMinify := false
+		config.Minify = &defaultMinify
+	}
 	config.Logger = slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: config.logLevel()}))
 	config.Logger.Debug("loaded configuration", slog.String("controller_type", effectiveType), slog.Any("listen", config.Listen))
 }
