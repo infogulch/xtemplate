@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.15.0] - 2026-12-06
+
+### Changed
+
+- **BREAKING**: Switched from Sprout's legacy `sprigin` compatibility layer to native Sprout registries (`checksum`, `conversion`, `encoding`, `env`, `filesystem`, `maps`, `network`, `numeric`, `random`, `reflect`, `regex`, `semver`, `slices`, `std`, `strings`, `time`, `uniqueid`). Legacy Sprig aliases (`upper`, `atoi`, `dir`, `fail`, …) are removed, container-first argument order (`append $list "x"`, `get $dict "k"`, `unset $dict "k"`, `slice $list 1`) is now reported as a static error in `Instance()`, `xtemplate check`, and `xtemplate lsp`, and fallible Sprout functions (`fromJSON`, `toJSON`, `parseIP`, …) abort rendering directly on error without needing `must*` prefixes (use `try` for soft handling and `failf` to abort deliberately). Sprout's own deprecated aliases (`toJson`, `fromJson`, `mustAppend`, …) still emit non-fatal warnings. (#158)
+- **BREAKING**: Unexported `Config.MaterializeController` (bridged internally for `app` via `internal/ctrlhook`) to keep CLI-specific controller resolution plumbing out of the root Go API, and expanded godoc and how-to documentation for `ReturnError` and `DefaultControllerType`. (#158)
+- Updated Go dependencies, including `golang.org/x/crypto` `v0.60.0`, `golang.org/x/net` `v0.63.0`, `github.com/caddyserver/caddy/v2` `v2.11.9` (and `.config/mise/ci.nu` `xcaddy` pin), `github.com/ncruces/go-sqlite3` `v0.38.2`, `github.com/nats-io/nats.go` `v1.56.0`, `github.com/spf13/afero` `v1.16.1`, `github.com/tdewolff/minify/v2` `v2.25.0`, `github.com/andybalholm/brotli` `v1.3.0`, `github.com/klauspost/compress` `v1.20.5`, `github.com/wneessen/go-mail` `v0.8.2`, and `github.com/yuin/goldmark` `v1.8.7`. (#158)
+
+### Fixed
+
+- Raised the `wait-listen-port` startup timeout in `.config/mise/ci.nu` from 5s to 30s and included server log output on timeout to eliminate Windows CI cold-start flakes under parallel task contention. (#158)
+
 ## [v0.14.1] - 2026-12-05
 
 ### Added
