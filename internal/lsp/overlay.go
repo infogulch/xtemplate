@@ -22,22 +22,7 @@ type overlayFS struct {
 	files map[string][]byte // keyed by clean slash-relative path without leading '/'
 }
 
-func newOverlayFS(base afero.Fs, docs map[string][]byte) afero.Fs {
-	if len(docs) == 0 {
-		return base
-	}
-	cp := make(map[string][]byte, len(docs))
-	for k, v := range docs {
-		clean := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(k, "\\", "/")), "/")
-		if clean == "" || clean == "." {
-			continue
-		}
-		cp[clean] = v
-	}
-	return &overlayFS{Fs: base, files: cp}
-}
-
-func (o *overlayFS) norm(name string) string {
+func normOverlayPath(name string) string {
 	clean := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(name, "\\", "/")), "/")
 	if clean == "." {
 		return ""
@@ -45,8 +30,21 @@ func (o *overlayFS) norm(name string) string {
 	return clean
 }
 
+func newOverlayFS(base afero.Fs, docs map[string][]byte) afero.Fs {
+	if len(docs) == 0 {
+		return base
+	}
+	cp := make(map[string][]byte, len(docs))
+	for k, v := range docs {
+		if clean := normOverlayPath(k); clean != "" {
+			cp[clean] = v
+		}
+	}
+	return &overlayFS{Fs: base, files: cp}
+}
+
 func (o *overlayFS) Open(name string) (afero.File, error) {
-	key := o.norm(name)
+	key := normOverlayPath(name)
 	if data, ok := o.files[key]; ok {
 		return newMemFile(path.Base(key), data), nil
 	}
@@ -78,7 +76,7 @@ func (o *overlayFS) OpenFile(name string, flag int, perm os.FileMode) (afero.Fil
 }
 
 func (o *overlayFS) Stat(name string) (os.FileInfo, error) {
-	key := o.norm(name)
+	key := normOverlayPath(name)
 	if data, ok := o.files[key]; ok {
 		return memFileInfo{name: path.Base(key), size: int64(len(data))}, nil
 	}
@@ -154,8 +152,18 @@ func (m memFileInfo) ModTime() time.Time { return time.Time{} }
 func (m memFileInfo) IsDir() bool        { return m.isDir }
 func (m memFileInfo) Sys() any           { return nil }
 
+type readOnlyFileStub struct{}
+
+func (readOnlyFileStub) Close() error                       { return nil }
+func (readOnlyFileStub) Sync() error                        { return nil }
+func (readOnlyFileStub) Truncate(int64) error               { return os.ErrPermission }
+func (readOnlyFileStub) Write([]byte) (int, error)          { return 0, os.ErrPermission }
+func (readOnlyFileStub) WriteAt([]byte, int64) (int, error) { return 0, os.ErrPermission }
+func (readOnlyFileStub) WriteString(string) (int, error)    { return 0, os.ErrPermission }
+
 type memFile struct {
 	*bytes.Reader
+	readOnlyFileStub
 	name string
 	size int64
 }
@@ -164,31 +172,25 @@ func newMemFile(name string, data []byte) *memFile {
 	return &memFile{Reader: bytes.NewReader(data), name: name, size: int64(len(data))}
 }
 
-func (f *memFile) Close() error                       { return nil }
 func (f *memFile) Name() string                       { return f.name }
 func (f *memFile) Stat() (os.FileInfo, error)         { return memFileInfo{name: f.name, size: f.size}, nil }
 func (f *memFile) Readdir(int) ([]os.FileInfo, error) { return nil, os.ErrInvalid }
 func (f *memFile) Readdirnames(int) ([]string, error) { return nil, os.ErrInvalid }
-func (f *memFile) Sync() error                        { return nil }
-func (f *memFile) Truncate(int64) error               { return os.ErrPermission }
-func (f *memFile) Write([]byte) (int, error)          { return 0, os.ErrPermission }
-func (f *memFile) WriteAt([]byte, int64) (int, error) { return 0, os.ErrPermission }
-func (f *memFile) WriteString(string) (int, error)    { return 0, os.ErrPermission }
 
 type overlayDir struct {
+	readOnlyFileStub
 	name    string
 	entries []os.FileInfo
 	offset  int
 }
 
-func (d *overlayDir) Close() error               { return nil }
-func (d *overlayDir) Name() string               { return d.name }
-func (d *overlayDir) Stat() (os.FileInfo, error) { return memFileInfo{name: path.Base(d.name), isDir: true}, nil }
-func (d *overlayDir) Read([]byte) (int, error)   { return 0, io.EOF }
-func (d *overlayDir) ReadAt([]byte, int64) (int, error) {
-	return 0, io.EOF
+func (d *overlayDir) Name() string { return d.name }
+func (d *overlayDir) Stat() (os.FileInfo, error) {
+	return memFileInfo{name: path.Base(d.name), isDir: true}, nil
 }
-func (d *overlayDir) Seek(int64, int) (int64, error) { return 0, nil }
+func (d *overlayDir) Read([]byte) (int, error)          { return 0, io.EOF }
+func (d *overlayDir) ReadAt([]byte, int64) (int, error) { return 0, io.EOF }
+func (d *overlayDir) Seek(int64, int) (int64, error)    { return 0, nil }
 func (d *overlayDir) Readdir(count int) ([]os.FileInfo, error) {
 	if count <= 0 {
 		out := d.entries[d.offset:]
@@ -211,8 +213,3 @@ func (d *overlayDir) Readdirnames(count int) ([]string, error) {
 	}
 	return names, err
 }
-func (d *overlayDir) Sync() error                        { return nil }
-func (d *overlayDir) Truncate(int64) error               { return os.ErrPermission }
-func (d *overlayDir) Write([]byte) (int, error)          { return 0, os.ErrPermission }
-func (d *overlayDir) WriteAt([]byte, int64) (int, error) { return 0, os.ErrPermission }
-func (d *overlayDir) WriteString(string) (int, error)    { return 0, os.ErrPermission }

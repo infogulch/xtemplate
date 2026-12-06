@@ -123,42 +123,43 @@ func (f *DotFlush) SendSSE(args ...string) (string, error) {
 		return "", fmt.Errorf("wrong number of args provided. got %d, need 1-4", len(args))
 	}
 	written := false
-	if event != "" {
-		if _, err := fmt.Fprintf(f.flusher, "event: %s\n", sseFirstLine(event)); err != nil {
-			return "", err
+	writef := func(format string, a ...any) error {
+		if _, err := fmt.Fprintf(f.flusher, format, a...); err != nil {
+			return err
 		}
 		written = true
+		return nil
+	}
+	if event != "" {
+		if err := writef("event: %s\n", sseFirstLine(event)); err != nil {
+			return "", err
+		}
 	}
 	if data != "" {
-		normalized := sseLineNormalizer.Replace(data)
-		for _, line := range strings.Split(normalized, "\n") {
-			if _, err := fmt.Fprintf(f.flusher, "data: %s\n", line); err != nil {
+		for _, line := range strings.Split(sseLineNormalizer.Replace(data), "\n") {
+			if err := writef("data: %s\n", line); err != nil {
 				return "", err
 			}
-			written = true
 		}
 	} else if event != "" {
 		// WHATWG SSE §9.2.6 discards events when no data field is present;
 		// emit an empty data line so named events dispatch with e.data == "".
-		if _, err := fmt.Fprintf(f.flusher, "data:\n"); err != nil {
+		if err := writef("data:\n"); err != nil {
 			return "", err
 		}
-		written = true
 	}
 	if id != "" {
-		if _, err := fmt.Fprintf(f.flusher, "id: %s\n", sseFirstLine(id)); err != nil {
+		if err := writef("id: %s\n", sseFirstLine(id)); err != nil {
 			return "", err
 		}
-		written = true
 	}
 	if retry != "" {
-		if _, err := fmt.Fprintf(f.flusher, "retry: %s\n", sseFirstLine(retry)); err != nil {
+		if err := writef("retry: %s\n", sseFirstLine(retry)); err != nil {
 			return "", err
 		}
-		written = true
 	}
 	if written {
-		if _, err := fmt.Fprintf(f.flusher, "\n"); err != nil {
+		if err := writef("\n"); err != nil {
 			return "", err
 		}
 		f.flusher.Flush()

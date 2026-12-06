@@ -6,28 +6,15 @@ package caddyfile
 
 import (
 	"encoding/json"
-	"strconv"
 
-	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
-	xtc "github.com/infogulch/xtemplate/caddy"
+	"github.com/infogulch/xtemplate/internal/caddyutil"
 	_ "github.com/infogulch/xtemplate/plugins/dotbus"
 )
 
-type busCaddyfile struct{}
+func init() { caddyutil.RegisterBlockParser("xtemplate.plugins.bus", parse) }
 
-func init() { caddy.RegisterModule(busCaddyfile{}) }
-
-func (busCaddyfile) CaddyModule() caddy.ModuleInfo {
-	return caddy.ModuleInfo{
-		ID:  "xtemplate.plugins.bus",
-		New: func() caddy.Module { return new(busCaddyfile) },
-	}
-}
-
-var _ xtc.CaddyfileBlockParser = (*busCaddyfile)(nil)
-
-func (busCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, error) {
+func parse(h httpcaddyfile.Helper) (json.RawMessage, error) {
 	type result struct {
 		Buffer int `json:"buffer,omitempty"`
 	}
@@ -35,16 +22,9 @@ func (busCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, err
 	for h.NextBlock(1) {
 		switch h.Val() {
 		case "buffer":
-			var s string
-			if !h.AllArgs(&s) {
-				return nil, h.ArgErr()
-			}
-			n, err := strconv.Atoi(s)
+			n, err := caddyutil.ParseNonNegInt(h, "buffer")
 			if err != nil {
-				return nil, h.Errf("buffer must be an integer: %v", err)
-			}
-			if n < 0 {
-				return nil, h.Errf("buffer must be >= 0")
+				return nil, err
 			}
 			cfg.Buffer = n
 		default:

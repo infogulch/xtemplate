@@ -4,28 +4,15 @@ package caddyfile
 
 import (
 	"encoding/json"
-	"strconv"
 
-	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
-	xtc "github.com/infogulch/xtemplate/caddy"
+	"github.com/infogulch/xtemplate/internal/caddyutil"
 	_ "github.com/infogulch/xtemplate/plugins/dotsql"
 )
 
-type sqlCaddyfile struct{}
+func init() { caddyutil.RegisterBlockParser("xtemplate.plugins.sql", parse) }
 
-func init() { caddy.RegisterModule(sqlCaddyfile{}) }
-
-func (sqlCaddyfile) CaddyModule() caddy.ModuleInfo {
-	return caddy.ModuleInfo{
-		ID:  "xtemplate.plugins.sql",
-		New: func() caddy.Module { return new(sqlCaddyfile) },
-	}
-}
-
-var _ xtc.CaddyfileBlockParser = (*sqlCaddyfile)(nil)
-
-func (sqlCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, error) {
+func parse(h httpcaddyfile.Helper) (json.RawMessage, error) {
 	var driver, connstr string
 	var maxOpen int
 	for h.NextBlock(1) {
@@ -39,13 +26,9 @@ func (sqlCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, err
 				return nil, h.ArgErr()
 			}
 		case "max_open_conns":
-			var s string
-			if !h.AllArgs(&s) {
-				return nil, h.ArgErr()
-			}
-			n, err := strconv.Atoi(s)
-			if err != nil || n < 0 {
-				return nil, h.Errf("max_open_conns must be a non-negative int, got %q", s)
+			n, err := caddyutil.ParseNonNegInt(h, "max_open_conns")
+			if err != nil {
+				return nil, err
 			}
 			maxOpen = n
 		default:

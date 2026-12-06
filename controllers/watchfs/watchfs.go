@@ -61,11 +61,7 @@ func (s *Controller) Start(server *xtemplate.Server) error {
 	if err != nil {
 		return err
 	}
-	log := server.Logger()
-	if log == nil {
-		log = slog.Default()
-	}
-	log = log.WithGroup("controller")
+	log := server.Logger().WithGroup("controller")
 	ctx := server.Context()
 
 	halt, err := watch.Watch(dirs, debounce, log.WithGroup("fswatch"), func() bool {

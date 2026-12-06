@@ -93,48 +93,182 @@ func (config Config) Instance() (_ *Instance, err error) {
 // Check validates templates, routes, plugins, and config without running
 // plugin Initializers or INIT templates (safe for offline CI and editors).
 // Forces Minify to false so diagnostics report original file and line numbers.
-func (config Config) Check() error {
+func (config Config) Check() (err error) {
 	config.SetDefaults()
 	config.cloneSlices()
 	noMinify := false
 	config.Minify = &noMinify
-	for _, encoding := range config.Precompress {
-		if _, ok := encodingExts[encoding]; !ok {
-			return errors.Join(fmt.Errorf("unsupported encoding: %s", encoding), onCloseFunc(&config.onClose)())
+
+	handedOff := false
+	defer func() {
+		if !handedOff && err != nil {
+			err = errors.Join(err, onCloseFunc(&config.onClose)())
 		}
+	}()
+
+	if errs := validatePrecompress(config.Precompress); len(errs) > 0 {
+		return errs[0]
 	}
 	config.Precompress = nil
 
-	if config.TemplateFS == nil {
-		if _, err := config.MaterializeController(""); err != nil {
-			return errors.Join(err, onCloseFunc(&config.onClose)())
-		}
-		ctrl := config.Controller
-		config.Controller = nil
-		config.ControllerRaw = nil
-		opts, err := ctrl.Init(config.Ctx, config.Logger)
-		if err != nil {
-			return errors.Join(fmt.Errorf("xtemplate: controller init: %w", err), onCloseFunc(&config.onClose)())
-		}
-		if _, err := config.Options(opts...); err != nil {
-			return errors.Join(err, onCloseFunc(&config.onClose)())
-		}
-		if config.TemplateFS == nil {
-			return errors.Join(
-				fmt.Errorf("xtemplate: Check requires a local template FS (pass --template-dir / WithTemplateDir, or use an os/watchfs controller)"),
-				onCloseFunc(&config.onClose)(),
-			)
-		}
-	} else {
-		config.Controller = nil
-		config.ControllerRaw = nil
+	if err := config.resolveOfflineTemplateFS("Check"); err != nil {
+		return err
 	}
 
+	handedOff = true
 	inst, err := config.build(true)
 	if err != nil {
 		return err
 	}
 	return inst.Close()
+}
+
+func (c *Config) resolveOfflineTemplateFS(caller string) error {
+	if c.TemplateFS != nil {
+		c.Controller = nil
+		c.ControllerRaw = nil
+		return nil
+	}
+	if _, err := c.MaterializeController(""); err != nil {
+		return err
+	}
+	ctrl := c.Controller
+	c.Controller = nil
+	c.ControllerRaw = nil
+	opts, err := ctrl.Init(c.Ctx, c.Logger)
+	if err != nil {
+		return fmt.Errorf("xtemplate: controller init: %w", err)
+	}
+	if _, err := c.Options(opts...); err != nil {
+		return err
+	}
+	if c.TemplateFS == nil {
+		return fmt.Errorf("xtemplate: %s requires a local template FS (pass --template-dir / WithTemplateDir, or use an os/watchfs controller)", caller)
+	}
+	return nil
+}
+
+func validatePrecompress(encodings []string) []error {
+	var errs []error
+	for _, enc := range encodings {
+		if _, ok := encodingExts[enc]; !ok {
+			errs = append(errs, fmt.Errorf("unsupported encoding: %s", enc))
+		}
+	}
+	return errs
+}
+
+func buildCrossOrigin(cfg CrossOriginConfig) (*http.CrossOriginProtection, []error) {
+	if cfg.Disabled {
+		return nil, nil
+	}
+	cop := http.NewCrossOriginProtection()
+	var errs []error
+	for _, origin := range cfg.TrustedOrigins {
+		if err := cop.AddTrustedOrigin(origin); err != nil {
+			errs = append(errs, fmt.Errorf("xtemplate: invalid trusted origin %q: %w", origin, err))
+		}
+	}
+	for _, pattern := range cfg.InsecureBypassPatterns {
+		if err := analyze.Catch("invalid insecure bypass pattern", func() { cop.AddInsecureBypassPattern(pattern) }); err != nil {
+			errs = append(errs, fmt.Errorf("xtemplate: invalid insecure bypass pattern %q: %w", pattern, err))
+		}
+	}
+	return cop, errs
+}
+
+func (c *Config) buildFuncMap() template.FuncMap {
+	funcs := template.FuncMap{}
+	maps.Copy(funcs, xtemplateFuncs)
+	// Sprout, via the sprigin compatibility layer: Sprig names and call
+	// order (upper, atoi, list, dict, toJson, fromJson, unset, slice, …)
+	// keep working, and Sprout's canonical names are registered too.
+	// Deprecation warnings for legacy names and argument order go to the
+	// instance logger.
+	maps.Copy(funcs, sprigin.HtmlFuncMapWith(sprigin.WithLogger(c.Logger)))
+	for _, extra := range c.FuncMaps {
+		maps.Copy(funcs, extra)
+	}
+	return funcs
+}
+
+type resolvedPlugins struct {
+	builtins     []Plugin
+	user         []Plugin
+	dotProviders []DotProvider
+	middlewares  []Middleware
+	metaHandlers []MetaHandler
+	dcInstance   dotXProvider
+	dcReq        dotReqProvider
+	dcVars       dotVarsProvider
+	dcResp       dotRespProvider
+	dcFlush      *dotFlushProvider
+}
+
+func resolveInstancePlugins(inst *Instance) (*resolvedPlugins, error) {
+	rp := &resolvedPlugins{
+		dcInstance: dotXProvider{inst},
+		dcFlush:    &dotFlushProvider{},
+	}
+	rp.builtins = []Plugin{rp.dcInstance, rp.dcReq, rp.dcVars, rp.dcResp, rp.dcFlush}
+
+	rawPlugins, err := resolvePlugins(inst.config.PluginsRaw)
+	if err != nil {
+		return nil, err
+	}
+	goPlugins, err := materializeFactories(inst.config.Plugins)
+	if err != nil {
+		return nil, err
+	}
+	rp.user = append(rawPlugins, goPlugins...)
+
+	seen := map[string]bool{
+		rp.dcInstance.FieldName(): true,
+		rp.dcReq.FieldName():      true,
+		rp.dcVars.FieldName():     true,
+		rp.dcResp.FieldName():     true,
+		rp.dcFlush.FieldName():    true,
+	}
+	for _, p := range rp.user {
+		dp, isDot := p.(DotProvider)
+		mw, isMW := p.(Middleware)
+		mh, isMeta := p.(MetaHandler)
+		_, isInit := p.(Initializer)
+		_, isClose := p.(Closer)
+		if !isDot && !isMW && !isMeta && !isInit && !isClose {
+			return nil, fmt.Errorf("xtemplate: plugin %T implements no capability interfaces (DotProvider, Middleware, MetaHandler, Initializer, Closer)", p)
+		}
+		if isDot {
+			name := dp.FieldName()
+			if err := validatePluginFieldName(name); err != nil {
+				return nil, fmt.Errorf("dot provider %T: %w", p, err)
+			}
+			if seen[name] {
+				return nil, fmt.Errorf("dot field name '%s' is used more than once", name)
+			}
+			seen[name] = true
+			rp.dotProviders = append(rp.dotProviders, dp)
+		}
+		if isMW {
+			rp.middlewares = append(rp.middlewares, mw)
+		}
+		if isMeta {
+			rp.metaHandlers = append(rp.metaHandlers, mh)
+		}
+	}
+	return rp, nil
+}
+
+func (rp *resolvedPlugins) makeDots() (bufferDot, flusherDot dot, err error) {
+	// Builtin order: {X, Req, Vars} + configured dot providers + {Resp | Flush}.
+	common := []DotProvider{rp.dcInstance, rp.dcReq, rp.dcVars}
+	if bufferDot, err = makeDot(slices.Concat(common, rp.dotProviders, []DotProvider{rp.dcResp})); err != nil {
+		return dot{}, dot{}, fmt.Errorf("failed to build buffer dot: %w", err)
+	}
+	if flusherDot, err = makeDot(slices.Concat(common, rp.dotProviders, []DotProvider{rp.dcFlush})); err != nil {
+		return dot{}, dot{}, fmt.Errorf("failed to build flusher dot: %w", err)
+	}
+	return bufferDot, flusherDot, nil
 }
 
 // invokeOnClose runs onClose callbacks in reverse order (same as Instance.Close).
@@ -181,10 +315,8 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 	inst.files = make(map[string]*fileInfo)
 
 	if len(inst.config.Precompress) > 0 {
-		for _, encoding := range inst.config.Precompress {
-			if _, ok := encodingExts[encoding]; !ok {
-				return nil, fmt.Errorf("unsupported encoding: %s", encoding)
-			}
+		if errs := validatePrecompress(inst.config.Precompress); len(errs) > 0 {
+			return nil, errs[0]
 		}
 		tempdir, err := os.MkdirTemp("", "xtemplate-precompress-*")
 		if err != nil {
@@ -198,19 +330,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 		inst.config.TemplateFS = afero.NewCopyOnWriteFs(inst.config.TemplateFS, overlay)
 	}
 
-	{
-		inst.funcs = template.FuncMap{}
-		maps.Copy(inst.funcs, xtemplateFuncs)
-		// Sprout, via the sprigin compatibility layer: Sprig names and call
-		// order (upper, atoi, list, dict, toJson, fromJson, unset, slice, …)
-		// keep working, and Sprout's canonical names are registered too.
-		// Deprecation warnings for legacy names and argument order go to the
-		// instance logger.
-		maps.Copy(inst.funcs, sprigin.HtmlFuncMapWith(sprigin.WithLogger(inst.config.Logger)))
-		for _, extra := range inst.config.FuncMaps {
-			maps.Copy(inst.funcs, extra)
-		}
-	}
+	inst.funcs = inst.config.buildFuncMap()
 	// Funcs must be installed before any parse trees are added to the set.
 	inst.templates = template.New(".").Delims(inst.config.LDelim, inst.config.RDelim).Funcs(inst.funcs)
 
@@ -260,7 +380,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 
 	for _, route := range build.config.Handlers {
 		pattern, handler := route.Pattern, route.Handler
-		if err := catch(fmt.Sprintf("add custom handler to servemux '%s'", pattern), func() { build.router.Handle(pattern, handler) }); err != nil {
+		if err := analyze.Catch(fmt.Sprintf("add custom handler to servemux '%s'", pattern), func() { build.router.Handle(pattern, handler) }); err != nil {
 			return nil, err
 		}
 		build.routes = append(build.routes, Route{pattern, handler})
@@ -268,108 +388,55 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 		build.stats.Routes += 1
 	}
 
-	dcInstance := dotXProvider{build.Instance}
-	dcReq := dotReqProvider{}
-	dcVars := dotVarsProvider{}
-	dcResp := dotRespProvider{}
-	dcFlush := &dotFlushProvider{}
+	rp, err := resolveInstancePlugins(build.Instance)
+	if err != nil {
+		return nil, err
+	}
 
-	var dotProviders []DotProvider
-	var middlewares []Middleware
-	var metaHandlers []MetaHandler
-
-	{
-		rawPlugins, err := resolvePlugins(build.config.PluginsRaw)
+	// Dispatch routes and top-level {{meta}} declarations before Init (runs
+	// in both Instance and Check so meta syntax and route coverage validate
+	// offline). Fail closed if any meta name in templates goes unclaimed.
+	claimedMeta := make(map[string]bool)
+	for _, mh := range rp.metaHandlers {
+		handled, err := mh.HandleMeta(cloneRouteInfos(build.routeInfos))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("failed to handle meta for plugin %s: %w", pluginName(mh), err)
 		}
-		goPlugins, err := materializeFactories(build.config.Plugins)
-		if err != nil {
-			return nil, err
+		for _, name := range handled {
+			claimedMeta[name] = true
 		}
-		userPlugins := append(rawPlugins, goPlugins...)
-
-		seen := map[string]bool{
-			dcInstance.FieldName(): true,
-			dcReq.FieldName():      true,
-			dcVars.FieldName():     true,
-			dcResp.FieldName():     true,
-			dcFlush.FieldName():    true,
-		}
-		for _, p := range userPlugins {
-			dp, isDot := p.(DotProvider)
-			mw, isMW := p.(Middleware)
-			mh, isMeta := p.(MetaHandler)
-			_, isInit := p.(Initializer)
-			_, isClose := p.(Closer)
-			if !isDot && !isMW && !isMeta && !isInit && !isClose {
-				return nil, fmt.Errorf("xtemplate: plugin %T implements no capability interfaces (DotProvider, Middleware, MetaHandler, Initializer, Closer)", p)
-			}
-			if isDot {
-				name := dp.FieldName()
-				if err := validatePluginFieldName(name); err != nil {
-					return nil, fmt.Errorf("dot provider %T: %w", p, err)
+	}
+	for _, ri := range build.routeInfos {
+		for _, m := range ri.Meta {
+			if !claimedMeta[m.Name] {
+				if ri.Pattern != "" {
+					return nil, fmt.Errorf("xtemplate: unhandled meta %q on route %q (%s): no configured plugin claims it", m.Name, ri.Pattern, ri.Path)
 				}
-				if seen[name] {
-					return nil, fmt.Errorf("dot field name '%s' is used more than once", name)
-				}
-				seen[name] = true
-				dotProviders = append(dotProviders, dp)
-			}
-			if isMW {
-				middlewares = append(middlewares, mw)
-			}
-			if isMeta {
-				metaHandlers = append(metaHandlers, mh)
+				return nil, fmt.Errorf("xtemplate: unhandled meta %q in %s: no configured plugin claims it", m.Name, ri.Path)
 			}
 		}
+	}
 
-		// Dispatch routes and top-level {{meta}} declarations before Init (runs
-		// in both Instance and Check so meta syntax and route coverage validate
-		// offline). Fail closed if any meta name in templates goes unclaimed.
-		claimedMeta := make(map[string]bool)
-		for _, mh := range metaHandlers {
-			handled, err := mh.HandleMeta(cloneRouteInfos(build.routeInfos))
-			if err != nil {
-				return nil, fmt.Errorf("failed to handle meta for plugin %s: %w", pluginName(mh), err)
-			}
-			for _, name := range handled {
-				claimedMeta[name] = true
-			}
-		}
-		for _, ri := range build.routeInfos {
-			for _, m := range ri.Meta {
-				if !claimedMeta[m.Name] {
-					if ri.Pattern != "" {
-						return nil, fmt.Errorf("xtemplate: unhandled meta %q on route %q (%s): no configured plugin claims it", m.Name, ri.Pattern, ri.Path)
-					}
-					return nil, fmt.Errorf("xtemplate: unhandled meta %q in %s: no configured plugin claims it", m.Name, ri.Path)
+	if !checkOnly {
+		// Process all plugins for initialization and closing.
+		for _, p := range slices.Concat(rp.builtins, rp.user) {
+			if di, ok := p.(Initializer); ok {
+				start := time.Now()
+				err := di.Init(build.config.Ctx)
+				build.config.Logger.Debug("initialized plugin", "name", pluginName(p), "type", reflect.TypeOf(p).String(), "duration", time.Since(start))
+				if err != nil {
+					return nil, fmt.Errorf("failed to initialize plugin %s: %w", pluginName(p), err)
 				}
 			}
-		}
-
-		if !checkOnly {
-			// Process all plugins for initialization and closing.
-			allPlugins := slices.Concat([]Plugin{dcInstance, dcReq, dcVars, dcResp, dcFlush}, userPlugins)
-			for _, p := range allPlugins {
-				if di, ok := p.(Initializer); ok {
-					start := time.Now()
-					err := di.Init(build.config.Ctx)
-					build.config.Logger.Debug("initialized plugin", "name", pluginName(p), "type", reflect.TypeOf(p).String(), "duration", time.Since(start))
+			// Any plugin that implements Closer is added to the close list after initialization.
+			if dc, ok := p.(Closer); ok {
+				inst.config.onClose = append(inst.config.onClose, func() error {
+					err := dc.Close()
 					if err != nil {
-						return nil, fmt.Errorf("failed to initialize plugin %s: %w", pluginName(p), err)
+						err = fmt.Errorf("failed to close plugin %s (%T): %w", pluginName(p), p, err)
 					}
-				}
-				// Any plugin that implements Closer is added to the close list after initialization.
-				if dc, ok := p.(Closer); ok {
-					inst.config.onClose = append(inst.config.onClose, func() error {
-						err := dc.Close()
-						if err != nil {
-							err = fmt.Errorf("failed to close plugin %s (%T): %w", pluginName(p), p, err)
-						}
-						return err
-					})
-				}
+					return err
+				})
 			}
 		}
 	}
@@ -384,12 +451,8 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 		return nil
 	})
 
-	// Builtin order: {X, Req, Vars} + configured dot providers + {Resp | Flush}.
-	if build.bufferDot, err = makeDot(slices.Concat([]DotProvider{dcInstance, dcReq, dcVars}, dotProviders, []DotProvider{dcResp})); err != nil {
-		return nil, fmt.Errorf("failed to build buffer dot: %w", err)
-	}
-	if build.flusherDot, err = makeDot(slices.Concat([]DotProvider{dcInstance, dcReq, dcVars}, dotProviders, []DotProvider{dcFlush})); err != nil {
-		return nil, fmt.Errorf("failed to build flusher dot: %w", err)
+	if build.bufferDot, build.flusherDot, err = rp.makeDots(); err != nil {
+		return nil, err
 	}
 
 	if err := analyze.ValidateTemplates(build.templates, build.funcs, build.templateKinds, build.bufferDot.typ, build.flusherDot.typ); err != nil {
@@ -401,7 +464,7 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 	if !checkOnly {
 		// Wrap router with Middleware plugins in config slice order (first = outermost),
 		// keeping CrossOriginProtection at the outer edge outside the plugin list.
-		for _, mw := range slices.Backward(middlewares) {
+		for _, mw := range slices.Backward(rp.middlewares) {
 			wrapped := mw.Wrap(h)
 			if wrapped == nil {
 				return nil, fmt.Errorf("xtemplate: middleware plugin %T Wrap returned nil handler", mw)
@@ -409,21 +472,14 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 			h = wrapped
 		}
 	}
-	if build.config.CrossOrigin.Disabled {
-		build.handler = h
-	} else {
-		cop := http.NewCrossOriginProtection()
-		for _, origin := range build.config.CrossOrigin.TrustedOrigins {
-			if err := cop.AddTrustedOrigin(origin); err != nil {
-				return nil, fmt.Errorf("xtemplate: invalid trusted origin %q: %w", origin, err)
-			}
-		}
-		for _, pattern := range build.config.CrossOrigin.InsecureBypassPatterns {
-			if err := catch("invalid insecure bypass pattern", func() { cop.AddInsecureBypassPattern(pattern) }); err != nil {
-				return nil, fmt.Errorf("xtemplate: invalid insecure bypass pattern %q: %w", pattern, err)
-			}
-		}
+	cop, copErrs := buildCrossOrigin(build.config.CrossOrigin)
+	if len(copErrs) > 0 {
+		return nil, copErrs[0]
+	}
+	if cop != nil {
 		build.handler = cop.Handler(h)
+	} else {
+		build.handler = h
 	}
 
 	if checkOnly {
@@ -749,6 +805,9 @@ var loggerKey = loggerType{}
 func Logger(ctx context.Context) *slog.Logger {
 	if ctx != nil {
 		if st, ok := ctx.Value(requestStateKey{}).(*requestState); ok && st != nil && st.baseLog != nil {
+			if st.baseLog.Handler() == slog.DiscardHandler {
+				return st.baseLog
+			}
 			return st.logger()
 		}
 		if log, ok := ctx.Value(loggerKey).(*slog.Logger); ok && log != nil {
@@ -756,6 +815,26 @@ func Logger(ctx context.Context) *slog.Logger {
 		}
 	}
 	return slog.Default()
+}
+
+// LoggerIf returns the request-scoped logger and true when logging at level is
+// enabled on ctx, or (nil, false) otherwise. Checking level against the base
+// logger before constructing the lazy per-request wrapper avoids allocating on
+// disabled hot paths.
+func LoggerIf(ctx context.Context, level slog.Level) (*slog.Logger, bool) {
+	if ctx != nil {
+		if st, ok := ctx.Value(requestStateKey{}).(*requestState); ok && st != nil && st.baseLog != nil {
+			if !st.baseLog.Enabled(ctx, level) {
+				return nil, false
+			}
+			return st.logger(), true
+		}
+	}
+	log := Logger(ctx)
+	if !log.Enabled(ctx, level) {
+		return nil, false
+	}
+	return log, true
 }
 
 func cloneRouteInfos(src []RouteInfo) []RouteInfo {

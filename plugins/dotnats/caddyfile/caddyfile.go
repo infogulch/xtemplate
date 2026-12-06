@@ -8,26 +8,14 @@ package caddyfile
 import (
 	"encoding/json"
 
-	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
-	xtc "github.com/infogulch/xtemplate/caddy"
+	"github.com/infogulch/xtemplate/internal/caddyutil"
 	_ "github.com/infogulch/xtemplate/plugins/dotnats"
 )
 
-type natsCaddyfile struct{}
+func init() { caddyutil.RegisterBlockParser("xtemplate.plugins.nats", parse) }
 
-func init() { caddy.RegisterModule(natsCaddyfile{}) }
-
-func (natsCaddyfile) CaddyModule() caddy.ModuleInfo {
-	return caddy.ModuleInfo{
-		ID:  "xtemplate.plugins.nats",
-		New: func() caddy.Module { return new(natsCaddyfile) },
-	}
-}
-
-var _ xtc.CaddyfileBlockParser = (*natsCaddyfile)(nil)
-
-func (natsCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, error) {
+func parse(h httpcaddyfile.Helper) (json.RawMessage, error) {
 	type connOptions struct {
 		// nats.Options.Url has no json tag, so the key is the field name "Url".
 		Url string `json:"Url,omitempty"`

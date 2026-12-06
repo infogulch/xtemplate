@@ -4,28 +4,15 @@ package caddyfile
 
 import (
 	"encoding/json"
-	"strconv"
 
-	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
-	xtc "github.com/infogulch/xtemplate/caddy"
+	"github.com/infogulch/xtemplate/internal/caddyutil"
 	_ "github.com/infogulch/xtemplate/plugins/dotfs"
 )
 
-type fsCaddyfile struct{}
+func init() { caddyutil.RegisterBlockParser("xtemplate.plugins.fs", parse) }
 
-func init() { caddy.RegisterModule(fsCaddyfile{}) }
-
-func (fsCaddyfile) CaddyModule() caddy.ModuleInfo {
-	return caddy.ModuleInfo{
-		ID:  "xtemplate.plugins.fs",
-		New: func() caddy.Module { return new(fsCaddyfile) },
-	}
-}
-
-var _ xtc.CaddyfileBlockParser = (*fsCaddyfile)(nil)
-
-func (fsCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, error) {
+func parse(h httpcaddyfile.Helper) (json.RawMessage, error) {
 	var path string
 	var writable bool
 	for h.NextBlock(1) {
@@ -35,13 +22,9 @@ func (fsCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, erro
 				return nil, h.ArgErr()
 			}
 		case "writable":
-			var s string
-			if !h.AllArgs(&s) {
-				return nil, h.ArgErr()
-			}
-			b, err := strconv.ParseBool(s)
+			b, err := caddyutil.ParseBoolArg(h)
 			if err != nil {
-				return nil, h.Errf("writable must be a boolean: %v", err)
+				return nil, err
 			}
 			writable = b
 		default:

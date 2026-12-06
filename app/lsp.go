@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/infogulch/xtemplate"
 	"github.com/infogulch/xtemplate/internal/lsp"
@@ -23,12 +22,7 @@ import (
 func LSP(args []string, r io.Reader, w io.Writer, overrides ...xtemplate.Option) error {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
-	var leadingDir string
-	flagArgs := args
-	if len(flagArgs) > 0 && !strings.HasPrefix(flagArgs[0], "-") {
-		leadingDir = flagArgs[0]
-		flagArgs = flagArgs[1:]
-	}
+	leadingDir, flagArgs := splitLeadingDir(args)
 
 	if done, err := preflightLSPFlags(flagArgs, w); err != nil || done {
 		return err
@@ -90,7 +84,7 @@ func loadLSPConfig(workspaceRoot, leadingDir string, flagArgs []string, override
 	if len(p0.configFiles) == 0 && leadingDir == "" && workspaceRoot != "" {
 		for _, candidate := range []string{"config.json", "xtemplate.json"} {
 			full := filepath.Join(workspaceRoot, candidate)
-			if info, statErr := os.Stat(full); statErr == nil && !info.IsDir() {
+			if fileExists(full) {
 				effectiveArgs = append([]string{"-f", full}, effectiveArgs...)
 				configDir = workspaceRoot
 				break
@@ -113,9 +107,6 @@ func loadLSPConfig(workspaceRoot, leadingDir string, flagArgs []string, override
 		return xtemplate.Config{}, "", err
 	}
 	cfg.Logger = slog.New(slog.DiscardHandler)
-	if len(cfg.ControllerRaw) > 0 {
-		hasExplicitTpl = true
-	}
 
 	var extra []xtemplate.Option
 	if leadingDir != "" {

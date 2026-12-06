@@ -33,10 +33,10 @@ type Server struct {
 	baseCfg       xtemplate.Config
 	cfgLoaded     bool
 
-	openDocs      map[string]string                  // URI -> dirty buffer content
+	openDocs      map[string]string                // URI -> dirty buffer content
 	lastAnalysis  *analyze.Analysis                // most recent workspace analysis
 	lastGoodFiles map[string]*analyze.FileAnalysis // relPath -> last clean FileAnalysis
-	publishedURIs map[string]bool                    // URIs with active diagnostics
+	publishedURIs map[string]bool                  // URIs with active diagnostics
 	shutdown      bool
 }
 
@@ -107,6 +107,14 @@ func hasRequestID(id json.RawMessage) bool {
 	return len(id) > 0 && string(id) != "null"
 }
 
+func replyRequest[P any](s *Server, req *rpcRequest, fn func(P) any) error {
+	var params P
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return s.conn.replyError(req.ID, errCodeInvalidParams, err.Error())
+	}
+	return s.conn.reply(req.ID, fn(params))
+}
+
 func (s *Server) dispatch(req *rpcRequest) error {
 	switch req.Method {
 	case "initialize":
@@ -162,37 +170,19 @@ func (s *Server) dispatch(req *rpcRequest) error {
 		s.analyzeAndPublish()
 		return nil
 	case "textDocument/completion":
-		var params TextDocumentPositionParams
-		if err := json.Unmarshal(req.Params, &params); err != nil {
-			return s.conn.replyError(req.ID, errCodeInvalidParams, err.Error())
-		}
-		return s.conn.reply(req.ID, s.handleCompletion(params))
+		return replyRequest(s, req, func(p TextDocumentPositionParams) any { return s.handleCompletion(p) })
 	case "textDocument/hover":
-		var params TextDocumentPositionParams
-		if err := json.Unmarshal(req.Params, &params); err != nil {
-			return s.conn.replyError(req.ID, errCodeInvalidParams, err.Error())
-		}
-		return s.conn.reply(req.ID, s.handleHover(params))
+		return replyRequest(s, req, func(p TextDocumentPositionParams) any { return s.handleHover(p) })
 	case "textDocument/definition":
-		var params TextDocumentPositionParams
-		if err := json.Unmarshal(req.Params, &params); err != nil {
-			return s.conn.replyError(req.ID, errCodeInvalidParams, err.Error())
-		}
-		return s.conn.reply(req.ID, s.handleDefinition(params))
+		return replyRequest(s, req, func(p TextDocumentPositionParams) any { return s.handleDefinition(p) })
 	case "textDocument/references":
-		var params ReferenceParams
-		if err := json.Unmarshal(req.Params, &params); err != nil {
-			return s.conn.replyError(req.ID, errCodeInvalidParams, err.Error())
-		}
-		return s.conn.reply(req.ID, s.handleReferences(params))
+		return replyRequest(s, req, func(p ReferenceParams) any { return s.handleReferences(p) })
 	case "textDocument/documentSymbol":
-		var params struct {
+		return replyRequest(s, req, func(p struct {
 			TextDocument TextDocumentIdentifier `json:"textDocument"`
-		}
-		if err := json.Unmarshal(req.Params, &params); err != nil {
-			return s.conn.replyError(req.ID, errCodeInvalidParams, err.Error())
-		}
-		return s.conn.reply(req.ID, s.handleDocumentSymbol(params.TextDocument.URI))
+		}) any {
+			return s.handleDocumentSymbol(p.TextDocument.URI)
+		})
 	default:
 		if hasRequestID(req.ID) {
 			return s.conn.replyError(req.ID, errCodeMethodNotFound, "method not found: "+req.Method)
@@ -250,9 +240,9 @@ func (s *Server) reloadConfig() {
 	s.cfgLoaded = true
 }
 
-func (s *Server) analyzeAndPublish() {
+func (s *Server) analyzeWorkspace(extraRelPath string, extraContent []byte) (*analyze.Analysis, error) {
 	if !s.cfgLoaded {
-		return
+		return nil, nil
 	}
 	cfg := s.baseCfg
 	baseFS := cfg.TemplateFS
@@ -260,23 +250,31 @@ func (s *Server) analyzeAndPublish() {
 		baseFS = afero.NewBasePathFs(afero.NewOsFs(), s.templateDir)
 	}
 	if baseFS == nil {
-		return
+		return nil, nil
 	}
-
-	overlay := make(map[string][]byte)
+	overlay := make(map[string][]byte, len(s.openDocs)+1)
 	for uri, text := range s.openDocs {
 		if rel, ok := s.uriToTemplateRelPath(uri); ok {
 			overlay[strings.TrimPrefix(rel, "/")] = []byte(text)
 		}
 	}
+	if extraRelPath != "" {
+		overlay[strings.TrimPrefix(extraRelPath, "/")] = extraContent
+	}
 	cfg.TemplateFS = newOverlayFS(baseFS, overlay)
 	cfg.Controller = nil
 	cfg.ControllerRaw = nil
 	cfg.Logger = slog.New(slog.DiscardHandler)
+	return analyze.Config(cfg)
+}
 
-	analysis, err := analyze.Config(cfg)
+func (s *Server) analyzeAndPublish() {
+	analysis, err := s.analyzeWorkspace("", nil)
 	if err != nil {
 		s.logger.Warn("analyze failed", slog.Any("error", err))
+		return
+	}
+	if analysis == nil {
 		return
 	}
 	s.lastAnalysis = analysis
@@ -347,29 +345,7 @@ func (s *Server) analyzeAndPublish() {
 }
 
 func (s *Server) analyzeSingleOverride(relPath, content string) *analyze.Analysis {
-	if !s.cfgLoaded {
-		return nil
-	}
-	cfg := s.baseCfg
-	baseFS := cfg.TemplateFS
-	if baseFS == nil && s.templateDir != "" {
-		baseFS = afero.NewBasePathFs(afero.NewOsFs(), s.templateDir)
-	}
-	if baseFS == nil {
-		return nil
-	}
-	overlay := make(map[string][]byte, len(s.openDocs)+1)
-	for uri, text := range s.openDocs {
-		if rel, ok := s.uriToTemplateRelPath(uri); ok {
-			overlay[strings.TrimPrefix(rel, "/")] = []byte(text)
-		}
-	}
-	overlay[strings.TrimPrefix(relPath, "/")] = []byte(content)
-	cfg.TemplateFS = newOverlayFS(baseFS, overlay)
-	cfg.Controller = nil
-	cfg.ControllerRaw = nil
-	cfg.Logger = slog.New(slog.DiscardHandler)
-	a, err := analyze.Config(cfg)
+	a, err := s.analyzeWorkspace(relPath, []byte(content))
 	if err != nil {
 		return nil
 	}
@@ -438,29 +414,31 @@ func (s *Server) bufferContent(uri, relPath string) string {
 	return ""
 }
 
-func (s *Server) handleCompletion(params TextDocumentPositionParams) CompletionList {
+func (s *Server) docCursor(params TextDocumentPositionParams) (relPath, content string, offset int, ok bool) {
 	if s.lastAnalysis == nil {
-		return CompletionList{Items: []CompletionItem{}}
+		return "", "", 0, false
 	}
-	relPath, ok := s.uriToTemplateRelPath(params.TextDocument.URI)
+	relPath, ok = s.uriToTemplateRelPath(params.TextDocument.URI)
+	if !ok {
+		return "", "", 0, false
+	}
+	content = s.bufferContent(params.TextDocument.URI, relPath)
+	return relPath, content, newLineIndex(content).posToOffset(params.Position), true
+}
+
+func (s *Server) handleCompletion(params TextDocumentPositionParams) CompletionList {
+	relPath, content, offset, ok := s.docCursor(params)
 	if !ok {
 		return CompletionList{Items: []CompletionItem{}}
 	}
-	content := s.bufferContent(params.TextDocument.URI, relPath)
-	offset := newLineIndex(content).posToOffset(params.Position)
 	return s.computeCompletions(s.lastAnalysis, relPath, content, offset)
 }
 
 func (s *Server) handleHover(params TextDocumentPositionParams) *Hover {
-	if s.lastAnalysis == nil {
-		return nil
-	}
-	relPath, ok := s.uriToTemplateRelPath(params.TextDocument.URI)
+	relPath, content, offset, ok := s.docCursor(params)
 	if !ok {
 		return nil
 	}
-	content := s.bufferContent(params.TextDocument.URI, relPath)
-	offset := newLineIndex(content).posToOffset(params.Position)
 	return s.computeHover(s.lastAnalysis, relPath, content, offset)
 }
 
@@ -490,6 +468,22 @@ func defineHeaderEnd(content string, d analyze.TemplateDef) int {
 	return min(d.StartOffset+len("define ")+len(d.Name)+2, len(content))
 }
 
+func (s *Server) defsToLocations(defs []analyze.TemplateDef) []Location {
+	locs := make([]Location, 0, len(defs))
+	for _, d := range defs {
+		targetFA := s.fileForNav(d.File)
+		if targetFA == nil {
+			continue
+		}
+		li := newLineIndex(targetFA.Content)
+		locs = append(locs, Location{
+			URI:   s.templateRelPathToURI(d.File),
+			Range: li.spanToRange(d.StartOffset, defineHeaderEnd(targetFA.Content, d)),
+		})
+	}
+	return locs
+}
+
 func (s *Server) handleDefinition(params TextDocumentPositionParams) []Location {
 	if s.lastAnalysis == nil {
 		return nil
@@ -504,24 +498,9 @@ func (s *Server) handleDefinition(params TextDocumentPositionParams) []Location 
 	}
 	offset := newLineIndex(fa.Content).posToOffset(params.Position)
 	for _, ref := range fa.Refs {
-		if offset < ref.StartOffset || offset > ref.EndOffset {
-			continue
+		if offset >= ref.StartOffset && offset <= ref.EndOffset {
+			return s.defsToLocations(s.lastAnalysis.Defs[ref.Target])
 		}
-		defs := s.lastAnalysis.Defs[ref.Target]
-		locs := make([]Location, 0, len(defs))
-		for _, d := range defs {
-			targetFA := s.fileForNav(d.File)
-			if targetFA == nil {
-				continue
-			}
-			li := newLineIndex(targetFA.Content)
-			endOff := defineHeaderEnd(targetFA.Content, d)
-			locs = append(locs, Location{
-				URI:   s.templateRelPathToURI(d.File),
-				Range: li.spanToRange(d.StartOffset, endOff),
-			})
-		}
-		return locs
 	}
 	return nil
 }
@@ -553,8 +532,7 @@ func (s *Server) handleReferences(params ReferenceParams) []Location {
 			if def.Name == def.File {
 				continue
 			}
-			headerEnd := defineHeaderEnd(fa.Content, def)
-			if offset >= def.StartOffset && offset <= headerEnd {
+			if offset >= def.StartOffset && offset <= defineHeaderEnd(fa.Content, def) {
 				target = def.Name
 				break
 			}
@@ -566,15 +544,7 @@ func (s *Server) handleReferences(params ReferenceParams) []Location {
 
 	var locs []Location
 	if params.Context.IncludeDeclaration {
-		for _, d := range s.lastAnalysis.Defs[target] {
-			if targetFA := s.fileForNav(d.File); targetFA != nil {
-				li := newLineIndex(targetFA.Content)
-				locs = append(locs, Location{
-					URI:   s.templateRelPathToURI(d.File),
-					Range: li.spanToRange(d.StartOffset, defineHeaderEnd(targetFA.Content, d)),
-				})
-			}
-		}
+		locs = append(locs, s.defsToLocations(s.lastAnalysis.Defs[target])...)
 	}
 	for _, ref := range s.lastAnalysis.Refs {
 		if ref.Target != target {

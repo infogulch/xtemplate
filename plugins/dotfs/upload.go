@@ -80,17 +80,19 @@ func (d DotFSRW) ReceiveFiles(dir string, maxFiles int, maxBytes int64) (UploadR
 	}
 
 	fail := func(err error) (UploadResult, error) {
-		attrs := []slog.Attr{
-			slog.String("dir", dir),
-			slog.Int("files", nFiles),
-			slog.Int64("total_bytes", totalBytes),
-			slog.Any("error", err),
+		if log, ok := xtemplate.LoggerIf(ctx, slog.LevelDebug); ok {
+			attrs := []slog.Attr{
+				slog.String("dir", dir),
+				slog.Int("files", nFiles),
+				slog.Int64("total_bytes", totalBytes),
+				slog.Any("error", err),
+			}
+			var es xtemplate.StatusError
+			if errors.As(err, &es) {
+				attrs = append(attrs, slog.Int("status", int(es)))
+			}
+			log.LogAttrs(ctx, slog.LevelDebug, "ReceiveFiles failed", attrs...)
 		}
-		var es xtemplate.StatusError
-		if errors.As(err, &es) {
-			attrs = append(attrs, slog.Int("status", int(es)))
-		}
-		d.log.LogAttrs(ctx, slog.LevelDebug, "ReceiveFiles failed", attrs...)
 		return UploadResult{}, err
 	}
 
@@ -162,7 +164,7 @@ func (d DotFSRW) ReceiveFiles(dir string, maxFiles int, maxBytes int64) (UploadR
 			return
 		}
 		if remErr := d.fs.RemoveAll(reqDir); remErr != nil {
-			d.log.Warn("failed to clean up upload request dir",
+			xtemplate.Logger(ctx).Warn("failed to clean up upload request dir",
 				slog.String("dir", reqDir),
 				slog.Any("error", remErr),
 			)
@@ -282,11 +284,13 @@ func (d DotFSRW) ReceiveFiles(dir string, maxFiles int, maxBytes int64) (UploadR
 	success = true
 	result := UploadResult{Dir: reqDir, Files: files}
 
-	d.log.LogAttrs(ctx, slog.LevelDebug, "ReceiveFiles ok",
-		slog.String("dir", reqDir),
-		slog.Int("files", nFiles),
-		slog.Int64("total_bytes", totalBytes),
-	)
+	if log, ok := xtemplate.LoggerIf(ctx, slog.LevelDebug); ok {
+		log.LogAttrs(ctx, slog.LevelDebug, "ReceiveFiles ok",
+			slog.String("dir", reqDir),
+			slog.Int("files", nFiles),
+			slog.Int64("total_bytes", totalBytes),
+		)
+	}
 	return result, nil
 }
 
@@ -339,18 +343,9 @@ func ensureForm(r *http.Request) {
 			r.Form[k] = append([]string{}, vs...)
 		}
 	}
-	if r.MultipartForm == nil {
-		r.MultipartForm = &multipart.Form{
-			Value: make(map[string][]string),
-			File:  make(map[string][]*multipart.FileHeader),
-		}
-	} else {
-		if r.MultipartForm.Value == nil {
-			r.MultipartForm.Value = make(map[string][]string)
-		}
-		if r.MultipartForm.File == nil {
-			r.MultipartForm.File = make(map[string][]*multipart.FileHeader)
-		}
+	r.MultipartForm = &multipart.Form{
+		Value: make(map[string][]string),
+		File:  make(map[string][]*multipart.FileHeader),
 	}
 }
 

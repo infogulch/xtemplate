@@ -5,26 +5,14 @@ package caddyfile
 import (
 	"encoding/json"
 
-	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
-	xtc "github.com/infogulch/xtemplate/caddy"
+	"github.com/infogulch/xtemplate/internal/caddyutil"
 	_ "github.com/infogulch/xtemplate/plugins/dotauthz"
 )
 
-type authzCaddyfile struct{}
+func init() { caddyutil.RegisterBlockParser("xtemplate.plugins.authz", parse) }
 
-func init() { caddy.RegisterModule(authzCaddyfile{}) }
-
-func (authzCaddyfile) CaddyModule() caddy.ModuleInfo {
-	return caddy.ModuleInfo{
-		ID:  "xtemplate.plugins.authz",
-		New: func() caddy.Module { return new(authzCaddyfile) },
-	}
-}
-
-var _ xtc.CaddyfileBlockParser = (*authzCaddyfile)(nil)
-
-func (authzCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, error) {
+func parse(h httpcaddyfile.Helper) (json.RawMessage, error) {
 	type result struct {
 		UserHeader     string              `json:"user_header,omitempty"`
 		RolesHeader    string              `json:"roles_header,omitempty"`

@@ -3,34 +3,17 @@ package caddyfile
 
 import (
 	"encoding/json"
-	"time"
 
-	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
-	xtc "github.com/infogulch/xtemplate/caddy"
+	"github.com/infogulch/xtemplate/internal/caddyutil"
 
 	_ "github.com/infogulch/xtemplate/controllers/git"
 )
 
-func init() {
-	caddy.RegisterModule(gitCaddyfile{})
-}
+func init() { caddyutil.RegisterBlockParser("xtemplate.controllers.git", parse) }
 
-type gitCaddyfile struct{}
-
-func (gitCaddyfile) CaddyModule() caddy.ModuleInfo {
-	return caddy.ModuleInfo{
-		ID:  "xtemplate.controllers.git",
-		New: func() caddy.Module { return new(gitCaddyfile) },
-	}
-}
-
-var _ xtc.CaddyfileBlockParser = (*gitCaddyfile)(nil)
-
-func (gitCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, error) {
-	var (
-		repo, ref, interval, path string
-	)
+func parse(h httpcaddyfile.Helper) (json.RawMessage, error) {
+	var repo, ref, interval, path string
 	for h.NextBlock(1) {
 		switch h.Val() {
 		case "repo":
@@ -42,13 +25,11 @@ func (gitCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, err
 				return nil, h.ArgErr()
 			}
 		case "interval":
-			if !h.AllArgs(&interval) {
-				return nil, h.ArgErr()
+			s, err := caddyutil.ParseNonNegDuration(h, "interval")
+			if err != nil {
+				return nil, err
 			}
-			dur, err := time.ParseDuration(interval)
-			if err != nil || dur < 0 {
-				return nil, h.Errf("interval must be a non-negative duration, got %q", interval)
-			}
+			interval = s
 		case "path":
 			if !h.AllArgs(&path) {
 				return nil, h.ArgErr()

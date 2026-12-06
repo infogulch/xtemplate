@@ -226,54 +226,41 @@ func (d *DotSMTP) Send(to any, subject string, body any, extra ...map[string]any
 		return "", fmt.Errorf("smtp: Send accepts at most one extra options map, got %d", len(extra))
 	}
 
-	msg := map[string]any{
-		"to":      to,
-		"subject": subject,
-		"html":    body,
-	}
+	var rawCC, rawBCC, rawFrom, rawReplyTo, rawText any
 	if len(extra) == 1 {
 		for k, v := range extra[0] {
 			switch k {
-			case "cc", "bcc", "from", "replyTo", "text":
-				msg[k] = v
+			case "cc":
+				rawCC = v
+			case "bcc":
+				rawBCC = v
+			case "from":
+				rawFrom = v
+			case "replyTo":
+				rawReplyTo = v
+			case "text":
+				rawText = v
 			default:
 				return "", fmt.Errorf("smtp: unknown Send option %q", k)
 			}
 		}
 	}
-	return d.sendMap(msg)
-}
 
-// sendMap is the single source of truth for assembling and delivering a
-// message from the canonical schema. A future SendMap entry point will call
-// this directly.
-//
-//	Canonical schema:
-//	  "to"      any        string or []string (normalised)
-//	  "subject" string
-//	  "html"    string
-//	  "text"    string     (optional)
-//	  "cc"      []string   (optional)
-//	  "bcc"     []string   (optional)
-//	  "from"    string     (optional; defaults to cfg.From)
-//	  "replyTo" string     (optional)
-func (d *DotSMTP) sendMap(m map[string]any) (string, error) {
-	to, err := normaliseRecipients(m["to"], true)
+	toList, err := normaliseRecipients(to, true)
 	if err != nil {
 		return "", err
 	}
-	cc, err := normaliseRecipients(m["cc"], false)
+	cc, err := normaliseRecipients(rawCC, false)
 	if err != nil {
 		return "", err
 	}
-	bcc, err := normaliseRecipients(m["bcc"], false)
+	bcc, err := normaliseRecipients(rawBCC, false)
 	if err != nil {
 		return "", err
 	}
 
-	getField := func(key string, allowHTML bool) (string, error) {
-		v, ok := m[key]
-		if !ok || v == nil {
+	asString := func(key string, v any, allowHTML bool) (string, error) {
+		if v == nil {
 			return "", nil
 		}
 		switch s := v.(type) {
@@ -287,21 +274,17 @@ func (d *DotSMTP) sendMap(m map[string]any) (string, error) {
 		return "", fmt.Errorf("smtp: %s field must be a string, got %T", key, v)
 	}
 
-	subject, err := getField("subject", false)
+	html, err := asString("html", body, true)
 	if err != nil {
 		return "", err
 	}
-	html, err := getField("html", true)
-	if err != nil {
-		return "", err
-	}
-	text, err := getField("text", true)
+	text, err := asString("text", rawText, true)
 	if err != nil {
 		return "", err
 	}
 
 	// Recipient limit.
-	if total := len(to) + len(cc) + len(bcc); total > d.cfg.MaxRecipients {
+	if total := len(toList) + len(cc) + len(bcc); total > d.cfg.MaxRecipients {
 		return "", fmt.Errorf("smtp: %d recipients exceeds max_recipients %d", total, d.cfg.MaxRecipients)
 	}
 	// Conservative body-size pre-check (the assembled MIME message is slightly
@@ -313,7 +296,7 @@ func (d *DotSMTP) sendMap(m map[string]any) (string, error) {
 		return "", fmt.Errorf("smtp: client not initialized; Init was not called or failed")
 	}
 
-	from, err := getField("from", false)
+	from, err := asString("from", rawFrom, false)
 	if err != nil {
 		return "", err
 	} else if from == "" {
@@ -322,7 +305,7 @@ func (d *DotSMTP) sendMap(m map[string]any) (string, error) {
 		return "", fmt.Errorf("smtp: invalid from address %q: %w", from, err)
 	}
 
-	replyTo, err := getField("replyTo", false)
+	replyTo, err := asString("replyTo", rawReplyTo, false)
 	if err != nil {
 		return "", err
 	} else if replyTo != "" {
@@ -335,7 +318,7 @@ func (d *DotSMTP) sendMap(m map[string]any) (string, error) {
 	if err := gm.From(from); err != nil {
 		return "", fmt.Errorf("smtp: set from: %w", err)
 	}
-	if err := gm.To(to...); err != nil {
+	if err := gm.To(toList...); err != nil {
 		return "", fmt.Errorf("smtp: set to: %w", err)
 	}
 	if len(cc) > 0 {
@@ -395,67 +378,43 @@ func (d *DotSMTP) sendMap(m map[string]any) (string, error) {
 // comma-splitting. When required is false, an empty/nil field is allowed and
 // yields nil (the caller omits the header).
 func normaliseRecipients(v any, required bool) ([]string, error) {
+	var raw []string
 	switch val := v.(type) {
 	case nil:
-		if required {
-			return nil, fmt.Errorf("smtp: recipient is required")
-		}
-		return nil, nil
 	case string:
-		if val == "" {
-			if required {
-				return nil, fmt.Errorf("smtp: recipient is required")
-			}
-			return nil, nil
+		if val != "" {
+			raw = []string{val}
 		}
-		addr, err := mail.ParseAddress(val)
-		if err != nil {
-			return nil, fmt.Errorf("smtp: invalid address %q: %w", val, err)
-		}
-		return []string{addr.String()}, nil
 	case []string:
-		if len(val) == 0 {
-			if required {
-				return nil, fmt.Errorf("smtp: recipient is required")
-			}
-			return nil, nil
-		}
-		out := make([]string, 0, len(val))
-		for _, s := range val {
-			if s == "" {
-				return nil, fmt.Errorf("smtp: empty address in recipient list")
-			}
-			addr, err := mail.ParseAddress(s)
-			if err != nil {
-				return nil, fmt.Errorf("smtp: invalid address %q: %w", s, err)
-			}
-			out = append(out, addr.String())
-		}
-		return out, nil
+		raw = val
 	case []any:
-		if len(val) == 0 {
-			if required {
-				return nil, fmt.Errorf("smtp: recipient is required")
-			}
-			return nil, nil
-		}
-		out := make([]string, 0, len(val))
-		for _, e := range val {
+		raw = make([]string, len(val))
+		for i, e := range val {
 			s, ok := e.(string)
 			if !ok {
 				return nil, fmt.Errorf("smtp: recipient list element must be string, got %T", e)
 			}
-			if s == "" {
-				return nil, fmt.Errorf("smtp: empty address in recipient list")
-			}
-			addr, err := mail.ParseAddress(s)
-			if err != nil {
-				return nil, fmt.Errorf("smtp: invalid address %q: %w", s, err)
-			}
-			out = append(out, addr.String())
+			raw[i] = s
 		}
-		return out, nil
 	default:
 		return nil, fmt.Errorf("smtp: recipient must be a string or list of strings, got %T", v)
 	}
+	if len(raw) == 0 {
+		if required {
+			return nil, fmt.Errorf("smtp: recipient is required")
+		}
+		return nil, nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, s := range raw {
+		if s == "" {
+			return nil, fmt.Errorf("smtp: empty address in recipient list")
+		}
+		addr, err := mail.ParseAddress(s)
+		if err != nil {
+			return nil, fmt.Errorf("smtp: invalid address %q: %w", s, err)
+		}
+		out = append(out, addr.String())
+	}
+	return out, nil
 }

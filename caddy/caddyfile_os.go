@@ -3,27 +3,15 @@ package caddy
 import (
 	"encoding/json"
 
-	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
+	"github.com/infogulch/xtemplate/internal/caddyutil"
 )
 
 func init() {
-	caddy.RegisterModule(osCaddyfile{})
+	caddyutil.RegisterBlockParser("xtemplate.controllers.os", parseOSCaddyfile)
 }
 
-// osCaddyfile parses `controller os { path <dir> }` blocks.
-type osCaddyfile struct{}
-
-func (osCaddyfile) CaddyModule() caddy.ModuleInfo {
-	return caddy.ModuleInfo{
-		ID:  "xtemplate.controllers.os",
-		New: func() caddy.Module { return new(osCaddyfile) },
-	}
-}
-
-var _ CaddyfileBlockParser = (*osCaddyfile)(nil)
-
-func (osCaddyfile) ParseCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, error) {
+func parseOSCaddyfile(h httpcaddyfile.Helper) (json.RawMessage, error) {
 	var path string
 	for h.NextBlock(1) {
 		switch h.Val() {

@@ -71,11 +71,7 @@ func (s *Controller) Start(server *xtemplate.Server) error {
 	if _, err := exec.LookPath("git"); err != nil {
 		return fmt.Errorf("xtemplate: git controller requires git binary in PATH: %w", err)
 	}
-	log := server.Logger()
-	if log == nil {
-		log = slog.Default()
-	}
-	log = log.WithGroup("controller")
+	log := server.Logger().WithGroup("controller")
 	interval := s.Interval.Duration()
 	if interval < 0 {
 		return fmt.Errorf("xtemplate: git controller interval must not be negative, got %s", s.Interval)
@@ -317,6 +313,13 @@ func normalizeCloneBranch(ref string) string {
 
 var hardenedGitArgs = []string{"-c", "protocol.ext.allow=never", "-c", "core.hooksPath=/dev/null"}
 
+func gitCmd(ctx context.Context, args ...string) (*exec.Cmd, context.CancelFunc) {
+	cmdCtx, cancel := context.WithTimeout(ctx, gitCmdTimeout)
+	cmd := exec.CommandContext(cmdCtx, "git", append(append([]string{}, hardenedGitArgs...), args...)...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	return cmd, cancel
+}
+
 // clone makes a shallow clone of url@ref into a fresh temp dir and returns its
 // path. An empty ref (or "HEAD") clones the repository's default branch.
 func clone(ctx context.Context, url, ref string) (string, error) {
@@ -324,16 +327,13 @@ func clone(ctx context.Context, url, ref string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	args := append([]string{}, hardenedGitArgs...)
-	args = append(args, "clone", "--depth", "1")
+	args := []string{"clone", "--depth", "1"}
 	if branch := normalizeCloneBranch(ref); branch != "" {
 		args = append(args, "--branch", branch)
 	}
 	args = append(args, "--", url, dir)
-	cmdCtx, cancel := context.WithTimeout(ctx, gitCmdTimeout)
+	cmd, cancel := gitCmd(ctx, args...)
 	defer cancel()
-	cmd := exec.CommandContext(cmdCtx, "git", args...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("git clone: %w: %s", err, redactSecrets(string(out)))
@@ -347,12 +347,8 @@ func lsRemote(ctx context.Context, url, ref string) (string, error) {
 	if ref == "" {
 		ref = "HEAD"
 	}
-	cmdCtx, cancel := context.WithTimeout(ctx, gitCmdTimeout)
+	cmd, cancel := gitCmd(ctx, "ls-remote", "--", url, ref)
 	defer cancel()
-	args := append([]string{}, hardenedGitArgs...)
-	args = append(args, "ls-remote", "--", url, ref)
-	cmd := exec.CommandContext(cmdCtx, "git", args...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

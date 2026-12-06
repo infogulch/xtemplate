@@ -49,35 +49,40 @@ func (m *Module) Provision(ctx caddy.Context) error {
 	m.SetDefaults()
 	m.Ctx, m.cancel = context.WithCancel(ctx.Context)
 
-	fps, err := resolveFuncsModules(m.FuncsModules)
-	if err != nil {
+	var fps []FuncsProvider
+	provisioned := false
+	ok := false
+	defer func() {
+		if ok {
+			return
+		}
+		if provisioned {
+			_ = cleanupFuncsModules(fps)
+		}
 		m.cancel()
+	}()
+
+	var err error
+	if fps, err = resolveFuncsModules(m.FuncsModules); err != nil {
 		return err
 	}
 	funcMaps, err := provisionFuncsModules(ctx, fps)
 	if err != nil {
-		m.cancel()
 		return err
 	}
-	var opts []xtemplate.Option
+	provisioned = true
 	if len(funcMaps) > 0 {
-		opts = append(opts, xtemplate.WithFuncMaps(funcMaps...))
-	}
-
-	_, err = m.Options(opts...)
-	if err != nil {
-		_ = cleanupFuncsModules(fps)
-		m.cancel()
-		return err
+		if _, err = m.Options(xtemplate.WithFuncMaps(funcMaps...)); err != nil {
+			return err
+		}
 	}
 	server, err := m.Server()
 	if err != nil {
-		_ = cleanupFuncsModules(fps)
-		m.cancel()
 		return err
 	}
 	m.funcsProviders = fps
 	m.handler = server
+	ok = true
 	return nil
 }
 

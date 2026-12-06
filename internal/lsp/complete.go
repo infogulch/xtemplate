@@ -29,11 +29,6 @@ var templateKeywords = []struct {
 	{"continue", "next iteration of innermost range"},
 }
 
-var (
-	errorType  = reflect.TypeFor[error]()
-	stringType = reflect.TypeFor[string]()
-)
-
 // actionAtCursor locates the enclosing template action (between LDelim and
 // RDelim) containing offset, ignoring delimiter substrings inside Go string or
 // raw-string literals and skipping template comments.
@@ -339,6 +334,11 @@ func templateTargetStringPrefix(before string) (string, bool) {
 	return "", false
 }
 
+func isTokenChar(ch byte, allowDot bool) bool {
+	return (allowDot && ch == '.') || ch == '$' || ch == '_' ||
+		(ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+}
+
 // extractChainPrefix inspects the trailing token of before for a `.` / `$` / `$var` chain.
 // Examples:
 //   - `.`         → root=".", chain=nil, partial="", ok=true
@@ -349,13 +349,8 @@ func templateTargetStringPrefix(before string) (string, bool) {
 func extractChainPrefix(before string) (root string, chain []string, partial string, ok bool) {
 	// Walk backward to the start of the current token.
 	i := len(before)
-	for i > 0 {
-		ch := before[i-1]
-		if ch == '.' || ch == '$' || ch == '_' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') {
-			i--
-		} else {
-			break
-		}
+	for i > 0 && isTokenChar(before[i-1], true) {
+		i--
 	}
 	tok := before[i:]
 	if tok == "" {
@@ -379,13 +374,8 @@ func extractChainPrefix(before string) (root string, chain []string, partial str
 
 func trailingIdent(before string) string {
 	i := len(before)
-	for i > 0 {
-		ch := before[i-1]
-		if ch == '$' || ch == '_' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') {
-			i--
-		} else {
-			break
-		}
+	for i > 0 && isTokenChar(before[i-1], false) {
+		i--
 	}
 	return before[i:]
 }
@@ -485,43 +475,41 @@ func splitCleanPath(p string) []string {
 	return strings.Split(p, "/")
 }
 
-func effectiveScopeTypes(a *analyze.Analysis, scope analyze.Scope) (rootType, dotType reflect.Type) {
-	rootType, dotType = scope.RootType, scope.DotType
-	if rootType == nil {
-		rootType = a.BufferDotType
-		if dotType == nil {
-			dotType = a.BufferDotType
+func resolveChainBase(a *analyze.Analysis, scope analyze.Scope, root string) (baseType reflect.Type, onRootDot bool) {
+	effRoot, effDot := scope.RootType, scope.DotType
+	if effRoot == nil {
+		effRoot = a.BufferDotType
+		if effDot == nil {
+			effDot = a.BufferDotType
 		}
 	}
-	return rootType, dotType
-}
-
-func completeMemberChain(a *analyze.Analysis, scope analyze.Scope, root string, chain []string, partial string) []CompletionItem {
-	effRoot, effDot := effectiveScopeTypes(a, scope)
-	var baseType reflect.Type
-	var rootField string
 	switch root {
 	case ".":
 		baseType = effDot
 	case "$":
 		baseType = effRoot
 	default:
-		if scope.Vars != nil {
-			baseType = scope.Vars[root]
-		}
+		baseType = scope.Vars[root]
 	}
+	onRootDot = root == "$" || (root == "." && effDot == effRoot)
+	return baseType, onRootDot
+}
+
+func completeMemberChain(a *analyze.Analysis, scope analyze.Scope, root string, chain []string, partial string) []CompletionItem {
+	baseType, isRoot := resolveChainBase(a, scope, root)
 	if baseType == nil {
 		return nil
 	}
 
 	// Track whether we are completing directly on the root dot struct or one
 	// level inside a documented plugin field (e.g. `.DB.<member>`).
-	onRootDot := (root == "$" || (root == "." && effDot == effRoot)) && len(chain) == 0
-	if (root == "$" || (root == "." && effDot == effRoot)) && len(chain) == 1 {
+	onRootDot := isRoot && len(chain) == 0
+	var rootField string
+	if isRoot && len(chain) == 1 {
 		rootField = chain[0]
 	}
 
-	curType := resolveTypeChain(baseType, chain)
+	curType, _ := analyze.ResolveChain(baseType, chain)
 	if curType == nil {
 		return nil
 	}
@@ -715,16 +703,10 @@ func (s *Server) computeHover(a *analyze.Analysis, relPath, content string, offs
 }
 
 func hoverChain(a *analyze.Analysis, scope analyze.Scope, tok string, cursorInTok int, r *Range) *Hover {
-	if tok == "." {
-		if scope.DotType == nil {
-			return &Hover{Contents: MarkupContent{Kind: "markdown", Value: "```go\n. any\n```"}, Range: r}
-		}
+	switch tok {
+	case ".":
 		return &Hover{Contents: MarkupContent{Kind: "markdown", Value: formatMemberMarkdown(". "+formatReflectType(scope.DotType), "")}, Range: r}
-	}
-	if tok == "$" {
-		if scope.RootType == nil {
-			return &Hover{Contents: MarkupContent{Kind: "markdown", Value: "```go\n$ any\n```"}, Range: r}
-		}
+	case "$":
 		return &Hover{Contents: MarkupContent{Kind: "markdown", Value: formatMemberMarkdown("$ "+formatReflectType(scope.RootType), "")}, Range: r}
 	}
 
@@ -773,30 +755,20 @@ func hoverChain(a *analyze.Analysis, scope analyze.Scope, tok string, cursorInTo
 		return nil
 	}
 
-	effRoot, effDot := effectiveScopeTypes(a, scope)
-	var baseType reflect.Type
-	switch root {
-	case ".":
-		baseType = effDot
-	case "$":
-		baseType = effRoot
-	default:
-		baseType = scope.Vars[root]
-	}
+	baseType, onRootDot := resolveChainBase(a, scope, root)
 	if baseType == nil {
 		return nil
 	}
 
 	targetName := idents[len(idents)-1]
-	parentType := resolveTypeChain(baseType, idents[:len(idents)-1])
+	parentType, _ := analyze.ResolveChain(baseType, idents[:len(idents)-1])
 	if parentType == nil {
 		return nil
 	}
 
-	onRootDot := root == "$" || (root == "." && effDot == effRoot)
 	// Hovering a top-level plugin field (e.g. `.DB`, `$.Authz`, `.Req`).
 	if onRootDot && len(idents) == 1 {
-		memberType := resolveTypeMember(parentType, targetName)
+		memberType, _ := analyze.ResolveMember(parentType, targetName)
 		sig := targetName
 		if memberType != nil {
 			sig = targetName + " " + formatReflectType(memberType)
@@ -818,32 +790,23 @@ func hoverChain(a *analyze.Analysis, scope analyze.Scope, tok string, cursorInTo
 	}
 
 	// Fallback: reflect.Type method or field signature.
-	if m, ok := lookupReflectMethod(parentType, targetName); ok {
+	if m, ok := analyze.LookupMethod(parentType, targetName); ok {
 		return &Hover{Contents: MarkupContent{Kind: "markdown", Value: formatMemberMarkdown(formatMethodReflectSig(targetName, m.Type), "")}, Range: r}
 	}
-	if fType := resolveTypeMember(parentType, targetName); fType != nil {
+	if fType, _ := analyze.ResolveMember(parentType, targetName); fType != nil {
 		return &Hover{Contents: MarkupContent{Kind: "markdown", Value: formatMemberMarkdown(targetName+" "+formatReflectType(fType), "")}, Range: r}
 	}
 	return nil
 }
 
 func tokenAround(s string, offset int) (string, int, int) {
-	if offset < 0 {
-		offset = 0
-	}
-	if offset > len(s) {
-		offset = len(s)
-	}
-	isTok := func(ch byte) bool {
-		return ch == '.' || ch == '$' || ch == '_' ||
-			(ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
-	}
+	offset = min(max(offset, 0), len(s))
 	start := offset
-	for start > 0 && isTok(s[start-1]) {
+	for start > 0 && isTokenChar(s[start-1], true) {
 		start--
 	}
 	end := offset
-	for end < len(s) && isTok(s[end]) {
+	for end < len(s) && isTokenChar(s[end], true) {
 		end++
 	}
 	return s[start:end], start, end
@@ -887,7 +850,7 @@ func enumerateTypeMembers(t reflect.Type) []typeMember {
 		if !m.IsExported() {
 			continue
 		}
-		if !isTemplateCallable(m.Type, mt.Kind() != reflect.Interface) {
+		if _, ok := analyze.FuncReturnType(m.Type); !ok {
 			continue
 		}
 		seen[m.Name] = typeMember{
@@ -921,16 +884,16 @@ func collectStructFields(st reflect.Type, seen map[string]typeMember, visited ma
 	visited[st] = true
 	for i := 0; i < st.NumField(); i++ {
 		f := st.Field(i)
-		if f.Anonymous {
-			if f.IsExported() {
-				if _, exists := seen[f.Name]; !exists {
-					seen[f.Name] = typeMember{
-						name:   f.Name,
-						kind:   CompletionKindField,
-						detail: formatReflectType(f.Type),
-					}
+		if f.IsExported() {
+			if _, exists := seen[f.Name]; !exists {
+				seen[f.Name] = typeMember{
+					name:   f.Name,
+					kind:   CompletionKindField,
+					detail: formatReflectType(f.Type),
 				}
 			}
+		}
+		if f.Anonymous {
 			ft := f.Type
 			for ft.Kind() == reflect.Pointer {
 				ft = ft.Elem()
@@ -938,90 +901,8 @@ func collectStructFields(st reflect.Type, seen map[string]typeMember, visited ma
 			if ft.Kind() == reflect.Struct {
 				collectStructFields(ft, seen, visited)
 			}
-			continue
-		}
-		if !f.IsExported() {
-			continue
-		}
-		if _, exists := seen[f.Name]; !exists {
-			seen[f.Name] = typeMember{
-				name:   f.Name,
-				kind:   CompletionKindField,
-				detail: formatReflectType(f.Type),
-			}
 		}
 	}
-}
-
-func resolveTypeChain(t reflect.Type, idents []string) reflect.Type {
-	cur := t
-	for _, name := range idents {
-		if cur == nil {
-			return nil
-		}
-		cur = resolveTypeMember(cur, name)
-	}
-	return cur
-}
-
-func resolveTypeMember(t reflect.Type, name string) reflect.Type {
-	if t == nil {
-		return nil
-	}
-	if m, ok := lookupReflectMethod(t, name); ok {
-		return methodReturnType(m.Type)
-	}
-	base := t
-	for base.Kind() == reflect.Pointer {
-		base = base.Elem()
-	}
-	switch base.Kind() {
-	case reflect.Struct:
-		if f, ok := base.FieldByName(name); ok && f.IsExported() {
-			return f.Type
-		}
-	case reflect.Map:
-		if stringType.AssignableTo(base.Key()) {
-			return base.Elem()
-		}
-	}
-	return nil
-}
-
-func lookupReflectMethod(t reflect.Type, name string) (reflect.Method, bool) {
-	if m, ok := t.MethodByName(name); ok {
-		return m, true
-	}
-	if t.Kind() != reflect.Pointer && t.Kind() != reflect.Interface {
-		if m, ok := reflect.PointerTo(t).MethodByName(name); ok {
-			return m, true
-		}
-	}
-	return reflect.Method{}, false
-}
-
-func isTemplateCallable(ft reflect.Type, hasReceiver bool) bool {
-	_ = hasReceiver
-	switch ft.NumOut() {
-	case 1:
-		return true
-	case 2:
-		return ft.Out(1) == errorType
-	default:
-		return false
-	}
-}
-
-func methodReturnType(ft reflect.Type) reflect.Type {
-	switch ft.NumOut() {
-	case 1:
-		return ft.Out(0)
-	case 2:
-		if ft.Out(1) == errorType {
-			return ft.Out(0)
-		}
-	}
-	return nil
 }
 
 func formatMethodReflectSig(name string, ft reflect.Type) string {

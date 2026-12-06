@@ -32,6 +32,32 @@ func putBuf(buf *bytes.Buffer) {
 	}
 }
 
+// execTemplateWithDot constructs a pooled dot, executes tmpl into dst, and
+// runs dot finalizers (even on panic, which is re-panicked after cleanup).
+// Returns initOK=false when dot construction failed and 500 was already written.
+func execTemplateWithDot(d *dot, tmpl *template.Template, dst io.Writer, w http.ResponseWriter, r *http.Request) (initOK bool, err error) {
+	val, err := d.value(w, r)
+	if err != nil {
+		Logger(r.Context()).Error("failed to initialize dot value", slog.Any("error", err))
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return false, err
+	}
+
+	cleaned := false
+	defer func() {
+		if !cleaned {
+			if p := recover(); p != nil {
+				_ = d.cleanup(val, fmt.Errorf("panic executing template: %v", p))
+				panic(p)
+			}
+		}
+	}()
+
+	err = tmpl.Execute(dst, val.boxed)
+	cleaned = true
+	return true, d.cleanup(val, err)
+}
+
 func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		buf := bufPool.Get().(*bytes.Buffer)
@@ -44,27 +70,11 @@ func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.Ha
 			putBuf(buf)
 		}()
 
-		dot, err := server.bufferDot.value(w, r)
-		if err != nil {
-			Logger(r.Context()).Error("failed to initialize dot value", slog.Any("error", err))
-			http.Error(w, "internal server error", http.StatusInternalServerError)
+		ok, err := execTemplateWithDot(&server.bufferDot, tmpl, buf, w, r)
+		if !ok {
 			return
 		}
-
-		cleaned := false
-		defer func() {
-			if !cleaned {
-				if p := recover(); p != nil {
-					_ = server.bufferDot.cleanup(dot, fmt.Errorf("panic executing template: %v", p))
-					panic(p)
-				}
-			}
-		}()
-
-		err = tmpl.Execute(buf, dot.boxed)
-
-		cleaned = true
-		if err = server.bufferDot.cleanup(dot, err); err != nil {
+		if err != nil {
 			if errors.Is(err, errResponseServed) {
 				// ServeContent or RespondWith already decided the full response;
 				// do not append the main template buffer.
@@ -100,47 +110,29 @@ func flushingTemplateHandler(server *Instance, tmpl *template.Template) http.Han
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Connection", "keep-alive")
 
-		dot, err := server.flusherDot.value(w, r)
-		if err != nil {
-			Logger(r.Context()).Error("failed to initialize dot value", slog.Any("error", err))
-			http.Error(w, "internal server error", http.StatusInternalServerError)
+		ok, err := execTemplateWithDot(&server.flusherDot, tmpl, w, w, r)
+		if !ok || err == nil {
 			return
 		}
-
-		cleaned := false
-		defer func() {
-			if !cleaned {
-				if p := recover(); p != nil {
-					_ = server.flusherDot.cleanup(dot, fmt.Errorf("panic executing template: %v", p))
-					panic(p)
-				}
-			}
-		}()
-
-		err = tmpl.Execute(w, dot.boxed)
-
-		cleaned = true
-		if err = server.flusherDot.cleanup(dot, err); err != nil {
-			// Stream may already have headers/body; do not call http.Error (would
-			// append a spurious 500 body). StatusError cannot change SSE status
-			// after Content-Type is set; log only.
-			var es StatusError
-			if errors.As(err, &es) {
-				Logger(r.Context()).Info("SSE template returned error status after stream start", slog.Int("status", int(es)), slog.Any("error", err))
-			} else {
-				Logger(r.Context()).Info("error executing template", slog.Any("error", err))
-			}
-			return
+		// Stream may already have headers/body; do not call http.Error (would
+		// append a spurious 500 body). StatusError cannot change SSE status
+		// after Content-Type is set; log only.
+		var es StatusError
+		if errors.As(err, &es) {
+			Logger(r.Context()).Info("SSE template returned error status after stream start", slog.Int("status", int(es)), slog.Any("error", err))
+		} else {
+			Logger(r.Context()).Info("error executing template", slog.Any("error", err))
 		}
 	}
 }
 
 func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
 		urlpath := path.Clean(r.URL.Path)
 		if urlpath != fileinfo.identityPath {
 			// should not happen; we only add handlers for existent files
-			Logger(r.Context()).LogAttrs(r.Context(), slog.LevelWarn, "tried to serve a file that doesn't exist")
+			Logger(ctx).Warn("tried to serve a file that doesn't exist")
 			http.NotFound(w, r)
 			return
 		}
@@ -150,7 +142,9 @@ func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 		if r.URL.RawQuery != "" {
 			queryhash = r.URL.Query().Get("hash")
 			if queryhash != "" && queryhash != fileinfo.hash {
-				Logger(r.Context()).LogAttrs(r.Context(), slog.LevelDebug, "request for file with wrong hash query parameter", slog.String("expected", fileinfo.hash), slog.String("queryhash", queryhash))
+				if log, ok := LoggerIf(ctx, slog.LevelDebug); ok {
+					log.Debug("request for file with wrong hash query parameter", slog.String("expected", fileinfo.hash), slog.String("queryhash", queryhash))
+				}
 				http.NotFound(w, r)
 				return
 			}
@@ -161,21 +155,23 @@ func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 		if encoding == nil {
 			// The client refused every encoding we can serve (e.g. identity;q=0
 			// with no acceptable alternative); per RFC 7231 respond 406.
-			Logger(r.Context()).LogAttrs(r.Context(), slog.LevelDebug, "no acceptable encoding for request", slog.Any("error", err))
+			if log, ok := LoggerIf(ctx, slog.LevelDebug); ok {
+				log.Debug("no acceptable encoding for request", slog.Any("error", err))
+			}
 			http.Error(w, "not acceptable", http.StatusNotAcceptable)
 			return
 		}
 		if err != nil {
 			// We still selected an encoding despite an anomaly (e.g. identity missing).
-			Logger(r.Context()).LogAttrs(r.Context(), slog.LevelWarn, "encoding negotiation anomaly", slog.Any("error", err))
+			Logger(ctx).Warn("encoding negotiation anomaly", slog.Any("error", err))
 		}
 
-		if log := Logger(r.Context()); log.Enabled(r.Context(), slog.LevelDebug) {
-			log.LogAttrs(r.Context(), slog.LevelDebug, "serving file request", slog.String("encoding", encoding.encoding), slog.String("contenttype", fileinfo.contentType))
+		if log, ok := LoggerIf(ctx, slog.LevelDebug); ok {
+			log.LogAttrs(ctx, slog.LevelDebug, "serving file request", slog.String("encoding", encoding.encoding), slog.String("contenttype", fileinfo.contentType))
 		}
 		file, err := fs.Open(encoding.path)
 		if err != nil {
-			Logger(r.Context()).LogAttrs(r.Context(), slog.LevelWarn, "failed to open file", slog.Any("error", err), slog.String("encoding.path", encoding.path), slog.String("requestpath", r.URL.Path))
+			Logger(ctx).Warn("failed to open file", slog.Any("error", err), slog.String("encoding.path", encoding.path), slog.String("requestpath", r.URL.Path))
 			http.Error(w, "internal server error", 500)
 			return
 		}
@@ -185,9 +181,9 @@ func staticFileHandler(fs afero.Fs, fileinfo *fileInfo) http.HandlerFunc {
 		{
 			stat, err := file.Stat()
 			if err != nil {
-				Logger(r.Context()).LogAttrs(r.Context(), slog.LevelError, "error getting stat of file", slog.Any("error", err))
+				Logger(ctx).Error("error getting stat of file", slog.Any("error", err))
 			} else if modtime := stat.ModTime(); !modtime.Equal(encoding.modtime) {
-				Logger(r.Context()).LogAttrs(r.Context(), slog.LevelWarn, "file maybe modified since loading", slog.Time("expected-modtime", encoding.modtime), slog.Time("actual-modtime", modtime))
+				Logger(ctx).Warn("file maybe modified since loading", slog.Time("expected-modtime", encoding.modtime), slog.Time("actual-modtime", modtime))
 			}
 		}
 
@@ -230,6 +226,34 @@ func osFile(f afero.File) (*os.File, bool) {
 	}
 }
 
+// parseAcceptToken parses one comma-separated entry from an Accept or
+// Accept-Encoding header ("value;param=...;q=0.8") without allocating slices.
+func parseAcceptToken(tok string) (value string, q float64, ok bool) {
+	tok = strings.TrimSpace(tok)
+	if tok == "" {
+		return "", 0, false
+	}
+	value, params, hasParams := strings.Cut(tok, ";")
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", 0, false
+	}
+	q = 1.0
+	for hasParams {
+		var p string
+		p, params, hasParams = strings.Cut(params, ";")
+		p = strings.TrimSpace(p)
+		// Parameter names are case-insensitive (RFC 7231).
+		if len(p) >= 2 && strings.EqualFold(p[:2], "q=") {
+			if parsed, err := strconv.ParseFloat(strings.TrimSpace(p[2:]), 64); err == nil {
+				q = parsed
+				break
+			}
+		}
+	}
+	return value, q, true
+}
+
 // acceptsEventStream reports whether Accept allows text/event-stream with q > 0.
 // Media type matching is case-insensitive. Only an explicit text/event-stream
 // type counts — wildcards (*/* or text/*), missing Accept, and q=0 are rejected
@@ -238,28 +262,11 @@ func osFile(f afero.File) (*os.File, bool) {
 // Multiple Accept header lines are combined, same as negotiateEncoding.
 func acceptsEventStream(acceptHeaders []string) bool {
 	for _, header := range acceptHeaders {
-		for _, tok := range strings.Split(header, ",") {
-			tok = strings.TrimSpace(tok)
-			if tok == "" {
-				continue
+		for tok := range strings.SplitSeq(header, ",") {
+			mediaType, q, ok := parseAcceptToken(tok)
+			if ok && strings.EqualFold(mediaType, "text/event-stream") {
+				return q > 0
 			}
-			parts := strings.Split(tok, ";")
-			mediaType := strings.TrimSpace(parts[0])
-			if !strings.EqualFold(mediaType, "text/event-stream") {
-				continue
-			}
-			q := 1.0
-			for _, p := range parts[1:] {
-				p = strings.TrimSpace(p)
-				// Parameter names are case-insensitive (RFC 7231).
-				if len(p) >= 2 && strings.EqualFold(p[:2], "q=") {
-					if parsed, err := strconv.ParseFloat(strings.TrimSpace(p[2:]), 64); err == nil {
-						q = parsed
-					}
-					break
-				}
-			}
-			return q > 0
 		}
 	}
 	return false
@@ -286,26 +293,12 @@ func negotiateEncoding(acceptHeaders []string, encodings []encodingInfo) (*encod
 	explicit := map[string]float64{}
 	starQ, hasStar := 0.0, false
 	for _, header := range acceptHeaders {
-		for _, tok := range strings.Split(header, ",") {
-			tok = strings.TrimSpace(tok)
-			if tok == "" {
+		for tok := range strings.SplitSeq(header, ",") {
+			coding, q, ok := parseAcceptToken(tok)
+			if !ok {
 				continue
 			}
-			parts := strings.Split(tok, ";")
-			coding := strings.ToLower(strings.TrimSpace(parts[0]))
-			if coding == "" {
-				continue
-			}
-			q := 1.0 // default when no q parameter is given
-			for _, p := range parts[1:] {
-				p = strings.TrimSpace(p)
-				if len(p) >= 2 && strings.EqualFold(p[:2], "q=") {
-					if parsed, perr := strconv.ParseFloat(strings.TrimSpace(p[2:]), 64); perr == nil {
-						q = parsed
-						break
-					}
-				}
-			}
+			coding = strings.ToLower(coding)
 			if coding == "*" {
 				starQ, hasStar = q, true
 			} else {

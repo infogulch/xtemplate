@@ -207,10 +207,8 @@ func (c *DotAuthzConfig) HandleMeta(routes []xtemplate.RouteInfo) ([]string, err
 	c.needsDB = false
 
 	// Validate operational config that can be checked offline (e.g. xtemplate check).
-	for _, entry := range c.TrustedProxies {
-		if _, err := parseProxyPrefix(entry); err != nil {
-			return []string{metaKey}, fmt.Errorf("dotauthz: invalid trusted_proxies entry %q: %w", entry, err)
-		}
+	if _, err := parseTrustedProxies(c.TrustedProxies); err != nil {
+		return []string{metaKey}, err
 	}
 	if c.DB == nil && ((c.Driver != "") != (c.ConnStr != "")) {
 		return []string{metaKey}, fmt.Errorf("dotauthz: both driver and connstr are required when configuring SQL")
@@ -300,36 +298,34 @@ func (c *DotAuthzConfig) HandleMeta(routes []xtemplate.RouteInfo) ([]string, err
 	return []string{metaKey}, nil
 }
 
+func setRuleFlag(spec *ruleSpec, verb string) {
+	switch verb {
+	case "public":
+		spec.public = true
+	case "authenticated":
+		spec.anyAuth = true
+	case "deny":
+		spec.deny = true
+	case "check":
+		spec.useCheck = true
+	}
+}
+
 func applyRouteClause(spec *ruleSpec, raw string) error {
 	verb, rest, _ := strings.Cut(strings.TrimSpace(raw), " ")
 	rest = strings.TrimSpace(rest)
 	switch verb {
-	case "public":
+	case "public", "authenticated", "deny", "check":
 		if rest != "" {
-			return fmt.Errorf(`"public" on a route takes no arguments (got %q)`, rest)
+			return fmt.Errorf("%q on a route takes no arguments (got %q)", verb, rest)
 		}
-		spec.public = true
-	case "authenticated":
-		if rest != "" {
-			return fmt.Errorf(`"authenticated" on a route takes no arguments (got %q)`, rest)
-		}
-		spec.anyAuth = true
-	case "deny":
-		if rest != "" {
-			return fmt.Errorf(`"deny" on a route takes no arguments (got %q)`, rest)
-		}
-		spec.deny = true
-	case "check":
-		if rest != "" {
-			return fmt.Errorf(`"check" on a route takes no arguments (got %q)`, rest)
-		}
-		spec.useCheck = true
+		setRuleFlag(spec, verb)
 	case "allow":
 		return applyAllow(spec, rest)
 	case "query":
-		return applyQuery(spec, rest)
+		return applySQLQuery(&spec.query, "query", spec.pattern, rest)
 	case "role_query":
-		return applyRoleQuery(spec, rest)
+		return applySQLQuery(&spec.roleQuery, "role_query", spec.pattern, rest)
 	case "params":
 		return applyParams(spec, rest)
 	case "role":
@@ -372,42 +368,12 @@ func parseHiddenMeta(args []string, source string, roles map[string][]string) ([
 			} else if target == nil {
 				return nil, fmt.Errorf(`%q requires a route pattern (e.g. "%s GET /assets/") or a preceding "pattern <mux-pattern>"`, verb, verb)
 			}
-			switch verb {
-			case "public":
-				target.public = true
-			case "authenticated":
-				target.anyAuth = true
-			case "deny":
-				target.deny = true
-			case "check":
-				target.useCheck = true
-			}
-		case "allow":
+			setRuleFlag(target, verb)
+		case "allow", "query", "role_query", "params":
 			if cur == nil {
-				return nil, fmt.Errorf(`"allow" requires a preceding "pattern <mux-pattern>"`)
+				return nil, fmt.Errorf(`%q requires a preceding "pattern <mux-pattern>"`, verb)
 			}
-			if err := applyAllow(cur, rest); err != nil {
-				return nil, err
-			}
-		case "query":
-			if cur == nil {
-				return nil, fmt.Errorf(`"query" requires a preceding "pattern <mux-pattern>"`)
-			}
-			if err := applyQuery(cur, rest); err != nil {
-				return nil, err
-			}
-		case "role_query":
-			if cur == nil {
-				return nil, fmt.Errorf(`"role_query" requires a preceding "pattern <mux-pattern>"`)
-			}
-			if err := applyRoleQuery(cur, rest); err != nil {
-				return nil, err
-			}
-		case "params":
-			if cur == nil {
-				return nil, fmt.Errorf(`"params" requires a preceding "pattern <mux-pattern>"`)
-			}
-			if err := applyParams(cur, rest); err != nil {
+			if err := applyRouteClause(cur, raw); err != nil {
 				return nil, err
 			}
 		default:
@@ -431,25 +397,14 @@ func applyAllow(spec *ruleSpec, rest string) error {
 	return nil
 }
 
-func applyQuery(spec *ruleSpec, rest string) error {
+func applySQLQuery(dst *string, directive, pattern, rest string) error {
 	if rest == "" {
-		return fmt.Errorf(`"query" requires a SQL query`)
+		return fmt.Errorf("%q requires a SQL query", directive)
 	}
-	if spec.query != "" {
-		return fmt.Errorf(`duplicate "query" directive on rule %q`, spec.pattern)
+	if *dst != "" {
+		return fmt.Errorf("duplicate %q directive on rule %q", directive, pattern)
 	}
-	spec.query = rest
-	return nil
-}
-
-func applyRoleQuery(spec *ruleSpec, rest string) error {
-	if rest == "" {
-		return fmt.Errorf(`"role_query" requires a SQL query`)
-	}
-	if spec.roleQuery != "" {
-		return fmt.Errorf(`duplicate "role_query" directive on rule %q`, spec.pattern)
-	}
-	spec.roleQuery = rest
+	*dst = rest
 	return nil
 }
 
@@ -596,20 +551,27 @@ func (cc coverageChecker) covers(pattern string) bool {
 	return true
 }
 
-func (cc coverageChecker) probesFor(pattern string) (method, host string, paths []string) {
+func splitPattern(pattern string) (method, host, rawPath string) {
 	rest := strings.TrimSpace(pattern)
 	if idx := strings.IndexAny(rest, " \t"); idx >= 0 {
 		method = rest[:idx]
 		rest = strings.TrimSpace(rest[idx+1:])
-	} else {
+	}
+	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+		return method, rest[:slash], rest[slash:]
+	}
+	return method, rest, ""
+}
+
+func (cc coverageChecker) probesFor(pattern string) (method, host string, paths []string) {
+	var rawPath string
+	method, host, rawPath = splitPattern(pattern)
+	if method == "" {
 		method = cc.freshMethod
 	}
-	slash := strings.IndexByte(rest, '/')
-	if slash < 0 {
-		return method, rest, []string{"/"}
+	if rawPath == "" {
+		return method, host, []string{"/"}
 	}
-	host = rest[:slash]
-	rawPath := rest[slash:]
 
 	if strings.HasSuffix(rawPath, "/{$}") {
 		base := strings.TrimSuffix(rawPath, "{$}")
@@ -653,13 +615,7 @@ func replaceWildcards(rawPath, freshSeg string) string {
 }
 
 func patternSegmentDepth(pattern string) int {
-	pathPart := strings.TrimSpace(pattern)
-	if _, after, ok := strings.Cut(pathPart, " "); ok {
-		pathPart = strings.TrimSpace(after)
-	}
-	if idx := strings.IndexByte(pathPart, '/'); idx >= 0 {
-		pathPart = pathPart[idx:]
-	}
+	_, _, pathPart := splitPattern(pattern)
 	depth := 0
 	for _, seg := range strings.Split(pathPart, "/") {
 		if seg != "" && seg != "{$}" {
@@ -681,13 +637,11 @@ func (c *DotAuthzConfig) Init(ctx context.Context) error {
 		c.userHeader = DefaultUserHeader
 	}
 
-	for _, entry := range c.TrustedProxies {
-		p, err := parseProxyPrefix(entry)
-		if err != nil {
-			return fmt.Errorf("dotauthz: invalid trusted_proxies entry %q: %w", entry, err)
-		}
-		c.trustedPrefixes = append(c.trustedPrefixes, p)
+	prefixes, err := parseTrustedProxies(c.TrustedProxies)
+	if err != nil {
+		return err
 	}
+	c.trustedPrefixes = prefixes
 
 	if c.DB == nil && (c.Driver != "" || c.ConnStr != "") {
 		if c.Driver == "" || c.ConnStr == "" {
@@ -1130,6 +1084,21 @@ func (a *DotAuthz) Require(method, path string) (string, error) {
 	return "", nil
 }
 
+func parseTrustedProxies(entries []string) ([]netip.Prefix, error) {
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	prefixes := make([]netip.Prefix, 0, len(entries))
+	for _, entry := range entries {
+		p, err := parseProxyPrefix(entry)
+		if err != nil {
+			return nil, fmt.Errorf("dotauthz: invalid trusted_proxies entry %q: %w", entry, err)
+		}
+		prefixes = append(prefixes, p)
+	}
+	return prefixes, nil
+}
+
 func parseProxyPrefix(s string) (netip.Prefix, error) {
 	s = strings.TrimSpace(s)
 	if strings.Contains(s, "/") {
@@ -1175,13 +1144,7 @@ func buildRoleClosure(roles map[string][]string) map[string]map[string]bool {
 // extractWildcards extracts named "{param}" and "{param...}" wildcard names
 // from a Go 1.22+ ServeMux pattern in order, ignoring the exact-end "{$}" marker.
 func extractWildcards(pattern string) []string {
-	pathPart := pattern
-	if _, after, ok := strings.Cut(pattern, " "); ok {
-		pathPart = strings.TrimSpace(after)
-	}
-	if idx := strings.IndexByte(pathPart, '/'); idx >= 0 {
-		pathPart = pathPart[idx:]
-	}
+	_, _, pathPart := splitPattern(pattern)
 	var names []string
 	for _, seg := range strings.Split(pathPart, "/") {
 		if len(seg) > 2 && seg[0] == '{' && seg[len(seg)-1] == '}' {

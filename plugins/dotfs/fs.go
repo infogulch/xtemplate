@@ -95,7 +95,6 @@ func init() {
 func WithFS(cfg DotFSConfig) xtemplate.Option {
 	return xtemplate.WithPlugin(func() xtemplate.Plugin {
 		cp := cfg
-		cp.root = nil
 		cp.closeOnce = nil
 		return &cp
 	})
@@ -115,7 +114,6 @@ type DotFSConfig struct {
 	Writable bool     `json:"writable"`
 	FS       afero.Fs `json:"-"`
 
-	root      *os.Root
 	closeOnce func() error
 }
 
@@ -145,9 +143,8 @@ func (p *DotFSConfig) Init(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("failed to open fs root %q: %w", p.Path, err)
 		}
-		p.root = root
 		p.closeOnce = sync.OnceValue(root.Close)
-		p.FS = &osRootFS{root: root}
+		p.FS = &subFS{base: osRootAdapter{root}, prefix: "."}
 	}
 
 	if !p.Writable {
@@ -216,7 +213,7 @@ func (p *DotFSConfig) Value(w http.ResponseWriter, r *http.Request) (any, error)
 	opened := make([]afero.File, 0)
 	base := DotFS{
 		fs:     p.FS,
-		log:    xtemplate.Logger(r.Context()),
+		ctx:    r.Context(),
 		opened: &opened,
 	}
 	if p.Writable {
@@ -253,7 +250,7 @@ func (p *DotFSConfig) Finalize(a any, err error) error {
 	}
 	*d.opened = nil
 	if len(errs) != 0 {
-		d.log.Warn("failed to close files", slog.Any("errors", errors.Join(errs...)))
+		xtemplate.Logger(d.ctx).Warn("failed to close files", slog.Any("errors", errors.Join(errs...)))
 	}
 	return err
 }
@@ -263,7 +260,7 @@ func (p *DotFSConfig) Finalize(a any, err error) error {
 // writable: true.
 type DotFS struct {
 	fs  afero.Fs
-	log *slog.Logger
+	ctx context.Context
 	// opened is a request-scoped slice pointer shared across Chroot copies so
 	// every file opened during template execution is closed in Finalize without
 	// hashing arbitrary afero.File interface values in a map.
@@ -296,7 +293,7 @@ func (d DotFS) Chroot(dir string) (DotFS, error) {
 	}
 	return DotFS{
 		fs:     &subFS{base: d.fs, prefix: clean},
-		log:    d.log,
+		ctx:    d.ctx,
 		opened: d.opened,
 	}, nil
 }
@@ -329,21 +326,13 @@ func (d DotFS) ReadDir(dir string) ([]fs.FileInfo, error) {
 
 // Exists returns true if filename can be opened successfully.
 func (d DotFS) Exists(filename string) bool {
-	clean, err := cleanRelPath(filename)
-	if err != nil {
-		return false
-	}
-	_, err = d.fs.Stat(clean)
+	_, err := d.Stat(filename)
 	return err == nil
 }
 
 // ExistsDir returns true if dirname exists and is a directory.
 func (d DotFS) ExistsDir(dirname string) bool {
-	clean, err := cleanRelPath(dirname)
-	if err != nil {
-		return false
-	}
-	s, err := d.fs.Stat(clean)
+	s, err := d.Stat(dirname)
 	return err == nil && s.IsDir()
 }
 
@@ -434,7 +423,9 @@ func (d DotFS) Open(filename string) (afero.File, error) {
 		return nil, fmt.Errorf("failed to open file at path %#v: %w", filename, err)
 	}
 
-	d.log.Debug("opened file", slog.String("filename", filename))
+	if log, ok := xtemplate.LoggerIf(d.ctx, slog.LevelDebug); ok {
+		log.Debug("opened file", slog.String("filename", filename))
+	}
 	if d.opened != nil {
 		*d.opened = append(*d.opened, file)
 	}
@@ -462,111 +453,36 @@ func cleanRelPath(p string) (string, error) {
 	return cleaned, nil
 }
 
-// osRootFS adapts stdlib *os.Root to afero.Fs for kernel-enforced confinement.
-type osRootFS struct {
-	root *os.Root
+// osRootAdapter adapts stdlib *os.Root to afero.Fs for kernel-enforced
+// confinement. *os.Root already implements the other 10 afero.Fs methods with
+// identical signatures; only Create, Open, and OpenFile differ (*os.File vs
+// afero.File). Wrapped in subFS{prefix: "."} for cleanRelPath validation.
+type osRootAdapter struct {
+	*os.Root
 }
 
-func (f *osRootFS) Create(name string) (afero.File, error) {
-	clean, err := cleanRelPath(name)
+func (f osRootAdapter) Create(name string) (afero.File, error) {
+	file, err := f.Root.Create(name)
 	if err != nil {
 		return nil, err
 	}
-	return f.root.Create(clean)
+	return file, nil
 }
 
-func (f *osRootFS) Mkdir(name string, perm os.FileMode) error {
-	clean, err := cleanRelPath(name)
-	if err != nil {
-		return err
-	}
-	return f.root.Mkdir(clean, perm)
-}
-
-func (f *osRootFS) MkdirAll(p string, perm os.FileMode) error {
-	clean, err := cleanRelPath(p)
-	if err != nil {
-		return err
-	}
-	return f.root.MkdirAll(clean, perm)
-}
-
-func (f *osRootFS) Open(name string) (afero.File, error) {
-	clean, err := cleanRelPath(name)
+func (f osRootAdapter) Open(name string) (afero.File, error) {
+	file, err := f.Root.Open(name)
 	if err != nil {
 		return nil, err
 	}
-	return f.root.Open(clean)
+	return file, nil
 }
 
-func (f *osRootFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	clean, err := cleanRelPath(name)
+func (f osRootAdapter) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
+	file, err := f.Root.OpenFile(name, flag, perm)
 	if err != nil {
 		return nil, err
 	}
-	return f.root.OpenFile(clean, flag, perm)
-}
-
-func (f *osRootFS) Remove(name string) error {
-	clean, err := cleanRelPath(name)
-	if err != nil {
-		return err
-	}
-	return f.root.Remove(clean)
-}
-
-func (f *osRootFS) RemoveAll(p string) error {
-	clean, err := cleanRelPath(p)
-	if err != nil {
-		return err
-	}
-	return f.root.RemoveAll(clean)
-}
-
-func (f *osRootFS) Rename(oldname, newname string) error {
-	oldClean, err := cleanRelPath(oldname)
-	if err != nil {
-		return err
-	}
-	newClean, err := cleanRelPath(newname)
-	if err != nil {
-		return err
-	}
-	return f.root.Rename(oldClean, newClean)
-}
-
-func (f *osRootFS) Stat(name string) (os.FileInfo, error) {
-	clean, err := cleanRelPath(name)
-	if err != nil {
-		return nil, err
-	}
-	return f.root.Stat(clean)
-}
-
-func (f *osRootFS) Name() string { return "osRootFS" }
-
-func (f *osRootFS) Chmod(name string, mode os.FileMode) error {
-	clean, err := cleanRelPath(name)
-	if err != nil {
-		return err
-	}
-	return f.root.Chmod(clean, mode)
-}
-
-func (f *osRootFS) Chown(name string, uid, gid int) error {
-	clean, err := cleanRelPath(name)
-	if err != nil {
-		return err
-	}
-	return f.root.Chown(clean, uid, gid)
-}
-
-func (f *osRootFS) Chtimes(name string, atime, mtime time.Time) error {
-	clean, err := cleanRelPath(name)
-	if err != nil {
-		return err
-	}
-	return f.root.Chtimes(clean, atime, mtime)
+	return file, nil
 }
 
 // subFS confines an afero.Fs to a validated relative subdirectory without
