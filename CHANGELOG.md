@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.14.1] - 2026-12-05
+
+### Added
+
+- `collect` template function (`iter.Seq[V]` -> `[]V`) for materializing single-pass iterators such as `.DB.QueryRows` when templates need `len`, indexing, or multiple passes, with static-analyzer slice element type inference and generated LSP docs. (#152)
+- Non-fatal `SeverityWarning` diagnostics in `internal/analyze`, `internal/lsp`, and `xtemplate check` for deprecated Sprout/Sprig aliases and container-first Sprig argument order. (#152)
+- `xtemplate.LoggerIf(ctx, level)` and `xtemplate.ResponseStatus(ctx)` request context helpers for level-gated per-request logging and buffered response status inspection in plugins. (#151, #156)
+- Go microbenchmarks (`bench_test.go`, `plugins/dotsql/bench_test.go`) comparing `xtemplate` against raw `net/http` + `html/template` + `database/sql`, plus `docs/how-to/template-app-idioms.md`. (#152, #153)
+
+### Changed
+
+- Optimized the per-request hot path by deferring UUIDv7 request ID generation, request-scoped logger derivation, and `httpsnoop` metrics capture until needed; pooling dot boxing, built-in dot values, and `DotSQL` rows slices; precomputing quoted static ETags; and skipping empty query parsing (up to 3.2× faster plaintext and -88% allocations/req). (#153, #156)
+- Enforced strict JSON decoding (`DisallowUnknownFields` and trailing-token checks) across plugin configs, controller configs, and CLI JSON config files (`app.LoadConfig`), and added nil/empty-name registration guards to `RegisterController`, `AddBlueMondayPolicy`, and `AddMarkdownConfig`. (#151, #157)
+- Hardened the `Dockerfile` to run as non-root (`appuser:appuser`) on pinned `alpine:3.21` (`CGO_ENABLED=0`), tightened GitHub Actions release job permissions, consolidated `.config/mise` scripts into `.config/mise/ci.nu`, and consolidated contributor docs (`AGENTS.md` symlinked to `README.md`). (#151, #154, #155)
+- Simplified and deduplicated internal code across core, `internal/analyze`, `internal/lsp`, `internal/docgen`, `internal/caddyutil`, controllers, and core plugins, and finished remaining `provider` → `plugin` terminology cleanup. (#151, #156, #157)
+
+### Fixed
+
+- Hardened `plugins/dotauthz`: canonicalize request/target paths matching `http.ServeMux` before rule matching, run `DotAuthzConfig.Check` only on rules explicitly declaring `"check"`, authorize directory index redirects against the index rule, and scope context keys per `DotAuthzConfig` instance. (#151)
+- Fixed runtime HTTP, SSE, and SQL behavior: roll back uncommitted `dotsql` transactions when buffered HTTP response status is `>= 400`, seed `DotResp` headers from the underlying `http.ResponseWriter` and reject `1xx` statuses, emit an empty `data:` line on event-only `DotFlush.SendSSE` calls without trailing extra newlines, execute `INIT ` templates in deterministic `(file, offset)` order, serve standalone `.gz`/`.zst`/`.br` static files without route collisions, add deterministic MIME fallbacks, and emit per-encoding ETags. (#151)
+- Hardened plugins and controllers: confine `dotfs` OS roots via `os.OpenRoot`, cap `DotFS.Read` at 16 MiB by default (`DefaultMaxReadBytes`) and guard against `math.MaxInt64` overflow, accept `template.HTML` in `DotSMTP.Send` and default port `465` for `tls`, seed `dotnats` default options and wrap `JetStream()` in `SafeJetStream`, clone `dotflags` values on reload, guard `idx` on nil/non-indexable inputs, redact credentials and disable ext/hooks with exponential backoff in `controllers/git`, prevent duplicate `WithOnClose` calls on failed initial reload, and handle `SIGINT`/`SIGTERM` cleanly in `app.Main`. (#151, #157)
+- Fixed static analyzer, LSP, and docgen edge cases: block variable scoping across branches, callable return and map-key rules, static/extra-pattern mux conflict diagnostics, `dotauthz` error locations, LSP stdout isolation, early `--help`/`--version` handling, recursive struct cycle protection, partial hover/completions, and `DotX.Template` generated signatures. (#151)
+
 ## [v0.14.0] - 2026-12-03
 
 ### Added
