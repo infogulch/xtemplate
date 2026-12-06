@@ -63,6 +63,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path"
@@ -358,6 +359,10 @@ func (d DotFS) Read(name string, maxBytes ...int64) (string, error) {
 	case 1:
 		if maxBytes[0] <= 0 {
 			return "", fmt.Errorf("Read: maxBytes must be positive, got %d", maxBytes[0])
+		}
+		if maxBytes[0] == math.MaxInt64 {
+			// limit+1 would overflow int64 and LimitReader would treat it as EOF.
+			return "", fmt.Errorf("Read: maxBytes %d is too large", maxBytes[0])
 		}
 		limit = maxBytes[0]
 	default:
