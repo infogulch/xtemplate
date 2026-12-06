@@ -830,13 +830,19 @@ func (v *astValidator) validateCommand(n *parse.CommandNode, piped bool, rootTyp
 		}
 	}
 
-	// Validate method name in `try <recv> "Method" ...` when receiver type is known.
-	if id, ok := n.Args[0].(*parse.IdentifierNode); ok && id.Ident == "try" && len(n.Args) >= 3 {
-		if methodLit, ok := n.Args[2].(*parse.StringNode); ok {
-			recvType := v.inferNodeType(n.Args[1], rootType, dotType, vars)
-			if recvType != nil && recvType.Kind() != reflect.Func && recvType.Kind() != reflect.Interface {
-				if _, found := LookupMethod(recvType, methodLit.Text); !found {
-					v.errorf(methodLit, "type %s has no method %q", recvType, methodLit.Text)
+	// Validate try calls: reject a string literal as the first argument (common
+	// mistake for `try (.X.Func "name") ...`), and check receiver method names
+	// in `try <recv> "Method" ...` when receiver type is known.
+	if id, ok := n.Args[0].(*parse.IdentifierNode); ok && id.Ident == "try" && len(n.Args) >= 2 {
+		if lit, ok := n.Args[1].(*parse.StringNode); ok {
+			v.errorf(lit, "try expects a function or receiver as its first argument, not string %q (use `try (.X.Func %q) ...` for a template function or `try .Plugin %q ...` for a method)", lit.Text, lit.Text, lit.Text)
+		} else if len(n.Args) >= 3 {
+			if methodLit, ok := n.Args[2].(*parse.StringNode); ok {
+				recvType := v.inferNodeType(n.Args[1], rootType, dotType, vars)
+				if recvType != nil && recvType.Kind() != reflect.Func && recvType.Kind() != reflect.Interface {
+					if _, found := LookupMethod(recvType, methodLit.Text); !found {
+						v.errorf(methodLit, "type %s has no method %q", recvType, methodLit.Text)
+					}
 				}
 			}
 		}

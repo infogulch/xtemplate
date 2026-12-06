@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -522,5 +523,63 @@ func TestLoadConfig_RejectsUnknownAndTrailingJSON(t *testing.T) {
 	}
 	if _, err := LoadConfig([]string{"-c", `{"minify":true} {"listen":":9999"}`}); err == nil {
 		t.Fatal("expected error for trailing JSON content, got nil")
+	}
+}
+
+func TestCLIHelp_CleanDefaultsAndSubcommands(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mode     string
+		args     []string
+		want     []string
+		notWant  []string
+	}{
+		{
+			name:    "root help formats minify default cleanly",
+			mode:    "",
+			args:    []string{"--help"},
+			want:    []string{"[default: false]", "[default: -2]", "-4=debug", "Subcommands:"},
+			notWant: []string{"[default: 0x", "DefaultControllerType"},
+		},
+		{
+			name:    "root help with merged JSON minify does not leak pointer",
+			mode:    "",
+			args:    []string{"-c", `{"minify":true,"log_level":4}`, "--help"},
+			want:    []string{"[default: false]", "[default: -2]"},
+			notWant: []string{"[default: 0x"},
+		},
+		{
+			name:    "check subcommand help",
+			mode:    "check",
+			args:    []string{"--help"},
+			want:    []string{"check", "Validate templates, routes, and plugin references offline"},
+			notWant: []string{"[default: 0x", "Listen on port 80"},
+		},
+		{
+			name:    "lsp subcommand help",
+			mode:    "lsp",
+			args:    []string{"--help"},
+			want:    []string{"lsp", "Language Server Protocol server over stdio"},
+			notWant: []string{"[default: 0x", "Listen on port 80"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			_, err := loadConfig(tc.args, "", tc.mode, io.Discard, &out, false)
+			if !errors.Is(err, errHelpOrVersion) {
+				t.Fatalf("loadConfig(%v) err = %v, want errHelpOrVersion", tc.args, err)
+			}
+			got := out.String()
+			for _, w := range tc.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("help missing %q:\n%s", w, got)
+				}
+			}
+			for _, nw := range tc.notWant {
+				if strings.Contains(got, nw) {
+					t.Errorf("help unexpectedly contains %q:\n%s", nw, got)
+				}
+			}
+		})
 	}
 }

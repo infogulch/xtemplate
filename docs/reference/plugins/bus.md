@@ -50,6 +50,8 @@ dotbus.WithBus(dotbus.DotBusConfig{Name: "Bus", Buffer: 16}) // 0 uses DefaultBu
 
 - Each instance reload creates a fresh bus; when the previous instance is retired, active subscriber channels are closed cleanly so SSE `{{range}}` loops terminate and in-flight requests drain.
 - Delivery is best-effort and in-memory only — messages published while no subscriber is listening are not retained.
+- When pairing `bus` with [`sql`](sql.md), call `{{$_ := .DB.Commit}}` **before** `.Bus.Publish` so subscribers re-querying the database immediately see the committed write. In SSE handlers that run an initial `.DB` query before subscribing, call `{{$_ := .DB.Commit}}` before entering `{{range}}` so the stream does not hold a SQL transaction open.
+- To flush SSE response headers immediately without missing messages, subscribe first (`{{$ch := .Bus.Subscribe "topic"}}`), then send an initial handshake frame (`{{.Flush.SendSSE "connected" "ok"}}`), then `{{range $ch}}`.
 
 ## Example
 

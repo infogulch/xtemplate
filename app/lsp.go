@@ -45,7 +45,7 @@ func preflightLSPFlags(flagArgs []string, w io.Writer) (bool, error) {
 		return false, err
 	}
 	if len(p0.configFiles) == 0 {
-		_, err := loadConfig(flagArgs, "", io.Discard, w, false)
+		_, err := loadConfig(flagArgs, "", "lsp", io.Discard, w, false)
 		if errors.Is(err, errHelpOrVersion) {
 			return true, nil
 		}
@@ -54,8 +54,9 @@ func preflightLSPFlags(flagArgs []string, w io.Writer) (bool, error) {
 	// When -f is passed, the file path may be relative to workspaceRoot (known
 	// only after LSP initialize), so validate help/version and CLI flag syntax
 	// without reading the config file yet.
-	tmp := &Config{}
+	tmp := &Config{helpMode: "lsp"}
 	tmp.setDefaultsWith(io.Discard)
+	tmp.Minify = nil
 	if _, err := ctrlhook.Materialize(&tmp.Config, p0.controllerType); err != nil {
 		return false, err
 	}
@@ -103,7 +104,7 @@ func loadLSPConfig(workspaceRoot, leadingDir string, flagArgs []string, override
 	tplFlags, _ := flagValues(effectiveArgs, "-t", "--template-dir")
 	hasExplicitTpl := leadingDir != "" || len(tplFlags) > 0
 
-	cfg, err := loadConfig(effectiveArgs, workspaceRoot, io.Discard, io.Discard, false)
+	cfg, err := loadConfig(effectiveArgs, workspaceRoot, "lsp", io.Discard, io.Discard, false)
 	if err != nil {
 		return xtemplate.Config{}, "", err
 	}
