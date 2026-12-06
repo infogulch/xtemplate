@@ -9,6 +9,7 @@ package dotnats
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -119,39 +120,17 @@ func (d *DotNATSConfig) Init(ctx context.Context) error {
 	}
 	defaults := nats.GetDefaultOptions()
 	connOpt := *d.ConnOptions
-	if connOpt.Timeout == 0 {
-		connOpt.Timeout = defaults.Timeout
-	}
-	if connOpt.PingInterval == 0 {
-		connOpt.PingInterval = defaults.PingInterval
-	}
-	if connOpt.MaxPingsOut == 0 {
-		connOpt.MaxPingsOut = defaults.MaxPingsOut
-	}
-	if connOpt.ReconnectBufSize == 0 {
-		connOpt.ReconnectBufSize = defaults.ReconnectBufSize
-	}
-	if connOpt.SubChanLen == 0 {
-		connOpt.SubChanLen = defaults.SubChanLen
-	}
-	if connOpt.MaxReconnect == 0 {
-		connOpt.MaxReconnect = defaults.MaxReconnect
-	}
-	if connOpt.ReconnectWait == 0 {
-		connOpt.ReconnectWait = defaults.ReconnectWait
-	}
-	if connOpt.ReconnectJitter == 0 {
-		connOpt.ReconnectJitter = defaults.ReconnectJitter
-	}
-	if connOpt.ReconnectJitterTLS == 0 {
-		connOpt.ReconnectJitterTLS = defaults.ReconnectJitterTLS
-	}
-	if connOpt.DrainTimeout == 0 {
-		connOpt.DrainTimeout = defaults.DrainTimeout
-	}
-	if connOpt.FlusherTimeout == 0 {
-		connOpt.FlusherTimeout = defaults.FlusherTimeout
-	}
+	connOpt.Timeout = cmp.Or(connOpt.Timeout, defaults.Timeout)
+	connOpt.PingInterval = cmp.Or(connOpt.PingInterval, defaults.PingInterval)
+	connOpt.MaxPingsOut = cmp.Or(connOpt.MaxPingsOut, defaults.MaxPingsOut)
+	connOpt.ReconnectBufSize = cmp.Or(connOpt.ReconnectBufSize, defaults.ReconnectBufSize)
+	connOpt.SubChanLen = cmp.Or(connOpt.SubChanLen, defaults.SubChanLen)
+	connOpt.MaxReconnect = cmp.Or(connOpt.MaxReconnect, defaults.MaxReconnect)
+	connOpt.ReconnectWait = cmp.Or(connOpt.ReconnectWait, defaults.ReconnectWait)
+	connOpt.ReconnectJitter = cmp.Or(connOpt.ReconnectJitter, defaults.ReconnectJitter)
+	connOpt.ReconnectJitterTLS = cmp.Or(connOpt.ReconnectJitterTLS, defaults.ReconnectJitterTLS)
+	connOpt.DrainTimeout = cmp.Or(connOpt.DrainTimeout, defaults.DrainTimeout)
+	connOpt.FlusherTimeout = cmp.Or(connOpt.FlusherTimeout, defaults.FlusherTimeout)
 	d.Conn, err = connOpt.Connect()
 	if err != nil {
 		return fmt.Errorf("failed to connect to nats server: %w", err)

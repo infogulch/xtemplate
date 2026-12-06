@@ -139,6 +139,15 @@ func (c *DotSQL) logger() *slog.Logger {
 	return c.log
 }
 
+func (c *DotSQL) logQuery(op, query string, paramCount int, start time.Time, err error) {
+	c.logger().LogAttrs(c.ctx, slog.LevelDebug, op,
+		slog.String("query", query),
+		slog.Int("param_count", paramCount),
+		slog.Any("error", err),
+		slog.Duration("queryduration", time.Since(start)),
+	)
+}
+
 func (c *DotSQL) closeOpenRows() {
 	for i, r := range c.openRows {
 		_ = r.Close()
@@ -174,11 +183,9 @@ func (c *DotSQL) Exec(query string, params ...any) (result sql.Result, err error
 		return
 	}
 
-	if log := c.logger(); log.Enabled(c.ctx, slog.LevelDebug) {
+	if c.logger().Enabled(c.ctx, slog.LevelDebug) {
 		start := time.Now()
-		defer func() {
-			log.LogAttrs(c.ctx, slog.LevelDebug, "Exec", slog.String("query", query), slog.Int("param_count", len(params)), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
-		}()
+		defer func() { c.logQuery("Exec", query, len(params), start, err) }()
 	}
 
 	return c.tx.ExecContext(c.ctx, query, params...)
@@ -200,8 +207,7 @@ func (c *DotSQL) QueryRows(query string, params ...any) (iter.Seq[map[string]any
 		return nil, err
 	}
 
-	log := c.logger()
-	debug := log.Enabled(c.ctx, slog.LevelDebug)
+	debug := c.logger().Enabled(c.ctx, slog.LevelDebug)
 	var start time.Time
 	if debug {
 		start = time.Now()
@@ -210,7 +216,7 @@ func (c *DotSQL) QueryRows(query string, params ...any) (iter.Seq[map[string]any
 	result, err := c.tx.QueryContext(c.ctx, query, params...)
 	if err != nil {
 		if debug {
-			log.LogAttrs(c.ctx, slog.LevelDebug, "QueryRows", slog.String("query", query), slog.Int("param_count", len(params)), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
+			c.logQuery("QueryRows", query, len(params), start, err)
 		}
 		return nil, fmt.Errorf("failed to execute query: %w", err)
 	}
@@ -219,7 +225,7 @@ func (c *DotSQL) QueryRows(query string, params ...any) (iter.Seq[map[string]any
 	if err != nil {
 		_ = result.Close()
 		if debug {
-			log.LogAttrs(c.ctx, slog.LevelDebug, "QueryRows", slog.String("query", query), slog.Int("param_count", len(params)), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
+			c.logQuery("QueryRows", query, len(params), start, err)
 		}
 		return nil, err
 	}
@@ -232,7 +238,7 @@ func (c *DotSQL) QueryRows(query string, params ...any) (iter.Seq[map[string]any
 			c.removeOpenRows(result)
 			_ = result.Close()
 			if debug {
-				log.LogAttrs(c.ctx, slog.LevelDebug, "QueryRows", slog.String("query", query), slog.Int("param_count", len(params)), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
+				c.logQuery("QueryRows", query, len(params), start, err)
 			}
 		}()
 
@@ -266,11 +272,9 @@ func (c *DotSQL) querySingleRow(op, query string, params ...any) (columns []stri
 		return nil, nil, err
 	}
 
-	if log := c.logger(); log.Enabled(c.ctx, slog.LevelDebug) {
+	if c.logger().Enabled(c.ctx, slog.LevelDebug) {
 		start := time.Now()
-		defer func() {
-			log.LogAttrs(c.ctx, slog.LevelDebug, op, slog.String("query", query), slog.Int("param_count", len(params)), slog.Any("error", err), slog.Duration("queryduration", time.Since(start)))
-		}()
+		defer func() { c.logQuery(op, query, len(params), start, err) }()
 	}
 
 	result, err := c.tx.QueryContext(c.ctx, query, params...)

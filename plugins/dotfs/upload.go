@@ -339,18 +339,9 @@ func ensureForm(r *http.Request) {
 			r.Form[k] = append([]string{}, vs...)
 		}
 	}
-	if r.MultipartForm == nil {
-		r.MultipartForm = &multipart.Form{
-			Value: make(map[string][]string),
-			File:  make(map[string][]*multipart.FileHeader),
-		}
-	} else {
-		if r.MultipartForm.Value == nil {
-			r.MultipartForm.Value = make(map[string][]string)
-		}
-		if r.MultipartForm.File == nil {
-			r.MultipartForm.File = make(map[string][]*multipart.FileHeader)
-		}
+	r.MultipartForm = &multipart.Form{
+		Value: make(map[string][]string),
+		File:  make(map[string][]*multipart.FileHeader),
 	}
 }
 
