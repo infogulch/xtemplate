@@ -67,16 +67,30 @@ func AddBlueMondayPolicy(name string, policy *bluemonday.Policy) {
 	blueMondayPolicies[name] = policy
 }
 
-// sanitizeHtml uses the BlueMonday library to sanitize strings with HTML content.
-// First parameter is the name of the chosen sanitization policy.
-func funcSanitizeHTML(policyName string, html string) (template.HTML, error) {
+// sanitizeHtml uses the BlueMonday library to sanitize HTML content with a
+// named policy. Built-in policies are "strict", "ugc", and "externalugc"
+// (extra policies can be registered with [AddBlueMondayPolicy]).
+// html may be a string, template.HTML (such as the .Body returned by markdown),
+// or []byte.
+func funcSanitizeHTML(policyName string, html any) (template.HTML, error) {
 	blueMondayMu.RLock()
 	policy, ok := blueMondayPolicies[policyName]
 	blueMondayMu.RUnlock()
 	if !ok {
 		return "", fmt.Errorf("failed to find policy name '%s'", policyName)
 	}
-	return template.HTML(policy.Sanitize(html)), nil
+	var src string
+	switch v := html.(type) {
+	case string:
+		src = v
+	case template.HTML:
+		src = string(v)
+	case []byte:
+		src = string(v)
+	default:
+		return "", fmt.Errorf("sanitizeHtml: unsupported input type %T (want string, template.HTML, or []byte)", html)
+	}
+	return template.HTML(policy.Sanitize(src)), nil
 }
 
 var mdOpts = []goldmark.Option{
@@ -274,56 +288,137 @@ func funcCollect(seq any) (any, error) {
 	return out.Interface(), nil
 }
 
+var humanizeTimeLayouts = []string{
+	time.RFC3339Nano,
+	"2006-01-02 15:04:05",
+	"2006-01-02 15:04:05Z07:00",
+	time.RFC1123Z,
+	time.RFC1123,
+}
+
 // humanize transforms size and time inputs to a human readable format using
 // the go-humanize library.
 //
 // Call with two parameters: format type and value to format. Supported format
 // types are:
 //
-// "size" which turns an integer amount of bytes into a string like "2.3 MB",
-// for example:
+// "size" turns an integer or base-10 string amount of bytes into a string like
+// "2.0 MB", for example:
 //
+//	{{humanize "size" 2048000}}
 //	{{humanize "size" "2048000"}}
 //
-// "time" which turns a time string into a relative time string like "2 weeks
-// ago", for example:
+// "time" turns a time.Time or timestamp string into a relative time string like
+// "2 weeks ago". Accepted string layouts are RFC3339/RFC3339Nano, SQLite
+// "2006-01-02 15:04:05" (with or without timezone), RFC1123Z, and RFC1123; pass
+// "time:<Go layout>" to parse a custom layout:
 //
-//	{{humanize "time" "Fri, 05 May 2022 15:04:05 +0200"}}
-func funcHumanize(formatType, data string) (string, error) {
-	// The format type can optionally be followed
-	// by a colon to provide arguments for the format
-	parts := strings.Split(formatType, ":")
+//	{{humanize "time" "2026-12-06T08:12:49Z"}}
+//	{{humanize "time" "2026-12-06 08:12:49"}}
+//	{{humanize "time:2006-01-02" "2026-12-06"}}
+func funcHumanize(formatType string, data any) (string, error) {
+	// The format type can optionally be followed by a colon to provide a custom layout.
+	kind, customLayout, hasLayout := strings.Cut(formatType, ":")
 
-	switch parts[0] {
+	switch kind {
 	case "size":
-		dataint, dataerr := strconv.ParseUint(data, 10, 64)
-		if dataerr != nil {
-			return "", fmt.Errorf("humanize: size cannot be parsed: %s", dataerr.Error())
+		n, err := parseHumanizeSize(data)
+		if err != nil {
+			return "", fmt.Errorf("humanize: size cannot be parsed: %w", err)
 		}
-		return humanize.Bytes(dataint), nil
+		return humanize.Bytes(n), nil
 
 	case "time":
-		timelayout := time.RFC1123Z
-		if len(parts) > 1 {
-			timelayout = formatType[len(parts[0])+1:]
+		t, err := parseHumanizeTime(data, customLayout, hasLayout)
+		if err != nil {
+			return "", fmt.Errorf("humanize: time cannot be parsed: %w", err)
 		}
-
-		dataint, dataerr := time.Parse(timelayout, data)
-		if dataerr != nil {
-			return "", fmt.Errorf("humanize: time cannot be parsed: %s", dataerr.Error())
-		}
-		return humanize.Time(dataint), nil
+		return humanize.Time(t), nil
 	}
 
-	return "", fmt.Errorf("humanize: unknown format type %q (want \"size\" or \"time\")", parts[0])
+	return "", fmt.Errorf("humanize: unknown format type %q (want \"size\" or \"time\")", kind)
 }
 
-// The try template func accepts a fallible function object and calls it with
-// the provided args. If the function and args are valid, try returns the result
-// wrapped in a result object that exposes the return value and error to
-// templates. Useful if you want to call a function and handle its error in a
-// template. If the function value is invalid or the args cannot be used to call
-// it then try raises an error that stops template execution.
+func parseHumanizeSize(data any) (uint64, error) {
+	switch v := data.(type) {
+	case string:
+		return strconv.ParseUint(v, 10, 64)
+	case int:
+		if v < 0 {
+			return 0, fmt.Errorf("negative size %d", v)
+		}
+		return uint64(v), nil
+	case int8:
+		if v < 0 {
+			return 0, fmt.Errorf("negative size %d", v)
+		}
+		return uint64(v), nil
+	case int16:
+		if v < 0 {
+			return 0, fmt.Errorf("negative size %d", v)
+		}
+		return uint64(v), nil
+	case int32:
+		if v < 0 {
+			return 0, fmt.Errorf("negative size %d", v)
+		}
+		return uint64(v), nil
+	case int64:
+		if v < 0 {
+			return 0, fmt.Errorf("negative size %d", v)
+		}
+		return uint64(v), nil
+	case uint:
+		return uint64(v), nil
+	case uint8:
+		return uint64(v), nil
+	case uint16:
+		return uint64(v), nil
+	case uint32:
+		return uint64(v), nil
+	case uint64:
+		return v, nil
+	default:
+		return 0, fmt.Errorf("unsupported type %T (want integer or numeric string)", data)
+	}
+}
+
+func parseHumanizeTime(data any, customLayout string, hasLayout bool) (time.Time, error) {
+	switch v := data.(type) {
+	case time.Time:
+		return v, nil
+	case *time.Time:
+		if v == nil {
+			return time.Time{}, fmt.Errorf("nil *time.Time")
+		}
+		return *v, nil
+	case string:
+		if hasLayout {
+			return time.Parse(customLayout, v)
+		}
+		for _, layout := range humanizeTimeLayouts {
+			if t, err := time.Parse(layout, v); err == nil {
+				return t, nil
+			}
+		}
+		return time.Time{}, fmt.Errorf("unsupported timestamp %q (want RFC3339, \"2006-01-02 15:04:05\", RFC1123Z, or \"time:<layout>\")", v)
+	default:
+		return time.Time{}, fmt.Errorf("unsupported type %T (want time.Time or string)", data)
+	}
+}
+
+// try calls a fallible method or function and returns a result object with
+// .OK (bool), .Value (any), and .Error (error) instead of aborting template
+// execution.
+//
+// Pass a receiver and method name for dot methods, or look up a template
+// function via .X.Func:
+//
+//	{{$r := try .DB "QueryRow" `SELECT name FROM items WHERE id = ?` $id}}
+//	{{$r := try (.X.Func "humanize") "time" $ts}}
+//
+// If the receiver/function is invalid or the arguments do not match its
+// signature, try returns an error that stops template execution.
 func funcTry(fn any, args ...any) (*result, error) {
 	if fn == nil {
 		return nil, fmt.Errorf("nil func")

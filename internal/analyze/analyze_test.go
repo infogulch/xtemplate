@@ -369,3 +369,26 @@ func TestAnalyze_DeprecatedSproutWarningsAndArgOrder(t *testing.T) {
 		t.Errorf("expected zero diagnostics when custom FuncMap overrides alias, got %+v", aOverride.Diagnostics)
 	}
 }
+
+func TestAnalyze_TryStringFirstArgRejected(t *testing.T) {
+	cfg, err := xtemplate.New().Options(xtemplate.WithTemplateFS(memFS(t, map[string]string{
+		"bad.html":  `{{try "humanize" "time" "2026-12-06T00:00:00Z"}}`,
+		"good.html": `{{try (.X.Func "humanize") "time" "2026-12-06T00:00:00Z"}}`,
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Check(); err == nil {
+		t.Fatal("cfg.Check() = nil, want error for string literal first arg to try")
+	}
+	a, err := analyze.Config(cfg)
+	if err != nil {
+		t.Fatalf("analyze.Config() error = %v", err)
+	}
+	if len(a.Diagnostics) != 1 || a.Diagnostics[0].File != "/bad.html" || a.Diagnostics[0].Severity != analyze.SeverityError {
+		t.Fatalf("expected single error diagnostic on /bad.html, got %+v", a.Diagnostics)
+	}
+	if !strings.Contains(a.Diagnostics[0].Message, `try (.X.Func "humanize")`) {
+		t.Errorf("diagnostic = %q, want .X.Func hint", a.Diagnostics[0].Message)
+	}
+}
