@@ -689,3 +689,34 @@ func TestLoggerIf(t *testing.T) {
 		t.Errorf("LoggerIf(initCtx, Warn) = (%v, %v), want (%v, true)", log, ok, baseLog)
 	}
 }
+
+type ctxCloneMiddleware struct{}
+
+func (ctxCloneMiddleware) Wrap(next http.Handler) http.Handler {
+	type k struct{}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), k{}, "v")))
+	})
+}
+
+func TestAccessLogPatternPreservedWithMiddleware(t *testing.T) {
+	var logBuf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: levelDebug2}))
+	inst := buildInstance(t, map[string]string{
+		"index.html":      "home",
+		"items/{id}.html": "item {{.Req.PathValue \"id\"}}",
+	},
+		WithLogger(log),
+		WithPlugin(func() Plugin { return ctxCloneMiddleware{} }),
+	)
+
+	doRequest(inst, http.MethodGet, "/")
+	doRequest(inst, http.MethodGet, "/items/42")
+
+	got := logBuf.String()
+	for _, want := range []string{`pattern="GET /{$}"`, `pattern="GET /items/{id}"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("access log missing %s:\n%s", want, got)
+		}
+	}
+}

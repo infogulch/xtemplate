@@ -458,7 +458,17 @@ func (config *Config) build(checkOnly bool) (_ *Instance, err error) {
 
 	// Validate CrossOrigin config (and wrap router when not checkOnly).
 	var h http.Handler = build.router
-	if !checkOnly {
+	if !checkOnly && len(rp.middlewares) > 0 {
+		// Record r.Pattern on requestState inside the middleware chain so
+		// middlewares that clone *http.Request via r.WithContext do not hide
+		// the matched ServeMux pattern from Instance.ServeHTTP's access log.
+		mux := build.router
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mux.ServeHTTP(w, r)
+			if st, ok := r.Context().Value(requestStateKey{}).(*requestState); ok && st != nil {
+				st.pattern = r.Pattern
+			}
+		})
 		// Wrap router with Middleware plugins in config slice order (first = outermost),
 		// keeping CrossOriginProtection at the outer edge outside the plugin list.
 		for _, mw := range slices.Backward(rp.middlewares) {
@@ -637,7 +647,7 @@ func (instance *Instance) tryServeHTTP(w http.ResponseWriter, r *http.Request) b
 				slog.Duration("duration", metrics.Duration),
 				slog.Int("statusCode", metrics.Code),
 				slog.Int64("bytes", metrics.Written),
-				slog.String("pattern", r.Pattern),
+				slog.String("pattern", cmp.Or(state.pattern, r.Pattern)),
 			))
 	} else {
 		instance.handler.ServeHTTP(w, r)
@@ -691,6 +701,7 @@ type requestState struct {
 
 	renderBuf    *bytes.Buffer
 	renderStatus int
+	pattern      string
 }
 
 // context.Context implementation on *requestState avoids an extra
