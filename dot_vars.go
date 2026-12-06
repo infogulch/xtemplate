@@ -15,7 +15,7 @@ type dotVarsProvider struct{}
 func (dotVarsProvider) FieldName() string { return "Vars" }
 func (dotVarsProvider) Prototype() any    { return DotVars{} }
 func (dotVarsProvider) Value(http.ResponseWriter, *http.Request) (any, error) {
-	// Non-nil empty map every request. A nil map panics under Sprout/Sprig set
+	// Non-nil empty map every request. A nil map panics under Sprout set
 	// and assignment; concurrent requests must not share a map.
 	return dotVarsPool.Get().(DotVars), nil
 }

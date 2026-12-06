@@ -716,7 +716,7 @@ func TestLSP_RecursiveStructPartialsParseErrorAndStringDelims(t *testing.T) {
 	tc.notify("exit", nil)
 }
 
-func TestLSP_DeprecatedSprigAliasesPublishWarnings(t *testing.T) {
+func TestLSP_DeprecatedSproutAliasesPublishWarnings(t *testing.T) {
 	tc, tplDir := startTestServer(t, map[string]string{
 		"index.html": "{{dict \"a\" 1 | toJson}}\n{{.Req.Bogus}}\n",
 	})

@@ -169,7 +169,7 @@ func Main(overrides ...xtemplate.Option) {
 // Check loads configuration from args, applies overrides, and validates
 // templates, routes, and plugins offline (without running plugin
 // Initializers or INIT templates). Non-fatal warnings (such as deprecated
-// Sprig aliases) are written to stderr without failing the exit code. Accepts
+// Sprout aliases) are written to stderr without failing the exit code. Accepts
 // the same flags as Serve plus an optional leading template directory path
 // (e.g. `xtemplate check ./templates`).
 func Check(args []string, overrides ...xtemplate.Option) error {

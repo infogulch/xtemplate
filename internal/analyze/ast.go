@@ -823,8 +823,10 @@ func (v *astValidator) validateCommand(n *parse.CommandNode, piped bool, rootTyp
 		if msg, deprecated := v.deprecatedFuncs[id.Ident]; deprecated {
 			v.warnf(id, "deprecated template function %q: %s", id.Ident, msg)
 		}
-		if !piped && len(v.deprecatedFuncs) > 0 && len(n.Args) >= 3 {
-			v.checkSprigArgOrder(id, n.Args[1:], rootType, dotType, vars)
+		if !piped && len(n.Args) >= 3 {
+			if _, ok := v.funcs[id.Ident]; ok {
+				v.checkSproutArgOrder(id, n.Args[1:], rootType, dotType, vars)
+			}
 		}
 	}
 
@@ -842,22 +844,22 @@ func (v *astValidator) validateCommand(n *parse.CommandNode, piped bool, rootTyp
 }
 
 var (
-	sprigSliceOrderFuncs = map[string]bool{
+	sproutSliceOrderFuncs = map[string]bool{
 		"append": true, "prepend": true, "without": true, "slice": true,
 	}
-	sprigMapOrderFuncs = map[string]bool{
+	sproutMapOrderFuncs = map[string]bool{
 		"get": true, "set": true, "unset": true, "hasKey": true, "pick": true, "omit": true,
 	}
 )
 
-func (v *astValidator) checkSprigArgOrder(id *parse.IdentifierNode, args []parse.Node, rootType, dotType reflect.Type, vars map[string]reflect.Type) {
+func (v *astValidator) checkSproutArgOrder(id *parse.IdentifierNode, args []parse.Node, rootType, dotType reflect.Type, vars map[string]reflect.Type) {
 	var wantKind reflect.Kind
 	var noun string
 	switch {
-	case sprigSliceOrderFuncs[id.Ident]:
+	case sproutSliceOrderFuncs[id.Ident]:
 		wantKind = reflect.Slice
 		noun = "slice"
-	case sprigMapOrderFuncs[id.Ident]:
+	case sproutMapOrderFuncs[id.Ident]:
 		wantKind = reflect.Map
 		noun = "map"
 	default:
@@ -872,7 +874,7 @@ func (v *astValidator) checkSprigArgOrder(id *parse.IdentifierNode, args []parse
 	if !isDefinitelyNotKind(last, lastType, wantKind) {
 		return
 	}
-	v.warnf(id, "Sprig argument order for %q is deprecated: pass the %s last (e.g. $%s | %s ...)", id.Ident, noun, noun, id.Ident)
+	v.errorf(id, "wrong argument order for %q: pass the %s last (e.g. $%s | %s ...)", id.Ident, noun, noun, id.Ident)
 }
 
 func isContainerKind(t reflect.Type, want reflect.Kind) bool {

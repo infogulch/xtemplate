@@ -256,7 +256,7 @@ func TestCheck_CLI(t *testing.T) {
 		}
 	})
 
-	t.Run("deprecated Sprig alias warns without failing check", func(t *testing.T) {
+	t.Run("deprecated Sprout alias warns without failing check", func(t *testing.T) {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("line1\n{{dict \"a\" 1 | toJson}}\n"), 0o644); err != nil {
 			t.Fatal(err)

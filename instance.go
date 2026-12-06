@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/felixge/httpsnoop"
-	"github.com/go-sprout/sprout/sprigin"
 	"github.com/infogulch/xtemplate/internal/analyze"
 	"github.com/spf13/afero"
 
@@ -179,13 +178,11 @@ func buildCrossOrigin(cfg CrossOriginConfig) (*http.CrossOriginProtection, []err
 
 func (c *Config) buildFuncMap() template.FuncMap {
 	funcs := template.FuncMap{}
+	// Native Sprout registries (pipeline-friendly signatures, real error returns).
+	// Notices for Sprout's own deprecated aliases (e.g. fromJson -> fromJSON) log
+	// to the instance logger.
+	maps.Copy(funcs, newSproutHandler(c.Logger).Build())
 	maps.Copy(funcs, xtemplateFuncs)
-	// Sprout, via the sprigin compatibility layer: Sprig names and call
-	// order (upper, atoi, list, dict, toJson, fromJson, unset, slice, …)
-	// keep working, and Sprout's canonical names are registered too.
-	// Deprecation warnings for legacy names and argument order go to the
-	// instance logger.
-	maps.Copy(funcs, sprigin.HtmlFuncMapWith(sprigin.WithLogger(c.Logger)))
 	for _, extra := range c.FuncMaps {
 		maps.Copy(funcs, extra)
 	}

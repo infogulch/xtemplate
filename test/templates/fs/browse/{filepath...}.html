@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 {{$path := .Req.PathValue "filepath"}}
-{{if ne $path ""}}<p><a href="/fs/browse/{{dir $path}}">Go up</a></p>{{else}}{{$path = "."}}{{end}}
+{{if ne $path ""}}<p><a href="/fs/browse/{{pathDir $path}}">Go up</a></p>{{else}}{{$path = "."}}{{end}}
 {{$result := try .FS "Stat" $path}}
 {{if not $result.OK}}
 <p>Path <code>{{$path}}</code>&nbsp;doesn't exist</p>

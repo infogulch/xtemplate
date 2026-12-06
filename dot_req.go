@@ -79,8 +79,8 @@ type DotReq struct {
 // request — including a second call in the same template — returns those bytes
 // again when its limit is at least that length. Because the body is restored,
 // FormValue and ParseForm still see the payload when ReadBody runs first.
-// Pipe the string to Sprout's fromJson for JSON payloads:
-// {{.Req.ReadBody | fromJson}}.
+// Pipe the string to Sprout's fromJSON for JSON payloads:
+// {{.Req.ReadBody | fromJSON}}.
 func (r *DotReq) ReadBody(maxBytes ...int64) (string, error) {
 	if r == nil || r.Request == nil || r.Body == nil {
 		return "", nil

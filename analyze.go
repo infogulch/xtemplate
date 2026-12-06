@@ -10,15 +10,14 @@ import (
 	"sync"
 
 	"github.com/go-sprout/sprout"
-	"github.com/go-sprout/sprout/sprigin"
 	"github.com/infogulch/xtemplate/internal/analyze"
 )
 
 var sproutDeprecatedFuncs = sync.OnceValue(func() map[string]string {
-	sh := sprigin.NewSprigHandler()
-	_ = sh.Build()
+	h := newSproutHandler(nil)
+	_ = h.Build()
 	out := make(map[string]string)
-	for _, n := range sh.Notices() {
+	for _, n := range h.Notices() {
 		if n.Kind != sprout.NoticeKindDeprecated {
 			continue
 		}

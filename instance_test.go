@@ -311,27 +311,29 @@ func TestServer_HandlerAfterStop(t *testing.T) {
 	}
 }
 
-// Sprout is registered through sprigin so Sprig names and argument order keep
-// working next to Sprout's canonical names.
-func TestSproutSprigCompatibleFuncs(t *testing.T) {
+// Native Sprout registries provide canonical names and pipeline-friendly
+// argument order (without the sprigin compatibility layer).
+func TestSproutNativeFuncs(t *testing.T) {
 	year := strconv.Itoa(time.Now().Year())
 	inst := buildInstance(t, map[string]string{
 		"index.html": `
-NAME={{.Req.FormValue "name" | default "World" | upper}}
+NAME={{.Req.FormValue "name" | default "World" | toUpper}}
 LIST={{list "a" "b" | join ","}}
-JSON={{dict "k" "v" | toJson}}
-ROUND={{` + "`" + `{"n":1}` + "`" + ` | fromJson | toJson}}
+JSON={{dict "k" "v" | toJSON}}
+ROUND={{` + "`" + `{"n":1}` + "`" + ` | fromJSON | toJSON}}
 YEAR={{now | date "2006"}}
-PORT={{splitList ":" "h:80" | last | default "80" | atoi}}
+PORT={{splitList ":" "h:80" | last | default "80" | toInt}}
 {{- $d := dict "a" "1" "b" "2" -}}
-{{- $d = unset $d "a" -}}
-HAS_A={{if hasKey $d "a"}}yes{{else}}no{{end}}
+{{- $d = $d | unset "a" -}}
+HAS_A={{if $d | hasKey "a"}}yes{{else}}no{{end}}
 B={{index $d "b"}}
 {{- $l := list "a" "b" "c" -}}
-SLICE={{slice $l 1 | join ","}}
 PIPE={{$l | slice 1 | join ","}}
-UP={{toUpper "hello_world"}}
-MISSING=[{{get (dict "a" "1") "missing"}}]
+DIR={{pathDir "/a/b/c.txt"}}
+REGEX={{"foo-123" | regexReplaceAll "[0-9]+" "N"}}
+IP={{ipIsLoopback "127.0.0.1"}}
+RAND={{randAlphaNum 8 | len}}
+MISSING=[{{dict "a" "1" | get "missing"}}]
 MD={{(markdown "hi **there**").Body}}
 `,
 	})
@@ -347,9 +349,11 @@ MD={{(markdown "hi **there**").Body}}
 		"PORT=80",
 		"HAS_A=no",
 		"B=2",
-		"SLICE=b,c",
 		"PIPE=b,c",
-		"UP=HELLO_WORLD",
+		"DIR=/a/b",
+		"REGEX=foo-N",
+		"IP=true",
+		"RAND=8",
 		"MISSING=[]",
 		"<strong>there</strong>",
 	} {
@@ -359,14 +363,14 @@ MD={{(markdown "hi **there**").Body}}
 	}
 	// JSON is HTML-escaped by html/template.
 	if !strings.Contains(body, "JSON=") || !strings.Contains(body, "k") || !strings.Contains(body, "ROUND=") || !strings.Contains(body, "n") {
-		t.Errorf("body = %q, want JSON keys from toJson and fromJson", body)
+		t.Errorf("body = %q, want JSON keys from toJSON and fromJSON", body)
 	}
 }
 
-func TestSproutMustFuncsAbort(t *testing.T) {
-	t.Run("mustFromJson aborts on invalid JSON", func(t *testing.T) {
+func TestSproutErrorsAbortAndSprigRemoved(t *testing.T) {
+	t.Run("fromJSON aborts on invalid JSON", func(t *testing.T) {
 		inst := buildInstance(t, map[string]string{
-			"index.html": `{{mustFromJson "not-json"}}`,
+			"index.html": `{{fromJSON "not-json"}}`,
 		})
 		w := doRequest(inst, http.MethodGet, "/")
 		if w.Code != http.StatusInternalServerError {
@@ -374,29 +378,15 @@ func TestSproutMustFuncsAbort(t *testing.T) {
 		}
 	})
 
-	t.Run("fromJson does not abort on invalid JSON", func(t *testing.T) {
-		inst := buildInstance(t, map[string]string{
-			"index.html": `{{fromJson "not-json"}}OK`,
-		})
-		w := doRequest(inst, http.MethodGet, "/")
-		if w.Code != http.StatusOK {
-			t.Fatalf("status = %d, want %d; body %q", w.Code, http.StatusOK, w.Body.String())
-		}
-		if !strings.Contains(w.Body.String(), "OK") {
-			t.Errorf("body = %q, want OK after swallowed fromJson error", w.Body.String())
-		}
-	})
-
-	t.Run("sprig fail does not abort", func(t *testing.T) {
-		inst := buildInstance(t, map[string]string{
-			"index.html": `{{fail "boom"}}OK`,
-		})
-		w := doRequest(inst, http.MethodGet, "/")
-		if w.Code != http.StatusOK {
-			t.Fatalf("status = %d, want %d; body %q", w.Code, http.StatusOK, w.Body.String())
-		}
-		if !strings.Contains(w.Body.String(), "OK") {
-			t.Errorf("body = %q, want OK after swallowed fail", w.Body.String())
+	t.Run("legacy sprig names are not registered", func(t *testing.T) {
+		for _, expr := range []string{`{{upper "hi"}}`, `{{atoi "42"}}`, `{{fail "boom"}}`} {
+			cfg, err := New().Options(WithTemplateFS(newMemFS(t, map[string]string{"index.html": expr})))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := cfg.Instance(); err == nil {
+				t.Errorf("Instance(%s) succeeded, want undefined function error", expr)
+			}
 		}
 	})
 
