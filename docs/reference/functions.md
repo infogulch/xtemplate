@@ -8,35 +8,39 @@ Three sets are present by default: xtemplate, Sprout, and Go’s built-ins (stdl
 
 ## xtemplate functions
 
-| Name | Summary |
-|---|---|
-| `markdown` | Render CommonMark/GFM (Goldmark) to HTML; optional front matter → `.Meta` / `.Body` |
-| `sanitizeHtml` | Sanitize HTML with a named BlueMonday policy (`strict`, `ugc`, `externalugc`, …) |
-| `humanize` | Human-readable `size` (bytes) or `time` (relative) strings |
-| `try` | Call a fallible func/method and get a result object instead of aborting |
-| `return` | Early-return successfully from the template |
-| `failf` | Fail execution with a formatted error (not an early return) |
-| `trustHtml` / `trustAttr` / `trustJS` / `trustJSStr` / `trustSrcSet` | Mark a string as trusted for a given context (escapes disabled) |
-| `idx` | Index into a slice/array/string with index first (pipeline-friendly) |
-| `collect` | Drain an `iter.Seq[V]` iterator (such as `.DB.QueryRows`) into a typed slice `[]V` for `len`, indexing, or multi-pass `range` (do not pass infinite streams) |
-| `meta` | Build-time metadata directive (`{{meta "<name>" args...}}`) consumed by `MetaHandler` plugins; no-op at render time |
+| Name | Signature | Summary |
+|---|---|---|
+| `markdown` | `(input any, configName ...string) (MarkdownDoc, error)` | Render CommonMark/GFM (Goldmark) to HTML; `input` may be `string`, `[]byte`, or `io.Reader`; optional front matter → `.Meta` (`map[string]any`) and `.Body` (`template.HTML`). Built-in configs: `"default"` (safe HTML) and `"unsafe"` (raw HTML passthrough). |
+| `sanitizeHtml` | `(policyName string, html any) (template.HTML, error)` | Sanitize HTML with a named BlueMonday policy. Built-in policies: `"strict"`, `"ugc"`, and `"externalugc"`. `html` may be `string`, `template.HTML` (including `markdown`'s `.Body`), or `[]byte`. |
+| `humanize` | `(formatType string, data any) (string, error)` | Format `"size"` (integer or base-10 string bytes → `"2.0 MB"`) or `"time"` (`time.Time`, RFC3339/RFC3339Nano, SQLite `"2006-01-02 15:04:05"` with/without zone, RFC1123Z, RFC1123, or `"time:<Go layout>"` → `"2 weeks ago"`). |
+| `try` | `(fn any, args ...any) (*result, error)` | Call a fallible dot method (`try .DB "QueryRow" ...`) or template function (`try (.X.Func "humanize") ...`) and return a result with `.OK` (`bool`), `.Value` (`any`), and `.Error` (`error`) instead of aborting. |
+| `return` | `() (string, error)` | Early-return successfully from the template. |
+| `failf` | `(format string, args ...any) (string, error)` | Fail execution with a formatted error (not an early return). |
+| `trustHtml` / `trustAttr` / `trustJS` / `trustJSStr` / `trustSrcSet` | `(s string) template.<Type>` | Mark a string as trusted for a given HTML/JS context (escapes disabled). |
+| `idx` | `(idx int, arr any) (any, error)` | Index into a slice/array/string with index first (pipeline-friendly). |
+| `collect` | `(seq any) (any, error)` | Drain an `iter.Seq[V]` iterator (such as `.DB.QueryRows`) into a typed slice `[]V` for `len`, indexing, or multi-pass `range` (do not pass infinite streams). |
+| `meta` | `(name string, args ...string) string` | Build-time metadata directive (`{{meta "<name>" args...}}`) consumed by `MetaHandler` plugins; no-op at render time. |
 
 Editor hover and completion documentation for all built-in xtemplate functions is generated automatically from their Go doc comments (`docs_gen.go`) and exposed via `xtemplate lsp`.
 
 ### Examples
 
 ```html
-{{/* Markdown with optional front matter */}}
+{{/* Markdown with optional front matter, composed directly with sanitizeHtml */}}
 {{with markdown (.FS.Read "posts/hello.md")}}
   <h1>{{index .Meta "title"}}</h1>
-  {{.Body}}
+  {{sanitizeHtml "ugc" .Body}}
 {{end}}
 
-{{/* Sanitize untrusted HTML */}}
-{{sanitizeHtml "ugc" .userHTML}}
+{{/* Human-readable size and relative time (RFC3339, SQLite CURRENT_TIMESTAMP, or time.Time) */}}
+{{humanize "size" 2048000}}
+{{humanize "time" "2026-12-06 08:12:49"}}
 
-{{/* Human-readable size */}}
-{{humanize "size" "2048000"}}
+{{/* Fallible dot method or template function via try */}}
+{{$row := try .DB "QueryRow" `SELECT name FROM items WHERE id = ?` $id}}
+{{if not $row.OK}}{{.Resp.ReturnStatus 404}}{{end}}
+{{$ts := try (.X.Func "humanize") "time" $rawTime}}
+{{if $ts.OK}}{{$ts.Value}}{{else}}{{$rawTime}}{{end}}
 
 {{/* Materialize a single-pass iterator when you need len, indexing, or multiple ranges */}}
 {{$rows := .DB.QueryRows `SELECT id, name FROM items` | collect}}
