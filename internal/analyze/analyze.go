@@ -228,7 +228,7 @@ func Workspace(in WorkspaceInput) (*Analysis, error) {
 			}
 			staticPaths[cleanStatic] = true
 			pattern := "GET " + cleanStatic
-			if routeErr := catch(fmt.Sprintf("add handler to servemux '%s'", pattern), func() {
+			if routeErr := Catch(fmt.Sprintf("add handler to servemux '%s'", pattern), func() {
 				router.HandleFunc(pattern, func(http.ResponseWriter, *http.Request) {})
 			}); routeErr != nil {
 				res.Diagnostics = append(res.Diagnostics, Diagnostic{
@@ -274,7 +274,7 @@ func Workspace(in WorkspaceInput) (*Analysis, error) {
 		for _, name := range slices.Sorted(maps.Keys(newtemplates)) {
 			tree := newtemplates[name]
 			if rwErr := RewriteRelativeTemplates(cleanPath, tree); rwErr != nil {
-				start, end := errorContextOffset(content, rwErr)
+				start, end := parseErrorOffset(content, rwErr)
 				res.Diagnostics = append(res.Diagnostics, Diagnostic{
 					File:        cleanPath,
 					StartOffset: start,
@@ -302,60 +302,18 @@ func Workspace(in WorkspaceInput) (*Analysis, error) {
 				EndOffset:   defEnd,
 			}
 
-			var pattern string
-			allowMeta := false
-			if name == cleanPath {
-				_, file := path.Split(cleanPath)
-				if len(file) > 0 && file[0] == '.' {
-					allowMeta = true
-					templateKinds[name] = DotKindDynamic
-				} else {
-					allowMeta = true
-					templateKinds[name] = DotKindBuffer
-					routePath := strings.TrimSuffix(cleanPath, in.TemplateExtension)
-					base := path.Base(routePath)
-					switch base {
-					case "index", "index{$}":
-						dir := path.Clean(path.Dir(routePath))
-						if dir == "/" {
-							routePath = "/{$}"
-						} else {
-							routePath = dir + "/{$}"
-						}
-					default:
-						routePath = path.Clean(routePath)
-					}
-					pattern = "GET " + routePath
-					def.RoutePattern = pattern
-					def.IsRoute = true
-				}
-			} else if matches := RouteMatcher.FindStringSubmatch(name); len(matches) == 3 {
-				allowMeta = true
-				method, routePath := matches[1], matches[2]
-				if method == "SSE" {
-					templateKinds[name] = DotKindFlusher
-					pattern = "GET " + routePath
-					def.IsFlusher = true
-				} else {
-					templateKinds[name] = DotKindBuffer
-					pattern = method + " " + routePath
-				}
-				def.RoutePattern = pattern
-				def.IsRoute = true
-			} else {
-				if strings.HasPrefix(name, "INIT ") {
-					templateKinds[name] = DotKindBuffer
-				} else {
-					templateKinds[name] = DotKindDynamic
-				}
-			}
+			kind, pattern, allowMeta := ClassifyTemplate(cleanPath, name, in.TemplateExtension)
+			templateKinds[name] = kind
+			def.RoutePattern = pattern
+			def.IsRoute = pattern != ""
+			def.IsFlusher = kind == DotKindFlusher
 
 			fa.Defs = append(fa.Defs, def)
 			res.Defs[name] = append(res.Defs[name], def)
 
 			metas, metaPos, metaErr := ExtractMetaPositioned(tree, allowMeta)
 			if metaErr != nil {
-				start, end := errorContextOffset(content, metaErr)
+				start, end := parseErrorOffset(content, metaErr)
 				res.Diagnostics = append(res.Diagnostics, Diagnostic{
 					File:        cleanPath,
 					StartOffset: start,
@@ -375,7 +333,7 @@ func Workspace(in WorkspaceInput) (*Analysis, error) {
 			}
 
 			if pattern != "" {
-				if routeErr := catch(fmt.Sprintf("add handler to servemux '%s'", pattern), func() {
+				if routeErr := Catch(fmt.Sprintf("add handler to servemux '%s'", pattern), func() {
 					router.HandleFunc(pattern, func(http.ResponseWriter, *http.Request) {})
 				}); routeErr != nil {
 					res.Diagnostics = append(res.Diagnostics, Diagnostic{
@@ -399,7 +357,7 @@ func Workspace(in WorkspaceInput) (*Analysis, error) {
 	}
 
 	for _, pattern := range in.ExtraPatterns {
-		if routeErr := catch(fmt.Sprintf("add custom handler to servemux '%s'", pattern), func() {
+		if routeErr := Catch(fmt.Sprintf("add custom handler to servemux '%s'", pattern), func() {
 			router.HandleFunc(pattern, func(http.ResponseWriter, *http.Request) {})
 		}); routeErr != nil {
 			res.Diagnostics = append(res.Diagnostics, Diagnostic{
@@ -488,34 +446,6 @@ func Workspace(in WorkspaceInput) (*Analysis, error) {
 	return res, nil
 }
 
-// ExtractMetaPositioned returns parsed {{meta}} directives and their UTF-8 byte spans.
-func ExtractMetaPositioned(tree *parse.Tree, allowMeta bool) ([]Meta, [][2]int, error) {
-	metas, err := ExtractMeta(tree, allowMeta)
-	if err != nil || len(metas) == 0 {
-		return metas, nil, err
-	}
-	positions := make([][2]int, 0, len(metas))
-	for _, node := range tree.Root.Nodes {
-		act, ok := node.(*parse.ActionNode)
-		if !ok || act.Pipe == nil || !isMetaCommand(act.Pipe) {
-			continue
-		}
-		start, end := nodeSpan(act)
-		positions = append(positions, [2]int{start, end})
-	}
-	return metas, positions, nil
-}
-
-func catch(description string, fn func()) (err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("failed to %s: %v", description, r)
-		}
-	}()
-	fn()
-	return
-}
-
 func findDefineSpan(content, rdelim, filePath, name string, tree *parse.Tree) (int, int) {
 	if name == filePath {
 		return 0, len(content)
@@ -602,10 +532,6 @@ func parseErrorOffset(content string, err error) (int, int) {
 		return 0, min(1, len(content))
 	}
 	return lineBounds(content, line)
-}
-
-func errorContextOffset(content string, err error) (int, int) {
-	return parseErrorOffset(content, err)
 }
 
 func cleanParseErrorMessage(err error) string {
