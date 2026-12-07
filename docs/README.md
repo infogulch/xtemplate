@@ -15,7 +15,7 @@ See [glossary](reference/glossary.md) for terminology used throughout.
 - [Add authentication with caddy-security](how-to/auth-caddy-security.md)
 - [Add ReBAC authorization with `dotauthz`](how-to/authorization.md)
 - [Set up your development environment](how-to/dev-environment.md) - live reload loop, Tree-sitter highlighting, editor diagnostics
-- [Template + SQLite + HTMX idioms](how-to/template-app-idioms.md) - `RETURNING`, nullable FKs, views, `collect`, `4xx` partials, `html/template` pitfalls
+- [Patterns](how-to/patterns.md) - recommended patterns and common pitfalls for real xtemplate apps (SQLite queries, inline `{{block}}` partials, live SSE, `html/template` gotchas)
 - [Test template apps](how-to/test-template-apps.md)
 
 ### Reference

@@ -52,16 +52,6 @@ No route table, no handler functions. One file for the index. One file for the f
 
 ## Patterns
 
-Handle a missing database row cleanly by [replacing the buffered response](docs/reference/dot-context.md#replace-the-response-with-respondwith) with a rendered 404 template:
-
-```html
-{{$r := try .DB "QueryRow" `SELECT name FROM contacts WHERE id = ?` (.Req.PathValue "id")}}
-{{if not $r.OK}}
-  {{.Resp.RespondWith 404 (.X.Template "/shared/.404.html" .)}}
-{{end}}
-<h1>{{$r.Value.name}}</h1>
-```
-
 Read a Markdown file via the [`fs` plugin](docs/reference/plugins/fs.md) and [render](docs/reference/functions.md#xtemplate-functions) its YAML/TOML front matter and HTML body in one pass:
 
 ```html
@@ -74,8 +64,8 @@ Read a Markdown file via the [`fs` plugin](docs/reference/plugins/fs.md) and [re
 Cache-bust [static assets](docs/reference/instance-loading.md#static-files) and emit Subresource Integrity attributes from the file's content hash:
 
 ```html
-{{- with $hash := .X.StaticFileHash "/assets/reset.css"}}
-<link rel="stylesheet" href="/assets/reset.css?hash={{$hash}}" integrity="{{$hash}}">
+{{- with .X.StaticFileHash "/assets/reset.css"}}
+<link rel="stylesheet" href="/assets/reset.css?hash={{.}}" integrity="{{.}}">
 {{- end}}
 ```
 
@@ -86,7 +76,7 @@ Reload open browser tabs automatically via [SSE](docs/reference/dot-context.md#s
 <script>new EventSource("/reload").onmessage = () => location.reload()</script>
 ```
 
-More complete apps: [`examples/`](examples/).
+More patterns and pitfalls: [Patterns](docs/how-to/patterns.md) · Complete apps: [`examples/`](examples/).
 
 ## Use cases
 
@@ -127,7 +117,7 @@ xtemplate
 ## Documentation
 
 - [Getting started](docs/tutorial/getting-started.md) — build your first app step by step
-- [Template + SQLite + HTMX idioms](docs/how-to/template-app-idioms.md) — `RETURNING`, nullable FKs, views, `collect`, `4xx` partials, and `html/template` pitfalls
+- [Patterns](docs/how-to/patterns.md) — recommended patterns and common pitfalls for real xtemplate apps (SQLite queries, inline `{{block}}` partials, live SSE, and `html/template` gotchas)
 - [Dev environment](docs/how-to/dev-environment.md) — live reload, Tree-sitter highlighting, `xtemplate check`, and `xtemplate lsp`
 - [Testing template apps](docs/how-to/test-template-apps.md) — static checks, Hurl end-to-end suites, and in-process `httptest`
 - [Deployment modes](docs/reference/deployment-modes.md) — CLI, Docker, Caddy, and Go library integration

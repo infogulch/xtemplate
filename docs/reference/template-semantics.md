@@ -153,7 +153,7 @@ Contrast:
 
 ## Related
 
-- [Template + SQLite + HTMX idioms](../how-to/template-app-idioms.md)
+- [Patterns](../how-to/patterns.md)
 - [Instance loading](instance-loading.md)
 - [Dot context](dot-context.md) - `.Vars`, `.Resp.RespondWith`
 - [Glossary](glossary.md) - path template, define template, early return, response replace
