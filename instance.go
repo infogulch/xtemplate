@@ -701,6 +701,7 @@ type requestState struct {
 
 	renderBuf    *bytes.Buffer
 	renderStatus int
+	flushing     bool
 	pattern      string
 }
 

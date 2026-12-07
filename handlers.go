@@ -115,6 +115,8 @@ func flushingTemplateHandler(server *Instance, tmpl *template.Template) http.Han
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Connection", "keep-alive")
 
+		r = attachFlushing(r)
+
 		// Flush SSE headers as soon as dot initialization succeeds so clients
 		// and proxies receive 200 text/event-stream immediately instead of
 		// hanging until the template emits its first event.
