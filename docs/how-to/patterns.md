@@ -140,15 +140,26 @@ Render an error partial and finish with `.Resp.ReturnStatus` (or `.Resp.SetStatu
 {{end}}
 ```
 
-### Broadcast named SSE events for auth-aware live sync with HTMX 4 `hx-sse`
+### Broadcast live updates with `dotbus` and HTMX 4 `hx-sse`
 
-Don't push pre-rendered HTML over [`dotbus`](../reference/plugins/bus.md) when tabs differ by `.Authz.Can` or client-side filters. Commit first (`{{$_ := .DB.Commit}}`), publish a bare event name (`"board"`, `"comments"`), stream it as a named SSE event, and let HTMX 4's `hx-sse` trigger per-section refreshes with zero custom JS:
+Always commit before publishing (`{{$_ := .DB.Commit}}` then `.Bus.Publish`) so subscribers immediately see the write. SSE routes flush `200 text/event-stream` headers automatically before template execution. Choose between two delivery styles depending on whether tabs hold client-side state:
+
+**Direct HTML push (1 hop, no `hx-trigger` wiring):** render the fragment per subscriber with `$.X.Template` inside `{{range}}` so each tab still gets its own `.Authz` view, and send an **unnamed** SSE event (`""`) so HTMX 4 `hx-sse` swaps `<hx-partial>` directly. Call `$.DB.Commit` after each iteration if the partial queries `.DB` so the stream does not hold a stale SQLite snapshot open:
 
 ```html
 {{define "SSE /events"}}
-  {{- $ch := .Bus.Subscribe "board:root" -}}
-  {{- .Flush.SendSSE "connected" "board:root" -}}
-  {{- range $ch -}}{{$.Flush.SendSSE . "1"}}{{- end -}}
+  {{- range .Bus.Subscribe "board:root" -}}
+    {{- $.Flush.SendSSE "" ($.X.Template "board-partial" $) -}}
+    {{- $_ := $.DB.Commit -}}
+  {{- end -}}
+{{end}}
+```
+
+**Named event + `hx-trigger` (preserves client filters/edits & debounces bursts):** publish a bare event name (`"board"`, `"comments"`) and let each section re-fetch itself with `hx-include` and `delay:`—zero custom `EventSource` JS and no `.DB` queries inside SSE handlers:
+
+```html
+{{define "SSE /events"}}
+  {{- range .Bus.Subscribe "board:root" -}}{{$.Flush.SendSSE . "1"}}{{- end -}}
 {{end}}
 ```
 

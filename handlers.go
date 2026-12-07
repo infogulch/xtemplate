@@ -32,10 +32,11 @@ func putBuf(buf *bytes.Buffer) {
 	}
 }
 
-// execTemplateWithDot constructs a pooled dot, executes tmpl into dst, and
-// runs dot finalizers (even on panic, which is re-panicked after cleanup).
+// execTemplateWithDot constructs a pooled dot, runs optional beforeExec hook
+// (after dot init succeeds, before template execution), executes tmpl into dst,
+// and runs dot finalizers (even on panic, which is re-panicked after cleanup).
 // Returns initOK=false when dot construction failed and 500 was already written.
-func execTemplateWithDot(d *dot, tmpl *template.Template, dst io.Writer, w http.ResponseWriter, r *http.Request) (initOK bool, err error) {
+func execTemplateWithDot(d *dot, tmpl *template.Template, dst io.Writer, w http.ResponseWriter, r *http.Request, beforeExec func()) (initOK bool, err error) {
 	val, err := d.value(w, r)
 	if err != nil {
 		Logger(r.Context()).Error("failed to initialize dot value", slog.Any("error", err))
@@ -52,6 +53,10 @@ func execTemplateWithDot(d *dot, tmpl *template.Template, dst io.Writer, w http.
 			}
 		}
 	}()
+
+	if beforeExec != nil {
+		beforeExec()
+	}
 
 	err = tmpl.Execute(dst, val.boxed)
 	cleaned = true
@@ -70,7 +75,7 @@ func bufferingTemplateHandler(server *Instance, tmpl *template.Template) http.Ha
 			putBuf(buf)
 		}()
 
-		ok, err := execTemplateWithDot(&server.bufferDot, tmpl, buf, w, r)
+		ok, err := execTemplateWithDot(&server.bufferDot, tmpl, buf, w, r, nil)
 		if !ok {
 			return
 		}
@@ -110,7 +115,15 @@ func flushingTemplateHandler(server *Instance, tmpl *template.Template) http.Han
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Connection", "keep-alive")
 
-		ok, err := execTemplateWithDot(&server.flusherDot, tmpl, w, w, r)
+		// Flush SSE headers as soon as dot initialization succeeds so clients
+		// and proxies receive 200 text/event-stream immediately instead of
+		// hanging until the template emits its first event.
+		ok, err := execTemplateWithDot(&server.flusherDot, tmpl, w, w, r, func() {
+			w.WriteHeader(http.StatusOK)
+			if f, ok := flushingWriter(w); ok {
+				f.Flush()
+			}
+		})
 		if !ok || err == nil {
 			return
 		}
