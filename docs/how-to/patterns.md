@@ -144,13 +144,12 @@ Render an error partial and finish with `.Resp.ReturnStatus` (or `.Resp.SetStatu
 
 Always commit before publishing (`{{$_ := .DB.Commit}}` then `.Bus.Publish`) so subscribers immediately see the write. SSE routes flush `200 text/event-stream` headers automatically before template execution. Choose between two delivery styles depending on whether tabs hold client-side state:
 
-**Direct HTML push (1 hop, no `hx-trigger` wiring):** render the fragment per subscriber with `$.X.Template` inside `{{range}}` so each tab still gets its own `.Authz` view, and send an **unnamed** SSE event (`""`) so HTMX 4 `hx-sse` swaps `<hx-partial>` directly. Call `$.DB.Commit` after each iteration if the partial queries `.DB` so the stream does not hold a stale SQLite snapshot open:
+**Direct HTML push (1 hop, no `hx-trigger` wiring):** render the fragment per subscriber with `$.X.Template` inside `{{range}}` so each tab gets its own `.Authz` view, and send an **unnamed** SSE event (`""`) so HTMX 4 `hx-sse` swaps `<hx-partial>` directly. `dotsql` runs in autocommit mode on SSE routes, so each iteration reads fresh committed data without pinning a transaction:
 
 ```html
 {{define "SSE /events"}}
   {{- range .Bus.Subscribe "board:root" -}}
     {{- $.Flush.SendSSE "" ($.X.Template "board-partial" $) -}}
-    {{- $_ := $.DB.Commit -}}
   {{- end -}}
 {{end}}
 ```

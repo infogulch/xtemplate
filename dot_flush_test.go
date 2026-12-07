@@ -493,6 +493,41 @@ func TestServeHTTP_SSE_FlushesHeadersBeforeBlocking(t *testing.T) {
 	}
 }
 
+type isFlushingProbe struct{}
+
+func (isFlushingProbe) FieldName() string { return "Flushing" }
+func (isFlushingProbe) Prototype() any    { return false }
+func (isFlushingProbe) Value(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return IsFlushing(r.Context()), nil
+}
+
+func TestIsFlushing(t *testing.T) {
+	if IsFlushing(nil) { //nolint:staticcheck // intentionally testing nil context safety
+		t.Error("IsFlushing(nil) = true, want false")
+	}
+	if IsFlushing(context.Background()) {
+		t.Error("IsFlushing(Background) = true, want false")
+	}
+
+	inst := buildInstance(t, map[string]string{
+		"buf.html":   `flushing={{.Flushing}}`,
+		".feed.html": `{{define "SSE /stream"}}{{.Flush.SendSSE "" (printf "flushing=%v" .Flushing)}}{{end}}`,
+	}, WithPlugin(func() Plugin { return isFlushingProbe{} }))
+
+	w := doRequest(inst, http.MethodGet, "/buf")
+	if w.Code != http.StatusOK || w.Body.String() != "flushing=false" {
+		t.Errorf("GET /buf = %d %q, want 200 flushing=false", w.Code, w.Body.String())
+	}
+
+	fr := newFlushRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/stream", nil)
+	r.Header.Set("Accept", "text/event-stream")
+	inst.ServeHTTP(fr, r)
+	if fr.Code != http.StatusOK || !strings.Contains(fr.Body.String(), "data: flushing=true") {
+		t.Errorf("SSE /stream = %d %q, want 200 data: flushing=true", fr.Code, fr.Body.String())
+	}
+}
+
 // waitForCondition polls cond until it is true or the timeout elapses.
 func waitForCondition(t *testing.T, timeout time.Duration, cond func() bool) {
 	t.Helper()

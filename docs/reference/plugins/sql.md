@@ -15,7 +15,7 @@ Exposes a per-request SQL handle with automatic transaction management to templa
 | `name` | `<field>` token | `string` | *(required)* | Exported dot field name (e.g. `"DB"` → `.DB`). |
 | `driver` | `driver` | `string` | `""` | Registered `database/sql` driver name (e.g. `"sqlite3"`). Standard builds include `sqlite3` (`ncruces/go-sqlite3`); other drivers require a [custom build](../../how-to/custom-build.md). |
 | `connstr` | `connstr` | `string` | `""` | Driver-specific connection string / DSN. |
-| `max_open_conns` | `max_open_conns` | `int` | `0` | Passed to `(*sql.DB).SetMaxOpenConns` (`0` = unlimited; negative values error). Avoid `max_open_conns: 1` when long-lived `SSE` handlers hold a `.DB` transaction open concurrently with write routes. |
+| `max_open_conns` | `max_open_conns` | `int` | `0` | Passed to `(*sql.DB).SetMaxOpenConns` (`0` = unlimited; negative values error). |
 | *(Go only)* `DB` | — | `*sql.DB` | `nil` | Pre-opened connection pool (not closed when the instance retires). |
 | *(Go only)* `TxOptions` | — | `*sql.TxOptions` | `nil` | Optional isolation level and read-only flag passed to `BeginTx`. |
 
@@ -60,9 +60,10 @@ dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}) // injects an existing *
 
 ## Transaction lifecycle and notes
 
-- A request transaction (`BeginTx`) is opened lazily on the first `Query*` or `Exec` call, not on requests that never touch `.DB`.
-- When template execution finishes without error and the buffered HTTP status is `< 400`, `Finalizer` commits any open transaction automatically. On template error **or** when a buffered handler responds with HTTP status `>= 400` (via `.Resp.SetStatus`, `.Resp.ReturnStatus`, or `.Resp.RespondWith`), `Finalizer` rolls back any uncommitted transaction automatically. Call `{{$_ := .DB.Commit}}` explicitly before setting a `>= 400` status if you intentionally want writes (such as audit log rows) to persist on an error response.
-- If a handler inserts or updates a row via `.DB` and another plugin on a separate connection (such as [`authz`](authz.md) `.Authz.Can`) or an SSE subscriber notified via [`bus`](bus.md) `.Bus.Publish` must read that row immediately, call `{{$_ := .DB.Commit}}` first. In `SSE` handlers that query `.DB` before entering a long-lived `{{range}}`, call `{{$_ := .DB.Commit}}` before streaming so the connection/transaction is released.
+- On buffered routes (`GET`, `POST`, …, `INIT`), a request transaction (`BeginTx`) is opened lazily on the first `Query*` or `Exec` call, not on requests that never touch `.DB`.
+- On flushing/SSE routes ([`xtemplate.IsFlushing`](https://pkg.go.dev/github.com/infogulch/xtemplate#IsFlushing)), `.DB` runs each statement directly in autocommit mode without opening a request transaction, so long-lived streams always read fresh committed snapshots and never pin connections or SQLite WAL checkpoints across events (`Commit` / `Rollback` are no-ops).
+- When buffered template execution finishes without error and the HTTP status is `< 400`, `Finalizer` commits any open transaction automatically. On template error **or** when a buffered handler responds with HTTP status `>= 400` (via `.Resp.SetStatus`, `.Resp.ReturnStatus`, or `.Resp.RespondWith`), `Finalizer` rolls back any uncommitted transaction automatically. Call `{{$_ := .DB.Commit}}` explicitly before setting a `>= 400` status if you intentionally want writes (such as audit log rows) to persist on an error response.
+- If a buffered handler inserts or updates a row via `.DB` and another plugin on a separate connection (such as [`authz`](authz.md) `.Authz.Can`) or an SSE subscriber notified via [`bus`](bus.md) `.Bus.Publish` must read that row immediately, call `{{$_ := .DB.Commit}}` first.
 - Use `try .DB "QueryRow" ...` when a missing row should render a `404` via `.Resp.RespondWith` instead of aborting with `500`.
 - `Init` calls `db.PingContext(ctx)` and fails instance load if the database is unreachable. `Close` closes pools opened via `driver`/`connstr` but leaves Go-injected `DB` handles open.
 

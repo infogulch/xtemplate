@@ -1,17 +1,21 @@
 package dotsql_test
 
 import (
+	"bufio"
+	"context"
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/ncruces/go-sqlite3/driver"
 	"github.com/spf13/afero"
 
 	"github.com/infogulch/xtemplate"
+	"github.com/infogulch/xtemplate/plugins/dotbus"
 	"github.com/infogulch/xtemplate/plugins/dotsql"
 )
 
@@ -378,5 +382,132 @@ len={{len $rows}};first={{(index $rows 0).name}};last={{(index $rows 2).name}};p
 	want := "len=3;first=alpha;last=gamma;pass1=1:alpha:aa:|2:beta:bbb:set|3:gamma:cc:|;pass2=alpha,beta,gamma,"
 	if got := w.Body.String(); got != want {
 		t.Errorf("body =\n  %q\nwant:\n  %q", got, want)
+	}
+}
+
+// TestDotSQL_SSEAutocommitSeesFreshWrites verifies that SSE/flushing handlers
+// run DotSQL statements in autocommit mode without holding a transaction open:
+// concurrent writes succeed even with MaxOpenConns(1) and WAL subscribers see
+// fresh committed snapshots on every iteration without calling .DB.Commit.
+func TestDotSQL_SSEAutocommitSeesFreshWrites(t *testing.T) {
+	cases := []struct {
+		name  string
+		open  func(t *testing.T) *sql.DB
+	}{
+		{
+			name: "memory_single_conn",
+			open: newTestDB,
+		},
+		{
+			name: "wal_multi_conn",
+			open: func(t *testing.T) *sql.DB {
+				t.Helper()
+				dsn := "file:" + filepath.Join(t.TempDir(), "wal.sqlite") + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+				db, err := sql.Open("sqlite3", dsn)
+				if err != nil {
+					t.Fatalf("open wal sqlite: %v", err)
+				}
+				t.Cleanup(func() { _ = db.Close() })
+				if _, err := db.Exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO users (name) VALUES ('alice'), ('bob')`); err != nil {
+					t.Fatalf("seed wal db: %v", err)
+				}
+				return db
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := tc.open(t)
+			inst := buildInstance(t,
+				map[string]string{
+					".routes.html": `
+{{- define "SSE /events"}}
+{{- $ch := .Bus.Subscribe "users"}}
+{{- .Flush.SendSSE "" (printf "init=%v" (.DB.QueryVal "SELECT count(*) FROM users"))}}
+{{- range $ch}}
+{{- $.Flush.SendSSE "" (printf "count=%v" ($.DB.QueryVal "SELECT count(*) FROM users"))}}
+{{- end}}
+{{- end}}
+{{- define "POST /users"}}
+{{- $_ := .DB.Exec "INSERT INTO users (name) VALUES (?)" (.Req.FormValue "name")}}
+{{- $_ := .DB.Commit}}
+{{- $_ := .Bus.Publish "users" "changed"}}
+ok
+{{- end}}`,
+				},
+				dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
+				dotbus.WithBus(dotbus.DotBusConfig{Name: "Bus", Buffer: 8}),
+			)
+
+			srv := httptest.NewServer(inst)
+			t.Cleanup(srv.Close)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			t.Cleanup(cancel)
+
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/events", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Accept", "text/event-stream")
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatalf("GET /events: %v", err)
+			}
+			t.Cleanup(func() { _ = resp.Body.Close() })
+
+			sc := bufio.NewScanner(resp.Body)
+			waitData := func(want string) {
+				t.Helper()
+				for sc.Scan() {
+					if sc.Text() == "data: "+want {
+						return
+					}
+				}
+				t.Fatalf("stream ended before %q (err=%v)", want, sc.Err())
+			}
+
+			waitData("init=2")
+
+			for _, step := range []struct {
+				name string
+				want string
+			}{
+				{"carol", "count=3"},
+				{"dave", "count=4"},
+			} {
+				postResp, err := srv.Client().Post(srv.URL+"/users?name="+step.name, "", nil)
+				if err != nil {
+					t.Fatalf("POST /users (%s): %v", step.name, err)
+				}
+				_ = postResp.Body.Close()
+				if postResp.StatusCode != http.StatusOK {
+					t.Fatalf("POST /users (%s) status = %d, want 200", step.name, postResp.StatusCode)
+				}
+				waitData(step.want)
+			}
+		})
+	}
+}
+
+func TestDotSQL_SSEUnconsumedQueryRowsClosed(t *testing.T) {
+	db := newTestDB(t)
+	inst := buildInstance(t,
+		map[string]string{
+			".events.html": `{{define "SSE /skip"}}{{$_ := .DB.QueryRows "SELECT name FROM users"}}{{.Flush.SendSSE "" "ok"}}{{end}}`,
+		},
+		dotsql.WithSQL(dotsql.DotSQLConfig{Name: "DB", DB: db}),
+	)
+
+	r := httptest.NewRequest(http.MethodGet, "/skip", nil)
+	r.Header.Set("Accept", "text/event-stream")
+	w := httptest.NewRecorder()
+	inst.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "data: ok") {
+		t.Fatalf("SSE /skip = %d %q, want 200 data: ok", w.Code, w.Body.String())
+	}
+	if n := countUsers(t, db); n != 2 {
+		t.Errorf("countUsers = %d, want 2", n)
 	}
 }

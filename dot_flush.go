@@ -96,6 +96,35 @@ type flusher interface {
 	http.Flusher
 }
 
+// attachFlushing marks the request's requestState as belonging to a flushing
+// (SSE) template handler, reusing the state attached by Instance.tryServeHTTP
+// when present to avoid an extra Request.WithContext allocation.
+func attachFlushing(r *http.Request) *http.Request {
+	if st, ok := r.Context().Value(requestStateKey{}).(*requestState); ok && st != nil {
+		st.flushing = true
+		return r
+	}
+	st := &requestState{
+		baseCtx:  r.Context(),
+		flushing: true,
+	}
+	return r.WithContext(st)
+}
+
+// IsFlushing reports whether ctx belongs to a flushing/streaming (SSE)
+// template handler rather than a buffered handler. Plugins such as dotsql
+// inspect this to avoid holding request-scoped resources (such as SQL
+// transactions) open across long-lived streams.
+func IsFlushing(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	if st, ok := ctx.Value(requestStateKey{}).(*requestState); ok && st != nil {
+		return st.flushing
+	}
+	return false
+}
+
 // DotFlush is used as the .Flush field for flushing template handlers (SSE).
 type DotFlush struct {
 	flusher               flusher

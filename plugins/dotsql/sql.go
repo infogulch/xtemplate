@@ -92,6 +92,7 @@ func (d *DotSQLConfig) Value(_ http.ResponseWriter, r *http.Request) (any, error
 	ds.db = d.DB
 	ds.ctx = r.Context()
 	ds.opt = d.TxOptions
+	ds.autocommit = xtemplate.IsFlushing(ds.ctx)
 	return ds, nil
 }
 func (dp *DotSQLConfig) Finalize(v any, err error) error {
@@ -116,19 +117,28 @@ func (d *DotSQLConfig) Close() error {
 	return nil
 }
 
-// DotSQL is used to create a dot field value that can query a SQL database. When
-// any of its statement executing methods are called, it lazily opens a request
-// transaction. When template execution finishes, uncommitted transactions commit
-// automatically if there were no errors and the buffered HTTP status is < 400,
-// or roll back automatically on template errors or HTTP statuses >= 400
-// (SetStatus, ReturnStatus, RespondWith). Call [DotSQL.Commit] explicitly first
-// when a write should persist even on a 4xx/5xx response.
+// DotSQL is used to create a dot field value that can query a SQL database. On
+// buffered routes, calling any statement-executing method lazily opens a
+// request transaction that commits automatically when template execution
+// finishes without error and the buffered HTTP status is < 400, or rolls back
+// automatically on template errors or HTTP statuses >= 400 (SetStatus,
+// ReturnStatus, RespondWith). Call [DotSQL.Commit] explicitly first when a
+// write should persist even on a 4xx/5xx response. On flushing/SSE routes
+// ([xtemplate.IsFlushing]), statements execute directly in autocommit mode so
+// long-lived streams see fresh committed data without holding a transaction
+// open across events.
 type DotSQL struct {
-	db       *sql.DB
-	ctx      context.Context
-	opt      *sql.TxOptions
-	tx       *sql.Tx
-	openRows []*sql.Rows
+	db         *sql.DB
+	ctx        context.Context
+	opt        *sql.TxOptions
+	tx         *sql.Tx
+	autocommit bool
+	openRows   []*sql.Rows
+}
+
+type sqlExecutor interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
 func (c *DotSQL) logQuery(log *slog.Logger, op, query string, paramCount int, start time.Time, err error) {
@@ -167,11 +177,25 @@ func (d *DotSQL) makeTx() (err error) {
 	return
 }
 
+func (c *DotSQL) executor() (sqlExecutor, error) {
+	if c.tx != nil {
+		return c.tx, nil
+	}
+	if c.autocommit {
+		return c.db, nil
+	}
+	if err := c.makeTx(); err != nil {
+		return nil, err
+	}
+	return c.tx, nil
+}
+
 // Exec executes a statement with parameters and returns the raw [sql.Result].
 // Note: this can be a bit difficult to use inside a template, consider using
 // other methods that provide easier to use return values.
 func (c *DotSQL) Exec(query string, params ...any) (result sql.Result, err error) {
-	if err = c.makeTx(); err != nil {
+	ex, err := c.executor()
+	if err != nil {
 		return
 	}
 
@@ -180,7 +204,7 @@ func (c *DotSQL) Exec(query string, params ...any) (result sql.Result, err error
 		defer func() { c.logQuery(log, "Exec", query, len(params), start, err) }()
 	}
 
-	return c.tx.ExecContext(c.ctx, query, params...)
+	return ex.ExecContext(c.ctx, query, params...)
 }
 
 // QueryRows executes a query and returns an iterator that yields one
@@ -195,7 +219,8 @@ func (c *DotSQL) Exec(query string, params ...any) (result sql.Result, err error
 // returns them from template execution, aborting it just like a normal error
 // return would.
 func (c *DotSQL) QueryRows(query string, params ...any) (iter.Seq[map[string]any], error) {
-	if err := c.makeTx(); err != nil {
+	ex, err := c.executor()
+	if err != nil {
 		return nil, err
 	}
 
@@ -205,7 +230,7 @@ func (c *DotSQL) QueryRows(query string, params ...any) (iter.Seq[map[string]any
 		start = time.Now()
 	}
 
-	result, err := c.tx.QueryContext(c.ctx, query, params...)
+	result, err := ex.QueryContext(c.ctx, query, params...)
 	if err != nil {
 		if log != nil {
 			c.logQuery(log, "QueryRows", query, len(params), start, err)
@@ -260,7 +285,8 @@ func (c *DotSQL) QueryRows(query string, params ...any) (iter.Seq[map[string]any
 }
 
 func (c *DotSQL) querySingleRow(op, query string, params ...any) (columns []string, vals []any, err error) {
-	if err = c.makeTx(); err != nil {
+	ex, err := c.executor()
+	if err != nil {
 		return nil, nil, err
 	}
 
@@ -269,7 +295,7 @@ func (c *DotSQL) querySingleRow(op, query string, params ...any) (columns []stri
 		defer func() { c.logQuery(log, op, query, len(params), start, err) }()
 	}
 
-	result, err := c.tx.QueryContext(c.ctx, query, params...)
+	result, err := ex.QueryContext(c.ctx, query, params...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to execute query: %w", err)
 	}
