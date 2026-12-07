@@ -257,13 +257,13 @@ func (f *flushRecorder) snapshotCount() int {
 	return len(f.snapshots)
 }
 
-func (f *flushRecorder) firstSnapshot() string {
+func (f *flushRecorder) snapshotAt(i int) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.snapshots) == 0 {
+	if i >= len(f.snapshots) {
 		return ""
 	}
-	return f.snapshots[0]
+	return f.snapshots[i]
 }
 
 func TestServeHTTP_SSE_RequiresEventStreamAccept(t *testing.T) {
@@ -316,18 +316,19 @@ func TestServeHTTP_SSE_FlushesIncrementally(t *testing.T) {
 		t.Errorf("Content-Type = %q, want %q", ct, "text/event-stream")
 	}
 
-	// Each event is flushed on its own, so we captured several growing snapshots
-	// rather than a single end-of-handler dump.
-	if n := fr.snapshotCount(); n < 2 {
-		t.Fatalf("recorded %d flushes, want at least 2 (incremental delivery)", n)
+	// Headers are flushed upfront before template execution (snapshot 0), then
+	// each event is flushed incrementally rather than dumped at end-of-handler.
+	if n := fr.snapshotCount(); n < 3 {
+		t.Fatalf("recorded %d flushes, want at least 3 (initial header flush + incremental events)", n)
 	}
-
-	// The very first flush carries only the first event.
-	if first := fr.firstSnapshot(); first != "data: 0\n\n" {
-		t.Errorf("first flush = %q, want %q", first, "data: 0\n\n")
+	if hdrFlush := fr.snapshotAt(0); hdrFlush != "" {
+		t.Errorf("initial header flush = %q, want empty body", hdrFlush)
 	}
-	if first := fr.firstSnapshot(); strings.Contains(first, "data: 1") {
-		t.Errorf("first flush %q already contains the second event; content was buffered, not streamed", first)
+	if first := fr.snapshotAt(1); first != "data: 0\n\n" {
+		t.Errorf("first event flush = %q, want %q", first, "data: 0\n\n")
+	}
+	if first := fr.snapshotAt(1); strings.Contains(first, "data: 1") {
+		t.Errorf("first event flush %q already contains the second event; content was buffered, not streamed", first)
 	}
 
 	// The complete stream still contains every event in order.
@@ -356,8 +357,8 @@ func TestServeHTTP_SSE_StopsWhenClientDisconnects(t *testing.T) {
 		close(done)
 	}()
 
-	// Wait until the stream has actually started emitting before disconnecting.
-	waitForCondition(t, 2*time.Second, func() bool { return fr.snapshotCount() > 0 })
+	// Wait until the stream has actually emitted an event (beyond the initial header flush).
+	waitForCondition(t, 2*time.Second, func() bool { return fr.snapshotCount() > 1 })
 
 	cancel() // simulate the client closing the connection
 
@@ -459,6 +460,36 @@ func TestServeHTTP_SSE_FlushesThroughFlushErrorWriter(t *testing.T) {
 	}
 	if body := rec.Body.String(); !strings.Contains(body, "event: ping") || !strings.Contains(body, "data: hello") {
 		t.Errorf("body = %q, want SSE event", body)
+	}
+}
+
+func TestServeHTTP_SSE_FlushesHeadersBeforeBlocking(t *testing.T) {
+	inst := buildInstance(t, map[string]string{
+		".reload.html": `{{define "SSE /reload"}}{{.Flush.WaitForServerStop}}{{.Flush.SendSSE "" "reload"}}{{end}}`,
+	})
+	srv := httptest.NewServer(inst)
+	t.Cleanup(srv.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	t.Cleanup(cancel)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/reload", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept", "text/event-stream")
+
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET /reload did not flush headers before blocking: %v", err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
+		t.Errorf("Content-Type = %q, want %q", ct, "text/event-stream")
 	}
 }
 

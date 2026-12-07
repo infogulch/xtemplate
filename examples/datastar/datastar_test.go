@@ -45,43 +45,14 @@ func TestDatastarSSEFanOut(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	t.Cleanup(cancel)
 
-	type streamResult struct {
-		resp *http.Response
-		err  error
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/stream", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	ch := make(chan streamResult, 1)
-	go func() {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/stream", nil)
-		if err != nil {
-			ch <- streamResult{err: err}
-			return
-		}
-		req.Header.Set("Accept", "text/event-stream")
-		resp, err := srv.Client().Do(req)
-		ch <- streamResult{resp: resp, err: err}
-	}()
-
-	// /stream flushes headers on its first published event. Post /inc until the
-	// subscriber receives an event (avoiding any startup race with Subscribe).
-	var resp *http.Response
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
-	for resp == nil {
-		select {
-		case res := <-ch:
-			if res.err != nil {
-				t.Fatalf("GET /stream: %v", res.err)
-			}
-			resp = res.resp
-		case <-ticker.C:
-			r, err := srv.Client().Post(srv.URL+"/inc", "", nil)
-			if err != nil {
-				t.Fatalf("POST /inc: %v", err)
-			}
-			_ = r.Body.Close()
-		case <-ctx.Done():
-			t.Fatal("timed out waiting for SSE /stream event")
-		}
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET /stream: %v", err)
 	}
 	t.Cleanup(func() { _ = resp.Body.Close() })
 
@@ -91,6 +62,26 @@ func TestDatastarSSEFanOut(t *testing.T) {
 	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "text/event-stream") {
 		t.Fatalf("Content-Type = %q, want text/event-stream", ct)
 	}
+
+	// Post /inc until the subscriber receives an event (avoiding any startup race with Subscribe).
+	stopPosts := make(chan struct{})
+	defer close(stopPosts)
+	go func() {
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopPosts:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if r, err := srv.Client().Post(srv.URL+"/inc", "", nil); err == nil {
+					_ = r.Body.Close()
+				}
+			}
+		}
+	}()
 
 	sc := bufio.NewScanner(resp.Body)
 	var gotEvent, gotPatch bool
