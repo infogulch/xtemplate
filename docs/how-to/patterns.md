@@ -33,6 +33,26 @@ Prefer `{{template "name" ...}}` over `.X.Template`: it streams directly without
 
 ## SQLite and data
 
+### Split read and write pools for SQLite WAL concurrency
+
+Under concurrent writes, two SQLite WAL connections that start `BEGIN DEFERRED` with a `SELECT` and upgrade to `UPDATE` fail immediately with `SQLITE_BUSY` (ignoring `busy_timeout`). Declare two `sql` plugins: a single-connection `BEGIN IMMEDIATE` writer (`DB`) that serializes writes cleanly in Go's pool, and an unlimited read-only pool (`RDB`) for concurrent reads:
+
+```Caddyfile
+plugin sql DB {
+	driver         sqlite3
+	connstr        "file:./app.sqlite?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)"
+	max_open_conns 1
+}
+
+plugin sql RDB {
+	driver  sqlite3
+	connstr "file:./app.sqlite?_pragma=busy_timeout(5000)&_pragma=query_only(ON)"
+}
+```
+
+- Declare `DB` before `RDB` and use `_pragma=query_only(ON)` (not `mode=ro`) so `DB` creates the database and enables `WAL` on first boot before `RDB` opens.
+- On write routes (`POST`/`DELETE`), keep all pre-commit reads on `.DB` and call `{{$_ := .DB.Commit}}` before rendering any partial that queries `.RDB`—querying `.RDB` before `.DB.Commit` opens a read transaction pinned to the pre-write WAL snapshot, so later `.RDB` reads in the same request will not see the write.
+
 ### Capture inserted IDs with `INSERT ... RETURNING`
 
 Use `RETURNING id` with `.DB.QueryVal` instead of `Exec` + `last_insert_rowid()`:
