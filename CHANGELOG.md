@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.15.1] - 2026-12-06
+
+### Changed
+
+- `sanitizeHtml` now accepts `template.HTML` (such as `markdown`'s `.Body`) and `[]byte` in addition to `string`, so `{{sanitizeHtml "ugc" $doc.Body}}` composes directly without `printf`. (#159)
+- `humanize "time"` now accepts `time.Time`, `*time.Time`, `RFC3339` / `RFC3339Nano`, SQLite `"2006-01-02 15:04:05"` (with or without timezone), `RFC1123Z`, `RFC1123`, and custom `"time:<layout>"`; `humanize "size"` now also accepts Go integer types. (#159)
+- Added a static check in `internal/analyze` (`Instance()`, `xtemplate check`, `xtemplate lsp`) rejecting a string literal as the first argument to `try` (hinting at `try (.X.Func "name") ...` or `try .Plugin "Method" ...`), and expanded reference documentation for built-in functions, CLI config path resolution, and `.DB.Commit` + `bus`/SSE ordering. (#159)
+
+### Fixed
+
+- Preserved the matched `http.ServeMux` route pattern in `xtemplate.response.pattern` access logs when `Middleware` plugins (such as `dotauthz`) wrap the router and clone `*http.Request` via `r.WithContext`. (#159)
+- Fixed `xtemplate --help` printing a raw Go pointer address for `--minify` (`[default: 0x...]`) and added dedicated subcommand help (`Description`, `Epilogue`, and usage header) for `xtemplate check --help` and `xtemplate lsp --help`, plus flag descriptions including the `--log-level` numeric scale. (#159)
+
 ## [v0.15.0] - 2026-12-06
 
 ### Changed
