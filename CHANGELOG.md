@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.15.2] - 2026-12-07
+
+### Added
+
+- `xtemplate.IsFlushing(ctx)` request context helper reporting whether the active route is a flushing/SSE handler (zero-allocation flag on `requestState`). (#161)
+
+### Changed
+
+- `plugins/dotsql` now runs in autocommit mode on flushing/SSE routes (`xtemplate.IsFlushing(ctx)`), executing statements directly against `*sql.DB` so long-lived streams always read fresh committed snapshots and never pin connections or SQLite WAL checkpoints across events (while buffered routes keep implicit atomic per-request transactions and automatic rollback on errors or status `>= 400`). (#161)
+- Consolidated and expanded `docs/how-to/template-app-idioms.md` into `docs/how-to/patterns.md`, covering inline `{{block}}` partials, `dict` vs `.Vars`, numbered SQL params (`?1`, `?2`), `ROW_NUMBER()` reordering, dual HTMX/plain-HTML mutations, `dotbus` + HTMX 4 `hx-sse` patterns, and splitting SQLite WAL read (`RDB`) and single-writer (`DB`) pools. (#160, #162)
+
+### Fixed
+
+- Flushed `200 OK` and `Content-Type: text/event-stream` response headers upfront in `flushingTemplateHandler` right after dot initialization (before executing streaming templates), preventing idle SSE streams from hanging on headers or timing out under `hx-sse` / reverse proxies without requiring dummy `connected` events. (#160)
+
 ## [v0.15.1] - 2026-12-06
 
 ### Changed
