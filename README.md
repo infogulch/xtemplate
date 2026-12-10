@@ -125,7 +125,7 @@ xtemplate
 
 ## Public users
 
-- [infogulch/todoxt](https://github.com/infogulch/todoxt) — Todos app built with xtemplate and htmx
+- [infogulch/rtask](https://github.com/infogulch/rtask) — Recursive kanban board app built with xtemplate and htmx
 - [infogulch/rssxt](https://github.com/infogulch/rssxt) — RSS reader
 
 ## Contributing
